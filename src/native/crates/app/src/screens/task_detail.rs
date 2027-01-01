@@ -23,6 +23,60 @@ mod trajectory;
 #[path = "task_detail/usage.rs"]
 mod usage;
 
+// App.vue pads the outer page by window width. TaskDetailView's two
+// container queries apply independently inside that padding.
+#[derive(Clone, Copy)]
+struct TaskLayout {
+    inset: f32,
+    narrow: bool,
+    small: bool,
+    split: bool,
+    phone: bool,
+}
+impl TaskLayout {
+    fn new(window: f32, pane: f32, split: bool) -> Self {
+        let inset = if split || window < 768. { 8. } else { 0. };
+        let inner = pane - 2. * inset;
+        Self {
+            inset,
+            narrow: inner < 768.,
+            small: inner < 640.,
+            split,
+            phone: window < 640.,
+        }
+    }
+    fn header(self) -> f32 {
+        self.inset + if self.narrow { 6. } else { 16. }
+    }
+    fn composer_bottom(self) -> f32 {
+        let page = if self.split { 0. } else { 16. + self.inset };
+        page + if self.small {
+            8.
+        } else if self.narrow {
+            16.
+        } else {
+            0.
+        }
+    }
+    fn messages(self) -> f32 {
+        self.inset + if self.small { 4. } else { 16. }
+    }
+}
+#[test]
+fn card_and_window_breakpoints_are_independent() {
+    for (window, pane, header, messages) in [
+        (1280., 462., 6., 4.),
+        (1280., 639., 6., 4.),
+        (1280., 640., 6., 16.),
+        (1280., 767., 6., 16.),
+        (1280., 768., 16., 16.),
+        (420., 420., 14., 12.),
+    ] {
+        let layout = TaskLayout::new(window, pane, false);
+        assert_eq!((layout.header(), layout.messages()), (header, messages));
+    }
+}
+
 #[gpui::test]
 fn reading_history_skips_per_message_reply_checks(cx: &mut gpui::TestAppContext) {
     use crate::conversation::REPLY_CHECKS;
@@ -333,7 +387,7 @@ impl Desktop {
     pub(super) fn conversation(
         &mut self,
         p: Palette,
-        narrow: bool,
+        pane_width: f32,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -607,7 +661,12 @@ impl Desktop {
         let status = task.map_or("", |t| t.status.as_str());
         let pending = task.is_some_and(|t| t.pending);
 
-        let pad = if narrow { 14. } else { 16. };
+        let width = ui::scale::units(w.viewport_size().width);
+        let chat_route = router::resolve(&self.path).chat == Some("V026");
+        let split = chat_route && width >= 1024.;
+        let layout = TaskLayout::new(width, pane_width, split);
+        let narrow = layout.narrow;
+        let pad = layout.header();
         let mut tabs = bar(p)
             .id("task-views")
             .role(Role::TabList)
@@ -685,8 +744,6 @@ impl Desktop {
         // The right edge follows the task pane when the side panel is resized.
         let anchor = std::rc::Rc::new(std::cell::Cell::new(gpui::Point::default()));
         let measured_status = anchor.clone();
-        let chat_route = router::resolve(&self.path).chat == Some("V026");
-        let split = chat_route && w.viewport_size().width >= px(1024.);
         let header = row()
             .on_children_prepainted(move |children, _, _| {
                 if let Some(bounds) = children.last() {
@@ -695,7 +752,7 @@ impl Desktop {
             })
             .flex_none()
             .px(px(pad))
-            .pt(px(if narrow { 20. } else { 12. }))
+            .pt(px(12. + layout.inset))
             .pb(px(if narrow { 5. } else { 6. }))
             .gap(px(6.))
             .child(
@@ -735,7 +792,8 @@ impl Desktop {
                         .truncate()
                         .font_weight(FontWeight::BLACK)
                         .text_size(px(if narrow { 17. } else { 19. }))
-                        .line_height(px(25.))
+                        .line_height(px(if narrow { 22.5 } else { 25. }))
+                        .debug_selector(|| "task-title".into())
                         .id("rename-task")
                         .role(Role::Heading)
                         .aria_level(1)
@@ -947,10 +1005,7 @@ impl Desktop {
             .flex_none()
             .child(header)
             .children(notice)
-            .child(self.message(&key, 0, p, narrow, false, pending, w, cx));
-        let width = ui::scale::units(w.viewport_size().width);
-        let compact_composer =
-            width < 640. || (width >= 1024. && router::resolve(&self.path).chat.is_some());
+            .child(self.message(&key, 0, p, layout, false, pending, w, cx));
         let composer = if self.trajectory {
             div()
         } else if archived {
@@ -958,7 +1013,7 @@ impl Desktop {
                 .text_center()
                 .p(px(16.))
         } else if self.team().is_empty() {
-            self.composer(field, p, compact_composer, split, cx)
+            self.composer(field, p, layout, cx)
         } else {
             div()
         };
@@ -967,20 +1022,10 @@ impl Desktop {
             w.request_animation_frame();
         }
         let pos = thread.chat.map.position(&list_state);
-        let measured = thread.chat.map.width.clone();
-        let pane = measured.get();
-        let wide = if pane > px(0.) {
-            pane >= px(768.)
-        } else {
-            !narrow
-        };
-        let small = if pane > px(0.) {
-            pane < px(640.)
-        } else {
-            compact_composer
-        };
-        // The compact shell has an 8px inset outside the conversation.
-        let inset = if narrow { 8. } else { 0. };
+
+        let wide = !narrow;
+        let small = layout.small;
+        let inset = layout.inset;
         let map = self
             .minimap(&key, pos, small, p, w, cx)
             .map(|d| d.mr(px(inset)));
@@ -991,10 +1036,9 @@ impl Desktop {
         };
         let links = self.links_panel(&key, p, wide, pos.shown, w, cx);
         let (inline, overlay) = if wide { (None, links) } else { (links, None) };
-        let plan = self.plan_panel(&key, p, w, cx).map(|d| {
-            d.mx(px(if wide { 16. } else { 14. }))
-                .mb(px(if inline.is_some() { 4. } else { 8. }))
-        });
+        let plan = self
+            .plan_panel(&key, p, w, cx)
+            .map(|d| d.mx(px(pad)).mb(px(if inline.is_some() { 4. } else { 8. })));
         let thread = &mut self.threads.get_mut(&key).unwrap();
         let pin = thread.chat.pinned.as_ref().and_then(|id| {
             thread
@@ -1107,7 +1151,7 @@ impl Desktop {
                 if index == 0 {
                     return div().h(px(0.)).into_any_element();
                 }
-                let row = this.message(&key, index, p, narrow, pos.shown, false, w, cx);
+                let row = this.message(&key, index, p, layout, pos.shown, false, w, cx);
                 if let Some(message) = this.threads[&key].messages.get(index) {
                     motion
                         .row(index, &message.text, row, w, cx)
@@ -1132,16 +1176,9 @@ impl Desktop {
             .child(
                 div()
                     .flex()
-                    .on_children_prepainted(move |children, w, _| {
+                    .on_children_prepainted(move |_, w, _| {
                         let after = list_state.logical_scroll_top();
-                        let width = children.first().map_or(px(0.), |r| r.size.width)
-                            + if pos.shown {
-                                px(inset + if small { 16. } else { 24. })
-                            } else {
-                                px(0.)
-                            };
-                        if measured.replace(width) != width
-                            || visible != list_state.viewport_bounds()
+                        if visible != list_state.viewport_bounds()
                             || before.item_ix != after.item_ix
                             || before.offset_in_item != after.offset_in_item
                             || pos.shown
@@ -1189,7 +1226,7 @@ impl Desktop {
         key: &Key,
         i: usize,
         p: Palette,
-        narrow: bool,
+        layout: TaskLayout,
         has_map: bool,
         pending: bool,
         w: &mut Window,
@@ -1217,14 +1254,13 @@ impl Desktop {
                         .is_some_and(|m| m.card.is_some())
             });
         }
+        let narrow = layout.narrow;
         let mut body = column()
             .group("reply")
-            .px(px(if !narrow {
-                16.
-            } else if i == 0 {
-                14.
+            .px(px(if i == 0 {
+                layout.header()
             } else {
-                12.
+                layout.messages()
             }))
             .when(narrow && has_map, |d| d.pr(px(4.)))
             .w_full();
@@ -1500,7 +1536,7 @@ impl Desktop {
             .or_insert_with(|| cx.focus_handle())
             .clone();
         let keep = toolbar.contains_focused(w, cx)
-            || (self.popup == Some(Popup::React)
+            || (matches!(self.popup, Some(Popup::React(_)))
                 && thread.chat.reaction_for.as_ref() == Some(&m.id));
         let actions = || {
             row()
@@ -1648,9 +1684,9 @@ impl Desktop {
                             && self.board.replies(key, false).can_send,
                         |d| {
                             d.child(
-                                button(format!("react-{i}"), "React", p, cx, move|t, _, _| {
+                                emoji_trigger(format!("react-{i}"), "React", p, cx, move|t, at| {
                                     if let Some(thread)=t.threads.get_mut(&reaction_key){thread.chat.reaction_for=Some(reaction_id.clone());}
-                                    t.popup = Some(Popup::React)
+                                    t.popup = Some(Popup::React(at))
                                 })
                                 .tooltip(ui::tooltip::title("React")).child(icon(SMILE,10.,p.quiet)),
                             )
@@ -2292,10 +2328,11 @@ impl Desktop {
         &self,
         field: Entity<Editor>,
         p: Palette,
-        narrow: bool,
-        split: bool,
+        layout: TaskLayout,
         cx: &Context<Self>,
     ) -> Div {
+        let narrow = layout.small;
+
         let key = Key::from_path(&self.path).unwrap();
         let task = self.board.task(&key);
         let staged = self.threads.get(&key).and_then(|t| t.staged.as_ref());
@@ -2364,8 +2401,8 @@ impl Desktop {
         #[cfg(feature = "voice")]
         let voice_status = self.voice_status(&field, &key.space, p, cx);
         let smile = SMILE;
-        let emoji = button("emoji", "Emoji", p, cx, |t, _, _| {
-            t.popup = Some(Popup::Emoji)
+        let emoji = emoji_trigger("emoji", "Emoji", p, cx, |t, at| {
+            t.popup = Some(Popup::Emoji(at))
         })
         .hint("Emoji", Side::Top, p)
         .size(px(24.))
@@ -2440,7 +2477,7 @@ impl Desktop {
                     .aria_label("waiting for the agent"),
             )
         })
-        .when(!narrow || split, |d| {
+        .when(!layout.phone, |d| {
             let color = if self.dark { 0xd4d4d8 } else { 0x4a5565 };
             d.child(
                 text(chip_label, 10., 15., color)
@@ -2490,6 +2527,7 @@ impl Desktop {
         let stoppable =
             working && !self.connection.offline && self.board.replies(&start_key, false).can_send;
         let inner = div()
+            .debug_selector(|| "task-composer".into())
             .relative()
             .rounded(px(4.))
             .bg(rgb(if self.dark { p.line } else { p.stage }))
@@ -2559,10 +2597,10 @@ impl Desktop {
             }));
         let area = div()
             .flex_none()
-            .mx(px(if narrow { 8. } else { 0. }))
+            .mx(px(layout.inset))
             .pt(px(if narrow { 8. } else { 16. }))
             .px(px(if narrow { 4. } else { 16. }))
-            .pb(px(if narrow && !split { 32. } else { 16. }))
+            .pb(px(layout.composer_bottom()))
             .border_t_1()
             .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
             .on_drop(cx.listener(|t, paths: &gpui::ExternalPaths, _, cx| {
@@ -3144,6 +3182,28 @@ impl Desktop {
         }
         cx.notify()
     }
+}
+
+// Measure the trigger itself so keyboard and pointer activation agree.
+fn emoji_trigger(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    p: Palette,
+    cx: &Context<Desktop>,
+    open: impl Fn(&mut Desktop, gpui::Point<gpui::Pixels>) + 'static,
+) -> Stateful<Div> {
+    let anchor = std::rc::Rc::new(std::cell::Cell::new(gpui::Point::default()));
+    let measured = anchor.clone();
+    button(id, label, p, cx, move |t, _, _| open(t, anchor.get()))
+        .relative()
+        .child(
+            gpui::canvas(
+                move |bounds, _, _| measured.set(bounds.origin),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
 }
 
 fn card_button(

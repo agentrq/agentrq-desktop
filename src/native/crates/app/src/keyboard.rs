@@ -147,7 +147,7 @@ impl Popup {
             Self::Delete => "Delete task",
             Self::Rename => "Rename task",
             Self::Agent => "Choose agent",
-            Self::Emoji | Self::React => "Choose emoji",
+            Self::Emoji(_) | Self::React(_) => "Choose emoji",
             Self::Profile => "Profile",
             Self::ProfileCard => "Account",
             Self::WindowMenu => "Window menu",

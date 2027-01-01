@@ -7,7 +7,6 @@ use std::{collections::HashMap, ops::Range, time::Instant};
 
 #[derive(Default)]
 pub struct Minimap {
-    pub width: std::rc::Rc<std::cell::Cell<Pixels>>,
     // Indices into the virtual list. Drafts and queued messages have no dots.
     pub rows: Vec<usize>,
     pub paused: bool,

@@ -79,8 +79,8 @@ enum Popup {
     Delete,
     Rename,
     Agent,
-    Emoji,
-    React,
+    Emoji(gpui::Point<gpui::Pixels>),
+    React(gpui::Point<gpui::Pixels>),
     Profile,
     ProfileCard,
     WindowMenu,
@@ -984,7 +984,7 @@ impl Desktop {
                     self.trajectory = false
                 }
             }
-            "/" if !k.modifiers.shift => self.popup = Some(Popup::Find),
+            // List views handle slash in their own search fields.
             "w" => self.popup = Some(Popup::Workspaces),
             "?" | "f1" => self.popup = Some(Popup::Help),
             "/" if k.modifiers.shift => self.popup = Some(Popup::Help),
@@ -1409,13 +1409,14 @@ impl Desktop {
                 ))
             }
             Popup::Agent => return self.agent_menu(panel, w, cx),
-            Popup::Emoji | Popup::React => {
+            Popup::Emoji(at) | Popup::React(at) => {
+                let composer = matches!(popup, Popup::Emoji(_));
                 let mut options = row().flex_wrap().gap(px(2.));
                 for emoji in task_detail::QUICK {
                     options = options.child(
-                        button(emoji, emoji, p, cx, move |t, w, cx| {
+                        button(emoji, format!("React {emoji}"), p, cx, move |t, w, cx| {
                             t.dismiss();
-                            if popup == Popup::React {
+                            if !composer {
                                 if let Some(k) = Key::from_path(&t.path) {
                                     t.queue_reply(&k, emoji.into(), vec![], cx);
                                 }
@@ -1432,6 +1433,7 @@ impl Desktop {
                                 });
                             }
                         })
+                        .role(Role::MenuItem)
                         .size(px(28.))
                         .rounded_full()
                         .text_size(px(16.))
@@ -1439,7 +1441,7 @@ impl Desktop {
                         .child(task_detail::reaction_glyph(emoji, 16., cx)),
                     );
                 }
-                if popup == Popup::Emoji {
+                if composer {
                     options = options.child(
                         button("all-emoji", "All emoji", p, cx, |t, w, cx| {
                             t.dismiss();
@@ -1459,17 +1461,33 @@ impl Desktop {
                                 }
                             }
                         })
+                        .role(Role::MenuItem)
                         .size(px(28.))
                         .rounded_full()
                         .justify_center()
                         .child(icon(PLUS, 14., p.quiet)),
                     );
                 }
-                panel = panel
+                let width = px(if composer { 278. } else { 248. });
+                let height = px(38.);
+                let top = at.y - height - px(if composer { 8. } else { 4. });
+                let (left, top) = workspace_menu::context_position(
+                    gpui::point(at.x, top.max(px(8.))),
+                    w.viewport_size(),
+                    width,
+                    height,
+                );
+                let menu = panel
+                    .debug_selector(|| "emoji-menu".into())
+                    .role(Role::Menu)
+                    .aria_label("Emoji")
+                    .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                    .shadow(theme::shadow_xl())
                     .p(px(4.))
-                    .w(px(if popup == Popup::Emoji { 278. } else { 248. }))
+                    .w(width)
                     .rounded_full()
-                    .child(options)
+                    .child(options);
+                return div().absolute().left(left).top(top).child(menu);
             }
             Popup::Application(index) => return self.application_dropdown(index, panel, p, cx),
             Popup::WindowMenu | Popup::ProfileCard => {
@@ -2107,7 +2125,19 @@ impl Render for Desktop {
                             width - sidebar_width - if compact { 0. } else { 18. } < 768.,
                             cx,
                         ),
-                        Outlet::Conversation => self.conversation(p, narrow, w, cx),
+                        Outlet::Conversation => {
+                            let panel = self
+                                .guest
+                                .as_ref()
+                                .map_or(0., |panel| panel.read(cx).layout_width(width - inset));
+                            let gap = if compact && self.guest.is_none() {
+                                0.
+                            } else {
+                                16.
+                            };
+                            let borders = if compact { 0. } else { 2. };
+                            self.conversation(p, width - inset - panel - gap - borders, w, cx)
+                        }
                         Outlet::Page(render) => render(&Screen {
                             client: &self.client,
                             path: &self.path,

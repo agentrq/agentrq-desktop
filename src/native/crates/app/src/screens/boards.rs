@@ -342,7 +342,7 @@ impl Desktop {
                     .bg(rgb(p.stage))
                     .px(px(8.))
                     .pb(px(8.))
-                    .child(self.conversation(p, true, w, cx)),
+                    .child(self.conversation(p, width - 34., w, cx)),
             )
             .child(handle)
             .child(page.flex_1().min_w_0());

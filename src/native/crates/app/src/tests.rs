@@ -861,6 +861,57 @@ fn minimap_jumps_and_resumes_on_a_narrow_thread(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn panel_task_padding_follows_the_card_inside_a_desktop_window(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new("/tasks/active/w0/t0".into(), true, false);
+        d.titlebar.mac = true;
+        d.panel = true;
+        d
+    });
+    cx.simulate_resize(size(px(1056.), px(720.)));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let card = cx.debug_bounds("content-card").unwrap();
+    let title = cx.debug_bounds("task-title").unwrap();
+    let composer = cx.debug_bounds("task-composer").unwrap();
+    assert_eq!(title.left(), card.left() + px(33.));
+    assert!((title.center().y - px(67.)).abs() <= px(1.));
+    assert_eq!(composer.left(), card.left() + px(5.));
+    assert_eq!(composer.right(), card.right() - px(5.));
+    assert_eq!((composer.top(), composer.bottom()), (px(595.), px(679.)));
+}
+
+#[gpui::test]
+fn panel_emoji_menu_tracks_its_trigger(cx: &mut TestAppContext) {
+    let (app, cx) =
+        cx.add_window_view(|_, _| Desktop::new("/tasks/active/w0/t0".into(), true, false));
+    cx.simulate_resize(size(px(1280.), px(860.)));
+    for (label, gap, width) in [("Emoji", 8., 278.), ("React", 4., 248.)] {
+        click_task_button(cx, label);
+        let button = cx.debug_bounds(label).unwrap();
+        let menu = cx.debug_bounds("emoji-menu").unwrap();
+        assert_eq!(menu.left(), button.left());
+        assert_eq!(menu.bottom(), button.top() - px(gap));
+        assert_eq!(menu.size.width, px(width));
+        assert_eq!(cx.debug_bounds("All emoji").is_some(), label == "Emoji");
+        cx.simulate_keystrokes("escape");
+        cx.update(|_, cx| assert!(app.read(cx).popup.is_none()));
+    }
+}
+
+#[gpui::test]
+fn panel_slash_does_not_steal_global_find(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    cx.simulate_keystrokes("/");
+    cx.update(|_, cx| assert!(app.read(cx).popup.is_none()));
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    });
+    cx.update(|_, cx| assert!(app.read(cx).commands.is_some()));
+}
+
+#[gpui::test]
 fn panel_tracks_card_edges(cx: &mut TestAppContext) {
     let (events, _inbox) = system::channel();
     cx.update(|cx| cx.set_global(events));
