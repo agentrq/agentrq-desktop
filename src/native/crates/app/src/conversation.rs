@@ -205,7 +205,8 @@ impl Chat {
             if matches!(
                 m.metadata["type"].as_str(),
                 Some("agent_usage" | "agent_notice" | "agent_thought")
-            ) {
+            ) || (m.metadata["type"] == "draft" && m.text.trim().is_empty())
+            {
                 self.hidden.insert(i);
                 continue;
             }
@@ -422,10 +423,7 @@ impl Thread {
             .rev()
             .find(|m| m.metadata["type"] == "agent_usage");
         if let Some(m) = usage {
-            if m.metadata["turnStartedAt"]
-                .as_str()
-                .is_some_and(|s| !s.is_empty())
-            {
+            if marked_start(m).is_some() {
                 return true;
             }
             if let Some(at) = messages
@@ -636,30 +634,43 @@ pub(crate) fn working(
         .unwrap_or_default();
     agent_name(board.space(&key.space), registry, chosen)
 }
-pub(crate) fn active_since(messages: &[Message]) -> Option<i64> {
-    let parse = |s: &serde_json::Value| {
-        chrono::DateTime::parse_from_rfc3339(s.as_str()?)
-            .ok()
-            .map(|d| d.timestamp_millis())
-    };
-    let started = messages
-        .first()
-        .and_then(|m| m.metadata["transitions"].as_array())
-        .and_then(|v| v.iter().rev().find(|s| s["toState"] == "ongoing"))
-        .and_then(|s| parse(&s["createdAt"]));
+fn timestamp(value: &serde_json::Value) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(value.as_str()?)
+        .ok()
+        .map(|d| d.timestamp_millis())
+}
+
+fn marked_start(m: &Message) -> Option<i64> {
+    timestamp(&m.metadata["turnStartedAt"])
+        .filter(|start| Some(*start) > timestamp(&m.metadata["reportedAt"]))
+}
+
+// A progress reply clears the glance. A later status change resets only the clock.
+pub(crate) fn activity_since(messages: &[Message]) -> Option<i64> {
     let last = messages
         .iter()
         .skip(1)
         .rev()
-        .find(|m| m.created.is_some() && (m.mine || m.metadata["type"].is_null()))
+        .find(|m| {
+            m.created.is_some() && (m.mine || m.metadata["type"].as_str().unwrap_or("").is_empty())
+        })
         .and_then(|m| m.created)
         .map(|t| t.timestamp_millis());
     let footer = messages
         .iter()
         .rev()
         .find(|m| m.metadata["type"] == "agent_usage")
-        .and_then(|m| parse(&m.metadata["turnStartedAt"]));
-    started.max(last).max(footer)
+        .and_then(marked_start);
+    last.max(footer)
+}
+
+pub(crate) fn active_since(messages: &[Message]) -> Option<i64> {
+    let started = messages
+        .first()
+        .and_then(|m| m.metadata["transitions"].as_array())
+        .and_then(|v| v.iter().rev().find(|s| s["toState"] == "ongoing"))
+        .and_then(|s| timestamp(&s["createdAt"]));
+    started.max(activity_since(messages))
 }
 #[test]
 fn replies_keep_their_own_writer_and_time() {

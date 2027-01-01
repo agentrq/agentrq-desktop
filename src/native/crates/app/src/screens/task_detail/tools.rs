@@ -31,11 +31,512 @@ impl Activities {
     }
 }
 
+#[derive(Default)]
+pub struct Working {
+    busy: bool,
+    resuming: bool,
+    asking: bool,
+    start: Option<i64>,
+    since: Option<i64>,
+    folded: bool,
+    inspected: Option<String>,
+}
+
+// The two ends of the handoff can be far apart. Invalidate the old anchor
+// and the new one without resetting the reader's list or its tail following.
+pub(super) fn prepare(thread: &mut Thread, busy: bool, resuming: bool, asking: bool) {
+    let trace = &mut thread.trace;
+    let changed = trace.dirty || trace.message_len != thread.messages.len();
+    let last = |trace: &Trace| trace.groups.iter().find_map(|(&i, g)| g.last.then_some(i));
+    if !changed
+        && (busy, resuming, asking)
+            == (
+                trace.working.busy,
+                trace.working.resuming,
+                trace.working.asking,
+            )
+    {
+        return;
+    }
+    let previous = last(trace);
+    if changed {
+        trace.refresh(&thread.messages, &trace.query.clone());
+    }
+    let state = &mut trace.working;
+    if busy || resuming {
+        state.since = crate::conversation::activity_since(&thread.messages);
+        state.start = crate::conversation::active_since(&thread.messages)
+            .or(state.start)
+            .or_else(|| Some(chrono::Utc::now().timestamp_millis()));
+    } else {
+        state.start = None;
+        state.inspected = None;
+    }
+    state.busy = busy;
+    state.resuming = resuming;
+    state.asking = asking;
+    let end = thread.messages.len();
+    for i in [previous, last(trace), Some(end)]
+        .into_iter()
+        .flatten()
+        .filter(|i| *i <= end)
+    {
+        thread.list.remeasure_items(i..i + 1);
+    }
+}
+
+fn verb(name: &str) -> Option<(usize, &'static str, &'static str)> {
+    let name = name.trim().to_ascii_lowercase();
+    let starts = |prefixes: &[&str]| prefixes.iter().any(|s| name.starts_with(s));
+    Some(match name.as_str() {
+        _ if starts(&["websearch"]) => (SEARCH, "Searched the web for", "search the web for"),
+        _ if starts(&["bash", "shell", "exec", "run"]) => (RUN, "Ran", "run"),
+        _ if starts(&["read"]) => (READ, "Read", "read"),
+        _ if starts(&["edit", "multiedit"]) => (EDIT, "Edited", "edit"),
+        _ if starts(&["write", "create"]) => (EDIT, "Wrote", "write"),
+        "delete" | "deletefile" | "deletefiles" | "delete_file" | "delete_files" => {
+            (EDIT, "Deleted", "delete")
+        }
+        "move" | "movefile" | "movefiles" | "move_file" | "move_files" => (EDIT, "Moved", "move"),
+        _ if starts(&["grep", "glob", "search", "find"]) => (SEARCH, "Searched for", "search for"),
+        _ if starts(&["fetch", "webfetch"]) => (READ, "Fetched", "fetch"),
+        "task" | "agent" => (TOOL, "Delegated", "delegate"),
+        _ => return None,
+    })
+}
+
+fn first_line(s: &str) -> String {
+    let mut lines = s.trim().lines();
+    let first = lines
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut short = String::new();
+    let mut len = 0;
+    for c in first.chars() {
+        len += c.len_utf16();
+        if len > 80 {
+            short.push('…');
+            break;
+        }
+        short.push(c);
+    }
+    let more = lines.count();
+    if more > 0 {
+        short.push_str(&format!(
+            " (and {more} more line{})",
+            if more == 1 { "" } else { "s" }
+        ));
+    }
+    short
+}
+
+fn humanize(name: &str) -> String {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([a-z0-9])([A-Z])").unwrap());
+    static SEP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[_-]+").unwrap());
+    let mut label = SEP
+        .replace_all(&WORD.replace_all(name, "$1 $2"), " ")
+        .trim()
+        .to_lowercase();
+    if let Some(first) = label.get_mut(..1) {
+        first.make_ascii_uppercase()
+    }
+    label
+}
+
+fn describe(e: &Entry) -> (usize, String) {
+    let raw = e.label.trim();
+    let say = |did: String, todo: String| match e.status.as_str() {
+        "pending" => format!("Wants to {todo}"),
+        "deny" | "denied" => format!("Not allowed to {todo}"),
+        "cancel" | "cancelled" => format!("Cancelled: {todo}"),
+        _ => did,
+    };
+    let named = |label: String| (TOOL, say(label.clone(), format!("use {label}")));
+    if raw.is_empty() {
+        return (TOOL, say("Used a tool".into(), "use a tool".into()));
+    }
+    if raw == "Unknown Tool" && !e.description.is_empty() && e.description != raw {
+        return named(first_line(&e.description));
+    }
+    if let Some((server, tool)) = raw.strip_prefix("mcp__").and_then(|s| s.split_once("__")) {
+        static ACTION: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r#""action"\s*:\s*"([a-zA-Z]+)""#).unwrap());
+        let action = ACTION
+            .captures(&e.input)
+            .map(|c| format!(" {}", &c[1]))
+            .unwrap_or_default();
+        let server = server.trim_start_matches("claude_ai_").replace('_', " ");
+        return named(format!(
+            "{} ({server})",
+            humanize(&format!("{tool}{action}"))
+        ));
+    }
+    if raw.eq_ignore_ascii_case("todowrite") {
+        return (
+            TOOL,
+            say(
+                "Updated the to-do list".into(),
+                "update the to-do list".into(),
+            ),
+        );
+    }
+    let input = serde_json::from_str::<Value>(&e.input).unwrap_or_default();
+    let mut gist = if let Some(map) = input.as_object() {
+        [
+            "command",
+            "file_path",
+            "filePath",
+            "path",
+            "url",
+            "query",
+            "pattern",
+            "description",
+            "prompt",
+        ]
+        .iter()
+        .filter_map(|k| map.get(*k))
+        .chain(map.values())
+        .filter_map(Value::as_str)
+        .find(|s| !s.is_empty())
+        .map(first_line)
+        .unwrap_or_default()
+    } else {
+        first_line(&e.input)
+    };
+    if gist.is_empty() && e.description != raw {
+        gist = first_line(&e.description);
+    }
+    if let Some((kind, did, todo)) = verb(raw) {
+        let with = |s: &str| {
+            if gist.is_empty() {
+                s.to_owned()
+            } else {
+                format!("{s} {gist}")
+            }
+        };
+        return (kind, say(with(did), with(todo)));
+    }
+    let name = humanize(raw);
+    named(if gist.is_empty() {
+        name
+    } else {
+        format!("{name}: {gist}")
+    })
+}
+
+impl Working {
+    fn recent<'a>(&self, trace: &'a Trace) -> impl DoubleEndedIterator<Item = usize> + 'a {
+        let start = self
+            .since
+            .map_or(0, |at| trace.rows.partition_point(|e| e.time < at));
+        (start..trace.rows.len()).filter(|&i| trace.rows[i].tool)
+    }
+}
+
+fn glyph(kind: usize) -> &'static str {
+    match kind {
+        READ => {
+            r#"<g stroke-width="2"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></g>"#
+        }
+        EDIT => r#"<path stroke-width="2" d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/>"#,
+        RUN => r#"<path stroke-width="2" d="M4 17l6-6-6-6M12 19h8"/>"#,
+        SEARCH => {
+            r#"<g stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></g>"#
+        }
+        _ => {
+            r#"<path stroke-width="2" d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>"#
+        }
+    }
+}
+
+impl Desktop {
+    pub(super) fn working_block(
+        &self,
+        key: &Key,
+        layout: TaskLayout,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let thread = &self.threads[key];
+        let trace = &thread.trace;
+        let state = &trace.working;
+        let Some(start) = state.start else {
+            return div();
+        };
+        let agent =
+            crate::conversation::working(&self.board, key, &self.registry, &thread.messages);
+        let body = column().min_w_0().pb(px(24.));
+        if state.asking {
+            let ink = if self.dark { 0xfdc700 } else { 0xd08700 };
+            let timer = w.use_keyed_state(format!("waiting-{start}-{ink}"), cx, |_, _| BusyClock {
+                start,
+                ink,
+                header: None,
+            });
+            let clock = timer
+                .cached(gpui::StyleRefinement::default().w(px(56.)).h(px(16.5)))
+                .into_any_element();
+            return body.child(self.question_row(
+                &agent,
+                Some(clock),
+                layout.terminal_short,
+                p,
+                cx,
+            ));
+        }
+
+        let recent = state.recent(trace).rev().take(3).collect::<Vec<_>>();
+        let can_fold = state.busy && !state.resuming && !recent.is_empty();
+        let folded = state.folded;
+        let summary = if can_fold && folded {
+            summary(
+                &state
+                    .recent(trace)
+                    .map(|i| call_at(trace, i))
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            String::new()
+        };
+        let thought = thread
+            .messages
+            .last()
+            .filter(|m| m.metadata["type"] == "draft")
+            .and_then(|m| m.metadata["thought"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let label = if state.resuming {
+            "Resuming session…".into()
+        } else {
+            format!("{agent} is working")
+        };
+        let header = WorkingHeader {
+            key: key.clone(),
+            desktop: cx.weak_entity(),
+            p,
+            label: label.clone(),
+            thought,
+            summary,
+            folded: can_fold.then_some(folded),
+            resuming: state.resuming,
+        };
+        let id = format!(
+            "busy-{}-{start}-{}-{}-{:?}-{}-{}",
+            key.id, p.stage, header.label, header.folded, header.summary, header.thought
+        );
+        let timer = w.use_keyed_state(id, cx, |_, _| BusyClock {
+            start,
+            ink: p.quiet,
+            header: Some(header),
+        });
+        let dots = w.use_keyed_state(("typing-dots", p.muted as usize), cx, |_, _| {
+            Typing(p.muted)
+        });
+        let body = body.child(
+            row()
+                .gap(px(8.))
+                .w_full()
+                .min_w_0()
+                .id("working")
+                .role(Role::Status)
+                .debug_selector(|| "working".into())
+                .aria_label(label)
+                .child(
+                    dots.cached(
+                        gpui::StyleRefinement::default()
+                            .w(px(16.))
+                            .h(px(6.))
+                            .flex_none(),
+                    ),
+                )
+                .child(
+                    timer.cached(
+                        gpui::StyleRefinement::default()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(16.5)),
+                    ),
+                ),
+        );
+        if !state.busy || folded || recent.is_empty() {
+            return body;
+        }
+        let host = ContextRow {
+            key,
+            index: thread.messages.len(),
+            p,
+            dark: self.dark,
+            cx,
+        };
+        let mut list = column()
+            .mt(px(4.))
+            .ml(px(4.))
+            .pl(px(12.))
+            .gap(px(6.))
+            .min_w_0()
+            .border_l(px(2.))
+            .border_color(rgb(if self.dark { 0x3f3f46 } else { p.line }));
+        for (age, &i) in recent.iter().enumerate().rev() {
+            let e = &trace.rows[i];
+            let (kind, label) = describe(e);
+            let id = e.id.clone();
+            let inspected = !self.hide_tools && state.inspected.as_ref() == Some(&id);
+            let content = row()
+                .min_w_0()
+                .w_full()
+                .gap(px(8.))
+                .text_color(rgb(p.quiet))
+                .when(age > 0, |d| d.opacity(0.7))
+                .when(!self.hide_tools, |d| {
+                    d.hover(move |s| s.text_color(rgb(p.button)))
+                })
+                .child(icon(glyph(kind), 12., p.quiet))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .line_height(px(16.5))
+                        .min_w_0()
+                        .truncate()
+                        .child(label.clone()),
+                );
+            if self.hide_tools {
+                list = list.child(content);
+            } else {
+                let k = key.clone();
+                list = list.child(
+                    button(format!("working-{id}"), label, p, cx, move |d, _, cx| {
+                        if let Some(t) = d.threads.get_mut(&k) {
+                            t.trace.working.inspected = (!inspected).then(|| id.clone());
+                            let end = t.messages.len();
+                            t.list.remeasure_items(end..end + 1);
+                            if !inspected {
+                                d.finder_event("ui_tool_activity_inspect", cx);
+                            }
+                        }
+                    })
+                    .w_full()
+                    .min_w_0()
+                    .aria_expanded(inspected)
+                    .child(content),
+                );
+            }
+            if inspected
+                && let Some(group) = trace
+                    .groups
+                    .values()
+                    .find(|g| g.calls.binary_search(&i).is_ok())
+            {
+                list = list.child(host.inspector(
+                    &call_at(trace, i),
+                    trace.split.contains(&e.id),
+                    group,
+                ));
+            }
+        }
+        body.child(list)
+    }
+}
+
+pub(super) struct WorkingHeader {
+    key: Key,
+    desktop: gpui::WeakEntity<Desktop>,
+    p: Palette,
+    label: String,
+    thought: String,
+    summary: String,
+    folded: Option<bool>,
+    resuming: bool,
+}
+
+impl WorkingHeader {
+    pub(super) fn line(&self, elapsed: String) -> Div {
+        let p = self.p;
+        let label = if self.resuming {
+            self.label.clone()
+        } else {
+            format!("{} · {elapsed}", self.label)
+        };
+        let mut line = row().w_full().min_w_0().gap(px(8.));
+        if let Some(folded) = self.folded {
+            let desktop = self.desktop.clone();
+            let key = self.key.clone();
+            let name = if folded {
+                format!("{label} · {}", self.summary)
+            } else {
+                label.clone()
+            };
+            line = line.child(
+                ui::rows::button("working-fold", name, p, move |_, _, cx| {
+                    let _ = desktop.update(cx, |d, cx| {
+                        if let Some(t) = d.threads.get_mut(&key) {
+                            t.trace.working.folded = !folded;
+                            let end = t.messages.len();
+                            t.list.remeasure_items(end..end + 1);
+                            cx.notify();
+                        }
+                    });
+                })
+                .debug_selector(|| "working-fold".into())
+                .aria_expanded(!folded)
+                .gap(px(4.))
+                .min_w_0()
+                .text_size(px(11.))
+                .line_height(px(16.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(p.quiet))
+                .group("working-toggle")
+                .child(
+                    div()
+                        .flex_none()
+                        .group_hover("working-toggle", move |s| s.text_color(rgb(p.button)))
+                        .child(label),
+                )
+                .when(folded, |d| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .debug_selector(|| self.summary.clone())
+                            .child(format!("· {}", self.summary)),
+                    )
+                })
+                .child(icon(
+                    if folded {
+                        r#"<path stroke-width="2.5" d="M9 5l7 7-7 7"/>"#
+                    } else {
+                        r#"<path stroke-width="2.5" d="M5 9l7 7-7 7"/>"#
+                    },
+                    12.,
+                    p.quiet,
+                )),
+            );
+        } else {
+            line = line.child(
+                text(label, 11., 16.5, p.quiet)
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM),
+            );
+        }
+        line.when(!self.thought.is_empty(), |d| {
+            d.child(
+                text(self.thought.clone(), 11., 16.5, p.muted)
+                    .italic()
+                    .min_w_0()
+                    .truncate()
+                    .debug_selector(|| self.thought.clone()),
+            )
+        })
+    }
+}
+
 struct Overview {
     revision: u64,
     label: String,
     expanded: bool,
-    running: Option<String>,
 }
 
 #[derive(Default)]
@@ -46,6 +547,7 @@ pub struct Group {
     start: i64,
     end: i64,
     answered: bool,
+    last: bool,
 }
 pub fn groups(messages: &[Message], rows: &[Entry]) -> HashMap<usize, Group> {
     let mut anchors = vec![(i64::MIN, 0)];
@@ -81,6 +583,9 @@ pub fn groups(messages: &[Message], rows: &[Entry]) -> HashMap<usize, Group> {
         g.calls.push(ix);
         g.end = g.end.max(e.time);
         g.answered = replies.last().is_some_and(|t| *t >= e.time);
+    }
+    if let Some(last) = result.values_mut().max_by_key(|g| g.calls.last().copied()) {
+        last.last = true;
     }
     result
 }
@@ -137,13 +642,12 @@ impl<'a> Call<'a> {
                 ),
                 _ => None,
             });
-        let starts = |keys: &[&str]| keys.iter().any(|s| name.starts_with(s));
         static EDIT_FILE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"\b(?:edit|write|replace|create|delete|move)_?files?\b").unwrap()
         });
         static READ_FILE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"\b(?:view|read|open)_?files?\b").unwrap());
-        let live_kind = live["kind"].as_str();
+        let live_kind = live["kind"].as_str().filter(|s| !s.is_empty());
         let kind = match live_kind {
             Some("execute") => RUN,
             Some("read" | "fetch") => READ,
@@ -152,11 +656,8 @@ impl<'a> Call<'a> {
             Some(_) => TOOL,
             None if EDIT_FILE.is_match(&name) => EDIT,
             None if READ_FILE.is_match(&name) => READ,
-            None if given.is_some() || starts(&["bash", "shell", "exec", "run"]) => RUN,
-            None if starts(&["read", "fetch", "webfetch"]) => READ,
-            None if starts(&["edit", "multiedit", "write", "create", "delete", "move"]) => EDIT,
-            None if starts(&["grep", "glob", "search", "find", "websearch"]) => SEARCH,
-            _ => TOOL,
+            None if given.is_some() => RUN,
+            _ => verb(&name).map_or(TOOL, |v| v.0),
         };
         let change = match live_kind.unwrap_or(name.rsplit("__").next().unwrap_or_default()) {
             v if v.starts_with("delete") => "Delete",
@@ -227,22 +728,19 @@ impl<'a> Call<'a> {
             gist,
         }
     }
-    fn label(&self, running: bool) -> String {
+    fn label(&self) -> String {
         let file = self
             .files
             .first()
             .map(|s| short_path(s))
             .unwrap_or_default();
         let (did, todo) = match self.kind {
-            RUN if !self.command.is_empty() || running => {
+            RUN if !self.command.is_empty() => {
                 let cmd = [&self.command, &self.e.description, &self.e.label]
                     .into_iter()
                     .find(|s| !s.is_empty())
                     .and_then(|s| s.lines().next())
                     .unwrap_or("");
-                if running {
-                    return format!("Running {cmd}");
-                }
                 (cmd.into(), format!("run {cmd}"))
             }
             READ | EDIT if !file.is_empty() => {
@@ -251,9 +749,6 @@ impl<'a> Call<'a> {
                 } else {
                     self.change
                 };
-                if running {
-                    return format!("{}ing {file}", verb.trim_end_matches('e'));
-                }
                 (
                     format!("{verb} {file}"),
                     format!("{} {file}", verb.to_lowercase()),
@@ -518,7 +1013,7 @@ fn call_at(trace: &Trace, ix: usize) -> Call<'_> {
         e,
         trace
             .live
-            .get(e.id.trim_start_matches("t-"))
+            .get(e.id.strip_prefix("t-").unwrap_or(&e.id))
             .unwrap_or(&Value::Null),
     )
 }
@@ -541,15 +1036,9 @@ impl Group {
                 c.status == "Waiting for you"
                     || (!self.answered && matches!(c.status, "Denied" | "Stopped" | "Failed"))
             });
-            let running = calls
-                .iter()
-                .rev()
-                .find(|c| c.status == "Running" && !self.answered)
-                .map(|c| c.label(true));
             self.overview.replace(Some(Overview {
                 revision,
                 expanded,
-                running,
                 label: summary(&calls),
             }));
         }
@@ -565,14 +1054,8 @@ impl ContextRow<'_, '_> {
         let id = c.e.id.clone();
         let inspected = trace.inspected.get(mid) == Some(&id);
         let k = mid.to_owned();
-        let label = c.label(false);
-        let svg = [
-            FILE,
-            r#"<path stroke-width="2" d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/>"#,
-            r#"<path stroke-width="2" d="M4 17l6-6-6-6M12 19h8"/>"#,
-            ui::icons::SEARCH,
-            WRENCH,
-        ][c.kind];
+        let label = c.label();
+        let svg = glyph(c.kind);
         self.action(format!("inspect-{id}"), label.clone(), move |t| {
             if inspected {
                 t.inspected.remove(&k);
@@ -634,6 +1117,9 @@ pub fn view(
 ) -> Option<Div> {
     let trace = &t.trace;
     let g = trace.groups.get(&i)?;
+    if g.last && trace.working.busy {
+        return None;
+    }
     let host = ContextRow {
         key,
         index: i,
@@ -644,28 +1130,15 @@ pub fn view(
     let overview = g.overview(trace);
     let mid = t.messages[i].id.clone();
     let open = trace.folds.get(&mid).copied().unwrap_or(overview.expanded);
-    let current = overview.running.as_ref();
-    let end = if current.is_some() {
-        chrono::Utc::now().timestamp_millis()
-    } else {
-        g.end
-    };
-    let s = end.saturating_sub(g.start).max(0) / 1000;
-    let elapsed = if s >= 3600 {
-        format!("{}h {:02}m", s / 3600, s / 60 % 60)
-    } else if s >= 60 {
-        format!("{}m {:02}s", s / 60, s % 60)
-    } else {
-        format!("{s}s")
-    };
+    let elapsed = busy_time(g.end.saturating_sub(g.start) / 1000);
     let title = format!("Worked for {elapsed} · {}", overview.label);
     let k = mid.clone();
     let d = column()
+        .debug_selector(|| "worked-group".into())
         .ml(px(4.))
         .pl(px(12.))
         // The message action row already includes the gap before this group.
-        .when(i == 0, |d| d.my(px(8.)))
-        .when(i > 0, |d| d.mb(px(16.)))
+        .mb(px(16.))
         .min_w_0()
         .border_l(px(2.))
         .border_color(rgb(if dark { 0x3f3f46 } else { p.line }))
@@ -692,15 +1165,7 @@ pub fn view(
             ),
         );
     if !open {
-        return Some(d.when_some(current, |d, c| {
-            d.child(
-                row()
-                    .mt(px(6.))
-                    .gap(px(8.))
-                    .child(div().rounded_full().size(px(6.)).bg(rgb(p.muted)))
-                    .child(text(c.clone(), 11., 16.5, p.button).truncate()),
-            )
-        }));
+        return Some(d);
     }
     let mut list = column().mt(px(6.)).gap(px(2.));
     if g.calls.len() > 100 {
@@ -760,6 +1225,141 @@ pub fn view(
     }
     Some(d.child(list))
 }
+#[gpui::test]
+fn live_turn_replaces_the_glance_once(cx: &mut gpui::TestAppContext) {
+    use crate::worker::Update;
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    for (width, start) in [(1280., false), (420., true)] {
+        let (app, view) = cx.add_window_view(|_, _| {
+            let mut desktop = Desktop::new(path.into(), true, false);
+            desktop.board.spaces[0].supports_stop = true;
+            desktop.board.spaces[0].ends_turns = true;
+            desktop.threads.insert(key.clone(), Thread::default());
+            desktop
+        });
+        view.simulate_resize(gpui::size(px(width), px(860.)));
+        view.update(|w, cx| {
+            cx.set_reduce_motion(true);
+            w.activate_window();
+        });
+        let message = |i, mine| Message {
+            id: format!("m{i}"),
+            text: if mine { "Check the export" } else { "Done" }.into(),
+            mine,
+            created: chrono::DateTime::from_timestamp(i, 0).map(|t| t.fixed_offset()),
+            ..Default::default()
+        };
+        let mut calls = vec![];
+        for n in 0..=20 {
+            if n > 0 {
+                calls.push(std::sync::Arc::new(client::routes::ToolCall {
+                    id: Some(format!("{n}")),
+                    tool_name: Some("Shell".into()),
+                    input_preview: Some(format!(r#"{{"command":"check {n}"}}"#)),
+                    created_at: Some(chrono::DateTime::from_timestamp(n, 0).unwrap().to_rfc3339()),
+                    status: Some(if n == 3 { "failed" } else { "completed" }.into()),
+                    ..Default::default()
+                }));
+            }
+            app.update(view, |d, cx| {
+                let changes = if n == 0 && !start {
+                    vec![message(0, true)]
+                } else {
+                    vec![]
+                };
+                d.receive(
+                    Update::Feed(
+                        key.clone(),
+                        d.threads[&key].messages.len(),
+                        changes,
+                        calls.clone(),
+                    ),
+                    cx,
+                );
+                cx.notify();
+            });
+            view.update(|w, cx| w.draw(cx).clear(cx));
+            assert!(view.debug_bounds("working").is_some());
+            assert_eq!(view.debug_bounds("working-fold").is_some(), n > 0);
+            for (i, name) in [
+                "Ran check 1",
+                "Ran check 2",
+                "Ran check 3",
+                "Ran check 4",
+                "Ran check 5",
+                "Ran check 6",
+                "Ran check 7",
+                "Ran check 8",
+                "Ran check 9",
+                "Ran check 10",
+                "Ran check 11",
+                "Ran check 12",
+                "Ran check 13",
+                "Ran check 14",
+                "Ran check 15",
+                "Ran check 16",
+                "Ran check 17",
+                "Ran check 18",
+                "Ran check 19",
+                "Ran check 20",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(
+                    view.debug_bounds(name).is_some(),
+                    (n - 3..n).contains(&(i as i64)),
+                    "step {n}, {name}"
+                );
+            }
+            assert!(view.debug_bounds("worked-group").is_none());
+        }
+        let click = |view: &mut gpui::VisualTestContext, label: &'static str| {
+            let pos = view.debug_bounds(label).unwrap().center();
+            view.simulate_click(pos, Default::default());
+            view.update(|w, cx| w.draw(cx).clear(cx));
+        };
+        click(view, "working-fold");
+        assert!(view.debug_bounds("Ran 20 commands").is_some());
+        assert!(view.debug_bounds("Ran check 20").is_none());
+        click(view, "working-fold");
+        click(view, "Ran check 20");
+        app.read_with(view, |d, _| {
+            assert_eq!(
+                d.threads[&key].trace.working.inspected.as_deref(),
+                Some("t-20")
+            )
+        });
+        app.update(view, |d, cx| {
+            let mut footer = message(22, false);
+            footer.metadata = serde_json::json!({"type":"agent_usage"});
+            d.receive(
+                Update::Feed(
+                    key.clone(),
+                    d.threads[&key].messages.len(),
+                    vec![message(21, false), footer],
+                    calls.clone(),
+                ),
+                cx,
+            );
+            cx.notify();
+        });
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(view.debug_bounds("working").is_none());
+        assert!(view.debug_bounds("Ran check 20").is_none());
+        let title = if start {
+            "Worked for 20s · Ran 20 commands"
+        } else {
+            "Worked for 21s · Ran 20 commands"
+        };
+        assert!(view.debug_bounds(title).is_some(), "{title}");
+        app.read_with(view, |d, _| {
+            assert_eq!(d.threads[&key].trace.groups.len(), 1)
+        });
+    }
+}
+
 #[std::prelude::v1::test]
 fn verdicts_keep_wrappers_and_files_count_once() {
     let e = Entry {
@@ -778,12 +1378,12 @@ fn verdicts_keep_wrappers_and_files_count_once() {
         Call::new(&e, &live),
         Call::new(&e, &live),
     ];
-    assert_eq!(calls[0].label(false), "npm test");
+    assert_eq!(calls[0].label(), "npm test");
     assert_eq!(
-        calls[1].label(false),
+        calls[1].label(),
         "Not allowed to run bash -lc 'sudo npm test'"
     );
-    assert_eq!(calls[2].label(false), "Edit src/a");
+    assert_eq!(calls[2].label(), "Edit src/a");
     assert_eq!(
         summary(&calls),
         "Changed 1 file, ran 1 command, 1 not allowed"

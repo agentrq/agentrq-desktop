@@ -188,14 +188,14 @@ pub fn typing(color: u32) -> impl IntoElement {
             let seconds = (phase % FPS) as f32 / FPS as f32;
             for i in 0..3 {
                 let y = if moving { bounce(seconds, i) } else { 0. };
-                let start = bounds.origin + point(px(i as f32 * 8.), px(1. + y));
+                let start = bounds.origin + point(px(i as f32 * 6.), px(1. + y));
                 w.paint_quad(
                     fill(Bounds::new(start, size(px(4.), px(4.))), rgb(color)).corner_radii(px(2.)),
                 );
             }
         },
     )
-    .w(px(20.))
+    .w(px(16.))
     .h(px(6.))
     .flex_none()
 }

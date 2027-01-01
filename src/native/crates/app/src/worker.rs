@@ -316,13 +316,16 @@ impl Stream {
                 .filter_map(|((_, id), _)| thread.messages.get(id).cloned()),
         );
         if let Some(draft) = &thread.draft
-            && let Some(text) = draft.text.as_ref().filter(|s| !s.is_empty())
+            && [draft.text.as_ref(), draft.thought.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|s| !s.is_empty())
         {
             next.push(Arc::new(r::Message {
                 id: Some(format!("draft-{}", draft.turn.unwrap_or_default())),
                 sender: Some("agent".into()),
-                metadata: Some(serde_json::json!({"type":"draft"})),
-                text: Some(text.clone()),
+                metadata: Some(serde_json::json!({"type":"draft","thought":draft.thought})),
+                text: draft.text.clone(),
                 ..Default::default()
             }));
         }

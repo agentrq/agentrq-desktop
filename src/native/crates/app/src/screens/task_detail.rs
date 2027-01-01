@@ -32,6 +32,7 @@ struct TaskLayout {
     small: bool,
     split: bool,
     phone: bool,
+    terminal_short: bool,
 }
 impl TaskLayout {
     fn new(window: f32, pane: f32, split: bool) -> Self {
@@ -43,6 +44,7 @@ impl TaskLayout {
             small: inner < 640.,
             split,
             phone: window < 640.,
+            terminal_short: inner < 448.,
         }
     }
     fn header(self) -> f32 {
@@ -106,6 +108,7 @@ fn activity_stays_in_the_agent_column_across_replies(cx: &mut gpui::TestAppConte
         let (app, view) = cx.add_window_view(|_, _| {
             let mut desktop = Desktop::new(path.into(), true, false);
             desktop.panel = panel;
+            desktop.board.tasks[0].status = "completed".into();
             let mut thread = Thread::default();
             for (second, mine) in [(10, false), (20, true), (30, true)] {
                 thread.append(message(second, mine));
@@ -228,11 +231,17 @@ fn the_view_choice_follows_the_device(cx: &mut gpui::TestAppContext) {
 }
 
 fn waiting_for_terminal(board: &Board, key: &Key, thread: &Thread) -> bool {
-    board.space(&key.space).is_some_and(|s| {
-        s.asking && s.connected && (!s.supports_stop || thread.turn_active(true, s.ends_turns))
-    }) && board
-        .task(key)
-        .is_some_and(|t| t.status == "ongoing" && !t.human)
+    board.space(&key.space).is_some_and(|s| s.asking) && agent_busy(board, key, thread)
+}
+
+// Even a non-stoppable agent can be busy. A progress reply is not a stop.
+fn agent_busy(board: &Board, key: &Key, thread: &Thread) -> bool {
+    board
+        .space(&key.space)
+        .is_some_and(|s| s.connected && (!s.supports_stop || thread.turn_active(true, true)))
+        && board
+            .task(key)
+            .is_some_and(|t| t.status == "ongoing" && !t.human)
 }
 #[test]
 fn terminal_question_is_for_the_active_agent_only() {
@@ -683,10 +692,14 @@ impl Desktop {
                 });
         }
         let archived = self.board.archived.contains(&key.space);
-        let asking = !archived
+        let busy = !self.connection.offline && agent_busy(&self.board, &key, thread);
+        let resuming = self.connection.resuming.contains(&key.id);
+        let asking = busy
+            && !archived
             && self.connection.team_id.is_empty()
-            && !self.connection.resuming.contains(&key.id)
+            && !resuming
             && waiting_for_terminal(&self.board, &key, thread);
+        tools::prepare(thread, busy, resuming, asking);
         self.watch_terminal(&key.space, true, asking, false, cx);
         let connected = self.board.space(&key.space).is_some_and(|s| s.connected);
         self.offer_terminal(&key.space, connected, cx);
@@ -1337,7 +1350,17 @@ impl Desktop {
             list_state.clone(),
             cx.processor(move |this, index, w, cx| {
                 if index == 0 {
-                    return div().h(px(0.)).into_any_element();
+                    let thread = &this.threads[&key];
+                    return if !this.hide_tools
+                        && let Some(start) = tools::view(thread, &key, 0, p, this.dark, cx)
+                    {
+                        div()
+                            .px(px(layout.messages()))
+                            .child(start)
+                            .into_any_element()
+                    } else {
+                        div().h(px(0.)).into_any_element()
+                    };
                 }
                 let row = this.message(&key, index, p, layout, pos.shown, false, w, cx);
                 row.into_any_element()
@@ -1445,83 +1468,15 @@ impl Desktop {
             }))
             .when(narrow && has_map, |d| d.pr(px(4.)))
             .w_full();
-        let activity = if !self.hide_tools && !thread.trace.calls.is_empty() {
-            thread
-                .trace
-                .refresh(&thread.messages, &thread.trace.query.clone());
+        let Some(m) = thread.messages.get(i) else {
+            return body.child(self.working_block(key, layout, p, w, cx));
+        };
+        let activity = if i > 0 && !self.hide_tools {
             tools::view(thread, key, i, p, self.dark, cx)
         } else {
             None
         };
-        let Some(m) = thread.messages.get(i) else {
-            if self.connection.resuming.contains(&key.id) {
-                return body.child(
-                    text("Resuming session…", 11., 16.5, p.quiet)
-                        .font_weight(FontWeight::MEDIUM)
-                        .id("resuming")
-                        .role(Role::Status)
-                        .aria_label("Resuming session…"),
-                );
-            }
-            let asking = self.work.task_question(&key.space);
-            if asking || (thread.chat.queue.working && self.board.replies(key, false).can_send) {
-                let agent = crate::conversation::working(
-                    &self.board,
-                    key,
-                    &self.registry,
-                    &thread.messages,
-                );
-                let since = crate::conversation::active_since(&thread.messages);
-                let ink = if asking {
-                    if self.dark { 0xfdc700 } else { 0xd08700 }
-                } else {
-                    p.quiet
-                };
-                let timer = w.use_keyed_state(
-                    format!("busy-{}-{}-{since:?}-{ink}", key.space, key.id),
-                    cx,
-                    |_, _| BusyClock {
-                        start: since.unwrap_or_else(|| chrono::Utc::now().timestamp_millis()),
-                        ink,
-                    },
-                );
-                let clock = timer
-                    .cached(gpui::StyleRefinement::default().w(px(56.)).h(px(17.)))
-                    .into_any_element();
-                if asking {
-                    return body.child(
-                        self.question_row(&agent, Some(clock), narrow, p, cx)
-                            .mb(px(24.))
-                            .mt(px(4.)),
-                    );
-                }
-                let dots = w.use_keyed_state(("typing-dots", p.quiet as usize), cx, |_, _| {
-                    Typing(p.quiet)
-                });
-                let label = format!("{agent} is working");
-                body = body.child(
-                    row()
-                        .gap(px(5.))
-                        .mt(px(4.))
-                        .id("working")
-                        .role(Role::Status)
-                        .aria_label(label.clone())
-                        .child(
-                            dots.cached(
-                                gpui::StyleRefinement::default()
-                                    .w(px(20.))
-                                    .h(px(6.))
-                                    .flex_none(),
-                            ),
-                        )
-                        .child(text(label, 11., 17., p.quiet).font_weight(FontWeight::MEDIUM))
-                        .child(clock),
-                );
-            }
-            return body;
-        };
         if i == 0
-            && activity.is_none()
             && m.files.is_empty()
             && m.note.is_none()
             && m.text.is_empty()
@@ -3571,6 +3526,7 @@ impl Render for Typing {
 // The virtual list owns the clock only while this line is mounted. Schedule
 // its next paint from the visible line, never from the desktop or transcript.
 struct BusyClock {
+    header: Option<tools::WorkingHeader>,
     start: i64,
     ink: u32,
 }
@@ -3578,20 +3534,22 @@ impl Render for BusyClock {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         WORKING_DRAWS.set((WORKING_DRAWS.get().0, WORKING_DRAWS.get().1 + 1));
-        let elapsed = (chrono::Utc::now().timestamp_millis() - self.start) / 1000;
-        text(format!("· {}", busy_time(elapsed)), 11., 17., self.ink)
-            .font_weight(FontWeight::MEDIUM)
-            .relative()
-            .child(
-                gpui::canvas(
-                    |_, _, _| (),
-                    |bounds, _, w, cx| {
-                        ui::motion::Cadence::Seconds.phase(bounds, w, cx);
-                    },
-                )
-                .absolute()
-                .inset_0(),
+        let elapsed = busy_time((chrono::Utc::now().timestamp_millis() - self.start) / 1000);
+        let line = if let Some(header) = &self.header {
+            header.line(elapsed)
+        } else {
+            text(format!("· {elapsed}"), 11., 16.5, self.ink).font_weight(FontWeight::MEDIUM)
+        };
+        line.relative().child(
+            gpui::canvas(
+                |_, _, _| (),
+                |bounds, _, w, cx| {
+                    ui::motion::Cadence::Seconds.phase(bounds, w, cx);
+                },
             )
+            .absolute()
+            .inset_0(),
+        )
     }
 }
 fn busy_time(seconds: i64) -> String {

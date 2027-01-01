@@ -200,7 +200,7 @@ impl Desktop {
             .map(|(k, _)| k.clone())
             .collect()
     }
-    fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
+    pub(super) fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
         match event {
             Update::RetryProbe => {
                 self.connection.busy = false;

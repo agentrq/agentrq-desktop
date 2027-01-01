@@ -337,6 +337,7 @@ pub fn build(messages: &[Message], calls: &[Arc<ToolCall>], earlier: bool) -> Ve
 
 #[derive(Default)]
 pub struct Trace {
+    pub working: super::task_detail::tools::Working,
     pub groups: HashMap<usize, super::task_detail::tools::Group>,
     pub folds: HashMap<String, bool>,
     pub inspected: HashMap<String, String>,
