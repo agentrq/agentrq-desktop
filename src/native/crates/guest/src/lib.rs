@@ -318,6 +318,10 @@ impl Panel {
     pub fn contains_focus(&self, w: &Window, cx: &App) -> bool {
         self.focus.contains_focused(w, cx)
     }
+    /// The address of the page, empty before the first one.
+    pub fn page(&self) -> &str {
+        &self.url
+    }
     pub fn attachment(&self) -> bool {
         matches!(self.guest, Guest::Attachment(_))
     }
@@ -745,6 +749,26 @@ mod state_tests {
             );
             assert!(rx.try_recv().is_err());
         }
+    }
+    #[gpui::test]
+    fn return_opens_the_typed_address(cx: &mut gpui::TestAppContext) {
+        let (panel, cx) = cx.add_window_view(|w, cx| {
+            Panel::new(
+                Guest::SidePanel(String::new()),
+                std::env::temp_dir().join("guest-address-test"),
+                "alice".into(),
+                false,
+                w,
+                cx,
+            )
+        });
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        cx.simulate_input("localhost:3922/a");
+        cx.simulate_keystrokes("enter");
+        panel.read_with(cx, |panel, cx| {
+            assert_eq!(panel.url, "http://localhost:3922/a");
+            assert_eq!(panel.address.read(cx).text(), panel.url);
+        });
     }
     #[gpui::test]
     fn session_and_navigation_events(cx: &mut gpui::TestAppContext) {

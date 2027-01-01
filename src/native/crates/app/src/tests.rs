@@ -1079,6 +1079,25 @@ fn panel_edges_follow_window_resize(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn return_opens_the_address_typed_in_the_panel(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new(ROUTE.into(), true, false);
+        d.panel = true;
+        d
+    });
+    cx.simulate_resize(size(px(1280.), px(720.)));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let field = cx.debug_bounds("panel-address").unwrap();
+    cx.simulate_click(field.center(), Default::default());
+    cx.simulate_input("localhost:3922/a");
+    cx.simulate_keystrokes("enter");
+    app.read_with(cx, |app, cx| {
+        let panel = app.guest.as_ref().unwrap().read(cx);
+        assert_eq!(panel.page(), "http://localhost:3922/a");
+    });
+}
+
+#[gpui::test]
 fn panel_divider_tracks_the_grab_point_and_preserves_the_address_field(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view(|_, _| {
         let mut d = Desktop::new(ROUTE.into(), true, false);

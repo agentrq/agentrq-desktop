@@ -259,6 +259,9 @@ impl Panel {
                 )
                 .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                     if e.keystroke.key == "enter" {
+                        // Otherwise the field takes it as a typed character.
+                        w.prevent_default();
+                        cx.stop_propagation();
                         if let Some(url) = policy::address(this.address.read(cx).text()) {
                             this.navigate(url, cx);
                             w.blur(cx)
@@ -320,8 +323,12 @@ impl Panel {
             .border_b_1()
             .border_color(rgb(p.line))
             .on_key_down(cx.listener(
-                |this, e: &KeyDownEvent, _, cx| match e.keystroke.key.as_str() {
-                    "enter" => this.find(!e.keystroke.modifiers.shift, false, cx),
+                |this, e: &KeyDownEvent, w, cx| match e.keystroke.key.as_str() {
+                    "enter" => {
+                        w.prevent_default();
+                        cx.stop_propagation();
+                        this.find(!e.keystroke.modifiers.shift, false, cx)
+                    }
                     "escape" => {
                         cx.stop_propagation();
                         this.finding = false;
