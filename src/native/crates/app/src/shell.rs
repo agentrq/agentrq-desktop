@@ -127,7 +127,7 @@ pub struct Desktop {
     registry: Vec<(String, String)>,
     commands: Option<Entity<ui::overlay::Overlay>>,
     machines: Option<Vec<client::routes::MachineView>>,
-    toast: Option<String>,
+    pub(crate) toast: Option<String>,
     announcements: Vec<(String, String, bool)>,
     pub(crate) new_hook_url: Option<(String, String)>,
     account: String,

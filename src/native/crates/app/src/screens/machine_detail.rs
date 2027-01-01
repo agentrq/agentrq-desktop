@@ -1127,19 +1127,31 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
             panel = panel.child(o.action("retry-login", "Try again", cx, begin_login))
         }
     }
+    if done && o.key == "V017" {
+        let title = agent_choices(&o.data)
+            .into_iter()
+            .find(|(key, _)| key == &agent)
+            .map(|(_, name)| name)
+            .unwrap_or(agent);
+        panel = panel.child(o.primary(&format!("Start {title}"), cx, |o, cx| {
+            close_login(o);
+            start_agent(o, cx)
+        }));
+    }
     panel.child(o.action(
         "close-login",
-        if done { "Done" } else { "Cancel" },
+        if done { "Close" } else { "Cancel" },
         cx,
-        |o, _| {
-            o.agent_login = None;
-            o.secrets.clear();
-            o.fields.remove("login-code");
-            o.panel.clear();
-            o.error.clear();
-            o.data["signIn"] = Value::Null;
-        },
+        |o, _| close_login(o),
     ))
+}
+fn close_login(o: &mut Ops) {
+    o.agent_login = None;
+    o.secrets.clear();
+    o.fields.remove("login-code");
+    o.panel.clear();
+    o.error.clear();
+    o.data["signIn"] = Value::Null;
 }
 fn consented(o: &Ops) -> bool {
     o.item["consent"] == true && o.item["consentFor"] == o.item["agent"]
@@ -1482,57 +1494,68 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
         wrap()
             .justify_end()
             .child(o.action("sign-in", "Sign in", cx, sign_in))
-            .child(o.primary(&start, cx, move |o, cx| {
-                let space = s(&o.item["workspaceId"]);
-                if space.is_empty() || agent.is_empty() {
-                    o.error = "Choose a workspace and an agent.".into();
-                    return;
-                }
-                if unverified && !consented(o) {
-                    o.error = "Confirm installing this agent without a checksum.".into();
-                    return;
-                }
-                if list(&o.data["sessions"])
-                    .iter()
-                    .any(|v| v["workspaceId"] == space && live(v))
-                {
-                    o.error = "This workspace already has a live session.".into();
-                    return;
-                }
-                for k in ["model", "effort", if gateway { "mode" } else { "compact" }] {
-                    if !launch_value(k, &o.val(k, cx)) {
-                        o.error = format!("Check the {k} value. The daemon cannot accept it.");
-                        return;
-                    }
-                }
-                let optional = |k| {
-                    let v = o.val(k, cx);
-                    (!v.is_empty()).then_some(v)
-                };
-                let body = LaunchAgent {
-                    machine_id: Some(o.id.clone()),
-                    kind: Some(
-                        if gateway {
-                            "acp-gateway"
-                        } else {
-                            "claude-code"
-                        }
-                        .into(),
-                    ),
-                    agent: gateway.then(|| agent.clone()),
-                    model: optional("model"),
-                    effort: optional("effort"),
-                    mode: if gateway { optional("mode") } else { None },
-                    autocompact: if gateway { None } else { optional("compact") },
-                    allow_unverified: Some(unverified && consented(o)),
-
-                    cols: Some(100),
-                    rows: Some(32),
-                    ..Default::default()
-                };
-                save!(o, cx, post_workspaces_id_agent(space, &body), opened)
-            })),
+            .child(o.primary(&start, cx, start_agent)),
     )
+}
+fn start_agent(o: &mut Ops, cx: &mut Cx) {
+    let agent = s(&o.item["agent"]).to_owned();
+    let gateway = agent != "claude-code";
+    let unverified = gateway
+        && list(&o.data["agents"])
+            .iter()
+            .any(|v| v["id"] == agent && v["unverified"] == true);
+    if let Some((reason, _)) = workspace_blocker(&o.data, s(&o.item["workspaceId"])) {
+        o.error = reason;
+        return;
+    }
+    let space = s(&o.item["workspaceId"]);
+    if space.is_empty() || agent.is_empty() {
+        o.error = "Choose a workspace and an agent.".into();
+        return;
+    }
+    if unverified && !consented(o) {
+        o.error = "Confirm installing this agent without a checksum.".into();
+        return;
+    }
+    if list(&o.data["sessions"])
+        .iter()
+        .any(|v| v["workspaceId"] == space && live(v))
+    {
+        o.error = "This workspace already has a live session.".into();
+        return;
+    }
+    for k in ["model", "effort", if gateway { "mode" } else { "compact" }] {
+        if !launch_value(k, &o.val(k, cx)) {
+            o.error = format!("Check the {k} value. The daemon cannot accept it.");
+            return;
+        }
+    }
+    let optional = |k| {
+        let v = o.val(k, cx);
+        (!v.is_empty()).then_some(v)
+    };
+    let body = LaunchAgent {
+        machine_id: Some(o.id.clone()),
+        kind: Some(
+            if gateway {
+                "acp-gateway"
+            } else {
+                "claude-code"
+            }
+            .into(),
+        ),
+        agent: gateway.then(|| agent.clone()),
+        model: optional("model"),
+        effort: optional("effort"),
+        mode: if gateway { optional("mode") } else { None },
+        autocompact: if gateway { None } else { optional("compact") },
+        allow_unverified: Some(unverified && consented(o)),
+
+        cols: Some(100),
+        rows: Some(32),
+        ..Default::default()
+    };
+    save!(o, cx, post_workspaces_id_agent(space, &body), opened)
 }
 fn session_label(v: &Value) -> &str {
     let title = s(&v["workspaceName"]).trim();
@@ -1682,16 +1705,112 @@ fn daemon_safeguards() {
         "acp · exited · exit 1 · restored"
     );
 }
+fn agent_limit(m: &Value) -> (String, String, String) {
+    let cap = count(&m["sessionCeiling"]);
+    let own = m["maxSessions"].as_u64();
+    let limit = count(&m["sessionLimit"]);
+    let title = if limit == 0 {
+        "No limit".into()
+    } else {
+        format!("{limit} agents at once")
+    };
+    let hint = match (cap, own.is_some()) {
+        (0, true) => {
+            "Set for this machine. Empty uses the server's default; 0 is no limit.".to_owned()
+        }
+        (0, false) => {
+            "The server's default. Set a number for this machine; 0 is no limit.".to_owned()
+        }
+        (_, true) => {
+            format!("Set for this machine, up to the server's {cap}. Empty uses the server's.")
+        }
+        (_, false) => {
+            "Not set for this machine. Set a number to cap it below the server's.".to_owned()
+        }
+    };
+    let say = |n: u64| {
+        if n == 0 {
+            "no limit".into()
+        } else {
+            n.to_string()
+        }
+    };
+    let caps = format!(
+        "Server {} · This machine {}",
+        say(cap as u64),
+        own.map(say).unwrap_or_else(|| "not set".into())
+    );
+    let setting = match s(&m["sessionLimitFrom"]) {
+        "machineFlag" => "--max-per-machine",
+        "machineEnv" => "AGENTRQD_MAX_PER_MACHINE",
+        "profileFlag" => "--max-per-profile",
+        "profileEnv" => "AGENTRQD_MAX_PER_PROFILE",
+        "profileDefault" => "default",
+        "olderDaemon" => {
+            return (
+                title,
+                hint,
+                format!(
+                    "{caps}. This agentrqd is too old to take the server's limit and may hold it lower with its own --max-per-profile: update agentrqd."
+                ),
+            );
+        }
+        _ => return (title, hint, format!("{caps}. The lowest applies.")),
+    };
+    (
+        title,
+        hint,
+        format!("{caps} · agentrqd's {setting} {limit}. The lowest applies."),
+    )
+}
+fn limit_value(raw: &str, ceiling: usize) -> std::result::Result<Option<u32>, String> {
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let n = raw
+        .parse::<u32>()
+        .map_err(|_| "Use a non-negative whole number.".to_owned())?;
+    if ceiling != 0 && !(1..=ceiling).contains(&(n as usize)) {
+        return Err(format!(
+            "Enter a number from 1 to {ceiling}, or leave it empty."
+        ));
+    }
+    Ok(Some(n))
+}
+#[std::prelude::v1::test]
+fn server_limits() {
+    assert_eq!(limit_value("", 4), Ok(None));
+    assert_eq!(limit_value("0", 0), Ok(Some(0)));
+    assert_eq!(limit_value("4", 4), Ok(Some(4)));
+    for raw in ["0", "5", "-1", "1.5"] {
+        assert!(limit_value(raw, 4).is_err())
+    }
+    assert_eq!(agent_limit(&Value::Null).0, "No limit");
+    let m = json!({"sessionCeiling":5,"sessionLimit":2,"maxSessions":3,"sessionLimitFrom":"profileFlag"});
+    let (title, hint, sources) = agent_limit(&m);
+    assert_eq!(title, "2 agents at once");
+    assert!(hint.contains("server's 5"));
+    assert!(sources.contains("--max-per-profile 2"));
+    assert!(
+        agent_limit(&json!({"sessionLimitFrom":"olderDaemon"}))
+            .2
+            .contains("too old")
+    );
+}
 fn settings(o: &mut Ops, cx: &mut Cx) -> Div {
     let m = o.data["machine"].clone();
     let enabled = m["enabled"] == true;
+    let (title, hint, sources) = agent_limit(&m);
     let mut body = o
         .card()
         .child(o.input("machine", "Machine name", &name(&m), 1, cx))
+        .child(title)
+        .child(o.note(hint))
+        .child(o.note(sources))
         .child(
             o.input(
                 "limit",
-                "Maximum sessions",
+                "Agent limit",
                 &m["maxSessions"]
                     .as_i64()
                     .map(|v| v.to_string())
@@ -1702,11 +1821,13 @@ fn settings(o: &mut Ops, cx: &mut Cx) -> Div {
         );
     body = body.child(o.primary("Save changes", cx, |o, cx| {
         let limit = o.val("limit", cx);
-        let n = limit.parse::<u32>().ok();
-        if !limit.is_empty() && n.is_none() {
-            o.error = "Use a non-negative whole number.".into();
-            return;
-        }
+        let n = match limit_value(&limit, count(&o.data["machine"]["sessionCeiling"])) {
+            Ok(n) => n,
+            Err(e) => {
+                o.error = e;
+                return;
+            }
+        };
         let patch = json!({"name":o.val("machine",cx),"maxSessions":n});
         save!(
             o,
@@ -1832,7 +1953,18 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                                 connected_from: Some(seen.clone()),
                                 ..Default::default()
                             };
-                            save!(o, cx, post_machines_id_confirm(&o.id, &req), Ops::saved)
+                            save!(o, cx, post_machines_id_confirm(&o.id, &req), |o, d, cx| {
+                                let message = if o.data["machine"]["needsUpdate"] == true {
+                                    "Confirmed. Now update agentrqd there"
+                                } else {
+                                    "Confirmed. The new login comes with its next connection"
+                                };
+                                let _ = o.owner.update(cx, |t, cx| {
+                                    t.toast = Some(message.into());
+                                    cx.notify()
+                                });
+                                o.saved(d, cx)
+                            })
                         },
                     )
                     .when(!online, |d| d.opacity(0.5)),
@@ -1867,7 +1999,11 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         version: Some(s(&o.item["availableVersion"]).into()),
                         ..Default::default()
                     };
-                    save!(o, cx, post_machines_id_restart(&o.id, &req), Ops::saved)
+                    save!(o,cx,post_machines_id_restart(&o.id,&req),|o,d,cx|{
+ let doing=if s(&o.item["availableVersion"]).is_empty(){"restarting"}else{"updating"};
+ let _=o.owner.update(cx,|t,cx|{t.toast=Some(format!("The machine is {doing}; its sessions will come back as new terminals"));cx.notify()});
+ o.saved(d,cx)
+ })
                 },
             ));
         }
