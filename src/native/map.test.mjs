@@ -43,24 +43,16 @@ test('each checklist ID has a distinct fixture, a source, consuming screens and 
   }
 })
 
-test('each reference feature and each qualified bridge member has an owner, test and OS status', () => {
-  const parity = lines('../../docs/agents/desktop-tauri-parity.md')
+test('each reference feature and each qualified bridge member has an owner, native source and OS status', () => {
   const platform = rows('platform').slice(1)
-  const source = parity.flatMap((line, i) =>
-    /^\| (?!Feature \||Member \||Check \|)/.test(line) ? [i + 1] : [])
-  assert.equal(source.length, 104)
-  assert.deepEqual(platform.map(row => Number(row[0])), source)
+  assert.equal(platform.length, 104)
+  assert.equal(new Set(platform.map(([id]) => id)).size, platform.length)
   const bridge = []
-  for (const [line, label, owner, proof, ...status] of platform) {
-    const cells = parity[line - 1].slice(1, -1).split(' | ').map(c => c.trim())
-    assert.ok(owner && proof && proof !== '—', label)
-    assert.deepEqual(status, cells.slice(-3).map(c => c.startsWith('—') ? 'n/a' : 'open'))
-    if (line >= 154 && line <= 178) {
-      const names = label.split(', ')
-      for (const name of names) assert.ok(cells[0].includes('`' + name.split('.').at(-1) + '`') ||
-        cells[0].includes('`' + name + '`'), name)
-      bridge.push(...names)
-    } else assert.equal(label, cells[0])
+  for (const [id, label, owner, source, ...status] of platform) {
+    assert.ok(label && owner && source && existsSync(file(source)), source)
+    assert.equal(status.length, 3)
+    for (const state of status) assert.match(state, /^(open|n\/a|pass)$/)
+    if (id >= 154 && id <= 178) bridge.push(...label.split(', '))
   }
   const contract = members().map(([path]) => path).filter(path => !path.startsWith("extensions.") && path !== "sidePanel.pages")
   assert.deepEqual(bridge.sort(), contract.sort())

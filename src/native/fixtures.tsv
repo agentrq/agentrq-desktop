@@ -121,13 +121,13 @@ U048	side_panel_data_side_panel_external	agentrq/frontend/src/components/SidePan
 U049	side_panel_data_side_panel_full	agentrq/frontend/src/components/SidePanel.vue	data-side-panel-full	V001	Expand and restore
 U050	side_panel_data_side_panel_close	agentrq/frontend/src/components/SidePanel.vue	data-side-panel-close	V001	Close and return focus
 U051	side_panel_data_side_panel_empty	agentrq/frontend/src/components/SidePanel.vue	data-side-panel-empty	V001	Empty page prompt
-OS001	chrome_window_frame	tauri/src-tauri/src/chrome.rs	Window frame	V001	Platform controls, drag and restore
-OS002	app_menu_application_menu	tauri/src-tauri/src/app_menu.rs	Application menu	V001	Labels, accelerators and enabled state
-OS003	tray_tray_menu	tauri/src-tauri/src/app_menu.rs	Tray menu	V001	OS menu and click routing
-OS004	notify_desktop_notification	tauri/src-tauri/src/notify.rs	Desktop notification	V001	Title, body and task click
-OS005	notify_unread_badge	tauri/src-tauri/src/notify.rs	Unread badge	V001	Count and clearing
-OS006	sign_in_sign_in_window	tauri/src-tauri/src/sign_in.rs	Sign-in window	V016	Focus, cancellation and close
-OS008	side_panel_browser_guest	tauri/src-tauri/src/side_panel.rs	Browser guest	V001	Resize, keyboard and close
+OS001	chrome_window_frame	native/crates/system/src/window.rs	Window frame	V001	Platform controls, drag and restore
+OS002	app_menu_application_menu	native/crates/system/src/menus.rs	Application menu	V001	Labels, accelerators and enabled state
+OS003	tray_tray_menu	native/crates/system/src/tray.rs	Tray menu	V001	OS menu and click routing
+OS004	notify_desktop_notification	native/crates/system/src/lib.rs	Desktop notification	V001	Title, body and task click
+OS005	notify_unread_badge	native/crates/system/src/tray.rs	Unread badge	V001	Count and clearing
+OS006	sign_in_sign_in_window	native/crates/guest/src/sign_in.rs	Sign-in window	V016	Focus, cancellation and close
+OS008	side_panel_browser_guest	native/crates/guest/src/child.rs	Browser guest	V001	Resize, keyboard and close
 OS009	drawer_frame_drawer_content_host	agentrq/frontend/src/components/DrawerFrame.vue	Drawer content host	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	Frame sizing and fallback
 C001	account_list	agentrq/frontend/src/components/AccountList.vue	-	V001	Account rows and load failure
 C002	account_stats	agentrq/frontend/src/components/AccountStats.vue	-	V035	Totals, labels and empty ranges

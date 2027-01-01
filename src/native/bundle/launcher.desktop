@@ -1,0 +1,13 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+[Desktop Entry]
+Type=Application
+Name={{name}}
+Comment={{comment}}
+Categories={{categories}}
+Icon={{icon}}
+Exec={{exec}} %u
+StartupWMClass=agentrq-tauri
+Terminal=false
+MimeType=x-scheme-handler/agentrq-tauri;

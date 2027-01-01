@@ -17,7 +17,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, String>;
-const CONFIG: &str = include_str!("../../../../tauri/src-tauri/tauri.conf.json");
+const CONFIG: &str = include_str!("../../../bundle/tauri.conf.json");
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
 
 #[derive(Clone, Copy, Default)]

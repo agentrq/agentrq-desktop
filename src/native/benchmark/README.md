@@ -77,7 +77,7 @@ requires investigation.
   RSS can double count shared pages and miss short peaks. GPU-process CPU
   is distinct from device utilization. Dropped-frame records include partial
   updates. The 1024 × 800, 1× light replay uses a fixed local page in an
-  iframe in the panel slot. A Tauri guest has a separate process model.
+  iframe in the panel slot. The native browser guest has a separate process model.
 
 ## Remaining acceptance evidence
 

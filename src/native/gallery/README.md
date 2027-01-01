@@ -6,7 +6,7 @@ This development tool pairs a pinned Vue mount with a GPUI scene. It builds outs
 
 Use Node 26, Python 3, current stable Rust and initialized desktop
 submodules. Run from the repository root using Bash or Git Bash.
-Linux packages are listed in the [gallery job](../../../.github/workflows/rust-desktop.yml).
+Linux packages are listed in the [gallery job](../../../.github/workflows/test.yml).
 Use a fresh output directory and a checkout containing both pinned commits.
 
 ```sh

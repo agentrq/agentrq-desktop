@@ -101,7 +101,7 @@ fn typing_during_burst() {
         })
         .unwrap();
     // Give visible Markdown rows the same decoded attachment across frames.
-    let bytes = include_bytes!("../../../../tauri/src-tauri/icons/64x64.png").to_vec();
+    let bytes = include_bytes!("../../../bundle/icons/64x64.png").to_vec();
     let photo = std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes));
     let mut times = vec![];
     let clock = Instant::now();

@@ -40,7 +40,7 @@ jobs:
             echo "::error::AGENTRQ_PRO_BOT_TOKEN is not set: tag this commit by hand."
             exit 1
           fi
-          version=$(gh api "repos/$GITHUB_REPOSITORY/contents/src/tauri/package.json?ref=$SHA" --jq .content | base64 -d | jq -r .version)
+          version=$(gh api "repos/$GITHUB_REPOSITORY/contents/src/native/package.json?ref=$SHA" --jq .content | base64 -d | jq -r .version)
           tag="v$version"
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
             echo "$tag is already tagged." >> "$GITHUB_STEP_SUMMARY"

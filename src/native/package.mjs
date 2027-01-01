@@ -4,16 +4,16 @@
 
 // Use only the existing installer generator. Never run the shell's build hooks.
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { collectArtifacts } from '../tauri/scripts/collect-artifacts.mjs'
-import { cargoVersion } from '../tauri/scripts/check-versions.mjs'
+import { collectArtifacts } from './scripts/collect-artifacts.mjs'
+import { cargoVersion } from './scripts/check-versions.mjs'
 
 const native = import.meta.dirname
-const tauri = join(native, '../tauri')
-const config = JSON.parse(readFileSync(join(tauri, 'src-tauri/tauri.conf.json'), 'utf8'))
+const resources = join(native, 'bundle')
+const config = JSON.parse(readFileSync(join(resources, 'tauri.conf.json'), 'utf8'))
 const { version } = config
-const cli = join(tauri, 'node_modules/@tauri-apps/cli/tauri.js')
+const cli = join(native, 'node_modules/@tauri-apps/cli/tauri.js')
 
 // Use an isolated bundler project. The shell auto-discovers Info.plist and
 // has an NSIS migration hook that uninstalls a previous product.
@@ -33,10 +33,11 @@ export function previewConfig() {
   }
 }
 
-export function stagePreview(stage, run) {
-  const app = previewConfig()
+export function stageBundle(stage, run, preview = false) {
+  const app = preview ? previewConfig() : config
   const project = join(stage, 'src-tauri')
-  mkdirSync(project)
+  if (preview) mkdirSync(project)
+  else cpSync(resources, project, { recursive: true })
   writeFileSync(join(project, 'tauri.conf.json'), JSON.stringify(app))
   // Cargo metadata is only used to locate the already built executable.
   writeFileSync(join(project, 'Cargo.toml'), `[workspace]
@@ -50,10 +51,11 @@ description = "${app.bundle.shortDescription}"
 name = "${app.mainBinaryName}"
 path = "main.rs"
 `)
+  if (!preview) return project
   if (process.platform === 'darwin') {
     const plist = join(project, 'Info.plist')
     for (const file of ['Info.plist', 'entitlements.mac.plist']) {
-      copyFileSync(join(tauri, 'src-tauri', file), join(project, file))
+      copyFileSync(join(resources, file), join(project, file))
     }
     run('plutil', ['-remove', 'CFBundleURLTypes', plist])
   }
@@ -64,28 +66,35 @@ path = "main.rs"
   return project
 }
 
-export function packagePlan(os, cpu, manifest) {
-  const workspace = manifest.replace('[package]', '[gallery]').replace('[workspace.package]', '[package]')
-  if (cargoVersion(workspace) !== version) throw Error('Native and installer versions differ')
+export function packagePlan(os, cpu, manifest, signed = false, certificate = false) {
+  if (cargoVersion(manifest, "[workspace.package]") !== version) throw Error('Native and installer versions differ')
   const platform = { linux: 'linux', darwin: 'macos', win32: 'windows' }[os]
   if (!platform || !['arm64', 'x64'].includes(cpu) || (os === 'win32' && cpu !== 'x64')) {
     throw Error('Unsupported release target')
   }
   // null removes all shell resources from the merged configuration.
-  const bundle = { resources: null, createUpdaterArtifacts: false }
+  const bundle = { resources: null, createUpdaterArtifacts: signed }
   if (os === 'linux') {
     // The bundler adds GTK and WebKitGTK. GPUI also needs a Vulkan driver.
     bundle.linux = { deb: { depends: ['xwayland', 'libvulkan1', 'libxkbcommon-x11-0', 'libx11-xcb1', 'cups-client', 'libasound2t64 | libasound2'] } }
   } else if (os === 'darwin') {
-    bundle.macOS = { signingIdentity: '-' }
+    if (!certificate) bundle.macOS = { signingIdentity: '-' }
   } else {
     bundle.windows = { webviewInstallMode: { type: 'downloadBootstrapper', silent: true } }
   }
   return { platform, bundle, formats: { linux: 'deb,appimage', darwin: 'app,dmg', win32: 'nsis' }[os] }
 }
 
+/** A release compiles without its secrets and bundles with them: every
+ * dependency's build script can read what the compiler's step can. */
+export function phases(args) {
+  return { compile: !args.includes('--bundle'), bundle: !args.includes('--compile') }
+}
+
 export function windowsResource({ productName, mainBinaryName } = config) {
   const number = version.replaceAll('.', ',') + ',0'
+  // No manifest here: GPUI links its own as resource 1, and a second one
+  // fails the link.
   return `1 ICON "icons/icon.ico"
 1 VERSIONINFO
 FILEVERSION ${number}
@@ -114,11 +123,14 @@ function build() {
   const run = (command, args, options = {}) =>
     execFileSync(command, args, { cwd: native, stdio: 'inherit', ...options })
   const os = process.platform
-  const preview = process.argv.includes('--preview')
+  const flag = name => process.argv.includes(name)
+  const preview = flag('--preview')
+  const signed = !preview && Boolean(process.env.TAURI_SIGNING_PRIVATE_KEY)
   const app = preview ? previewConfig() : config
   const { productName, mainBinaryName } = app
-  const arch = process.argv.slice(2).find(arg => arg !== '--preview') ?? process.arch
-  const { platform, bundle, formats } = packagePlan(os, arch, readFileSync(join(native, 'Cargo.toml'), 'utf8'))
+  const arch = process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? process.arch
+  const { compile, bundle: makeBundle } = phases(process.argv)
+  const { platform, bundle, formats } = packagePlan(os, arch, readFileSync(join(native, 'Cargo.toml'), 'utf8'), signed, !preview && Boolean(process.env.APPLE_CERTIFICATE))
   if (arch !== process.arch && os !== 'darwin') throw Error('Use a matching Linux or Windows runner')
   const target = os === 'darwin' ? (arch === 'x64' ? 'x86_64' : 'aarch64') + '-apple-darwin' : ''
   const flags = target ? ['--target', target] : []
@@ -127,7 +139,7 @@ function build() {
   const symbols = join(root, 'symbols')
   for (const dir of [outDir, symbols]) mkdirSync(dir, { recursive: true })
   const stage = mkdtempSync(join(root, 'bundle-'))
-  const project = preview ? stagePreview(stage, run) : join(tauri, 'src-tauri')
+  const project = stageBundle(stage, run, preview)
   const release = join(stage, target, 'release')
   mkdirSync(release, { recursive: true })
   const name = 'agentrq-desktop-native'
@@ -135,7 +147,7 @@ function build() {
   const dest = join(release, mainBinaryName)
   const args = ['rustc', '--locked', '--release', '-p', 'app', '--bin', name, ...flags]
   if (process.env.AGENTRQ_VOICE === '0') args.push('--no-default-features')
-  if (preview) args.push('--features', 'preview')
+  args.push('--features', preview ? 'preview' : 'distribution')
   if (os === 'win32') {
     const rc = join(stage, 'app.rc')
     const res = join(stage, 'app.res')
@@ -143,7 +155,11 @@ function build() {
     run('rc.exe', ['/fo', res, rc], { cwd: project })
     args.push('--', '-C', 'link-arg=' + res)
   }
-  run('cargo', args)
+  if (compile) run('cargo', args)
+  if (!makeBundle) {
+    rmSync(stage, { recursive: true })
+    return
+  }
   if (os === 'linux') {
     const debug = join(symbols, mainBinaryName + '.debug')
     run('objcopy', ['--only-keep-debug', source, debug])
@@ -159,15 +175,16 @@ function build() {
 
   run(process.execPath, [cli, 'bundle', '--ci',
     '--no-binary-patching', ...flags, '--bundles', formats, '--config', JSON.stringify({ bundle })],
-    { cwd: preview ? stage : tauri, env: { ...process.env, CARGO_TARGET_DIR: stage } })
+    { cwd: stage, env: { ...process.env, CARGO_TARGET_DIR: stage } })
   const bundleDir = join(release, 'bundle')
-  const files = collectArtifacts({ bundleDir, outDir: preview ? stage : outDir, platform, arch })
+  const files = collectArtifacts({ bundleDir, outDir: preview ? stage : outDir, platform, arch, signed })
   if (preview) {
     for (const file of files) {
       renameSync(join(stage, file), join(outDir, file.replace('AgentRQ-Tauri-', 'AgentRQ-Preview-')))
     }
   }
-  if (os === 'darwin') {
+  // Repacking a signed archive invalidates the updater signature.
+  if (os === 'darwin' && !signed) {
     run('tar', ['-czf', join(outDir, `AgentRQ-${preview ? 'Preview' : 'Tauri'}-${version}-${arch}.app.tar.gz`),
       '-C', join(bundleDir, 'macos'), productName + '.app'])
   }
