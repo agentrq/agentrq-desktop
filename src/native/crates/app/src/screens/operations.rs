@@ -560,6 +560,46 @@ impl Flight {
         !quiet || started == self.generation
     }
 }
+// Keep polling for newly enrolled machines and session exits. An identical
+// response needs neither a replacement of the rows nor a new window frame.
+fn unchanged_poll(page: &str, current: &Value, reply: &Value) -> bool {
+    match page {
+        "V018" => current["machines"] == reply["machines"],
+        "V017" => {
+            current["machine"] == reply["machine"] && current["sessions"] == reply["sessions"]
+        }
+        "V024" => current == reply,
+        _ => false,
+    }
+}
+
+#[std::prelude::v1::test]
+fn unchanged_machine_polls_preserve_the_scene() {
+    let list = json!({"machines":[{"id":"a"}], "enrol":{"code":"1"}});
+    let detail = json!({"machine":{"id":"a"}, "sessions":[]});
+    let terminal = json!({"session":{"id":"s", "status":"running"}});
+    assert!(unchanged_poll(
+        "V018",
+        &list,
+        &json!({"machines":[{"id":"a"}]})
+    ));
+    assert!(!unchanged_poll("V018", &list, &json!({"machines":[]})));
+    assert!(unchanged_poll("V017", &detail, &detail));
+    assert!(!unchanged_poll(
+        "V017",
+        &detail,
+        &json!({"machine":{"id":"a"},"sessions":[1]})
+    ));
+    assert!(!unchanged_poll(
+        "V017",
+        &detail,
+        &json!({"machine":{"id":"b"},"sessions":[]})
+    ));
+    assert!(unchanged_poll("V024", &terminal, &terminal));
+    assert!(!unchanged_poll("V024", &terminal, &json!({"session":null})));
+    assert!(!unchanged_poll("V011", &list, &list));
+}
+
 // The text editor owns its opened version until Save or Discard. Runs
 // have a separate, cheaper refresh which also preserves delivery pagination.
 fn can_refresh_tab(page: &str, tab: &str, dirty: bool) -> bool {
@@ -676,6 +716,7 @@ impl Ops {
                     }
                 }
                 match result {
+                    Ok(data) if quiet && unchanged_poll(o.key, &o.data, &data) => return,
                     Ok(data) => done(o, data, cx),
                     Err(client::api::Error::Network(_) | client::api::Error::Timeout) => {
                         o.error = "Offline. Check your connection and try again.".into()
