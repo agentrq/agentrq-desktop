@@ -84,7 +84,7 @@ pub(super) fn prepare(thread: &mut Thread, busy: bool, resuming: bool, asking: b
     state.busy = busy;
     state.resuming = resuming;
     state.asking = asking;
-    let end = thread.messages.len();
+    let end = thread.list.item_count() - 1;
     for i in [previous, last(trace), Some(end)]
         .into_iter()
         .flatten()
@@ -538,7 +538,7 @@ impl Desktop {
                         move |d, _, cx| {
                             if let Some(t) = d.threads.get_mut(&k) {
                                 t.trace.working.inspected = (!inspected).then(|| id.clone());
-                                let end = t.messages.len();
+                                let end = t.list.item_count() - 1;
                                 t.list.remeasure_items(end..end + 1);
                                 if !inspected {
                                     d.finder_event("ui_tool_activity_inspect", cx);
@@ -603,7 +603,7 @@ impl WorkingHeader {
                     let _ = desktop.update(cx, |d, cx| {
                         if let Some(t) = d.threads.get_mut(&key) {
                             t.trace.working.folded = !folded;
-                            let end = t.messages.len();
+                            let end = t.list.item_count() - 1;
                             t.list.remeasure_items(end..end + 1);
                             cx.notify();
                         }

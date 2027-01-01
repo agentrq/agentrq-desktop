@@ -632,6 +632,7 @@ pub fn message(m: api::Message) -> Message {
     let surface = surface(&meta).or_else(|| crate::questions::form(&meta));
     let card = surface.as_ref().map(Surface::compile);
     Message {
+        client_key: m.client_key.unwrap_or_default(),
         user_id: m.by_user_id.unwrap_or_default(),
         agent: m.agent,
         id,

@@ -74,6 +74,9 @@ impl TaskLayout {
                 0.
             }
     }
+    fn bubble_width(self) -> gpui::DefiniteLength {
+        gpui::relative(if self.narrow { 0.90 } else { 0.80 })
+    }
     fn messages(self) -> f32 {
         self.inset + if self.small { 4. } else { 16. }
     }
@@ -1298,6 +1301,16 @@ impl Desktop {
             .threads
             .get_mut(&key)
             .expect("this page made the thread");
+        // Real messages retain their indices. The outgoing rows precede the
+        // final working indicator and have no minimap dots of their own.
+        let queue = &thread.chat.queue;
+        let outgoing =
+            queue.posted.len() + usize::from(thread.chat.delayed.is_some()) + queue.visible().len();
+        let start = thread.messages.len();
+        let end = list_state.item_count() - 1;
+        if start + outgoing != end {
+            list_state.splice(start..end, outgoing);
+        }
         if thread.chat.map.advance(&list_state, cx.reduce_motion()) {
             w.request_animation_frame();
         }
@@ -1417,8 +1430,9 @@ impl Desktop {
         let count = thread
             .messages
             .len()
-            .saturating_sub(1 + thread.chat.hidden.len());
-        let queued = self.queued(&key, p, cx);
+            .saturating_sub(1 + thread.chat.hidden.len())
+            + outgoing;
+        let cache_replies = busy || thread.chat.delayed.is_some();
         let visible = list_state.viewport_bounds();
         let before = list_state.logical_scroll_top();
         let scroll_key = key.clone();
@@ -1445,7 +1459,7 @@ impl Desktop {
                     };
                 }
                 let thread = &this.threads[&key];
-                if busy
+                if cache_replies
                     && !w.is_a11y_active()
                     && index < thread.messages.len()
                     && !thread.chat.hidden.contains(&index)
@@ -1524,7 +1538,6 @@ impl Desktop {
                     .children(map)
                     .children(overlay),
             )
-            .child(queued)
             .child(composer)
     }
     pub(crate) fn show_trajectory(&mut self, cx: &mut Context<Self>) {
@@ -1541,7 +1554,7 @@ impl Desktop {
         }
         self.hide_tools = !shown;
         for thread in self.threads.values() {
-            thread.list.remeasure_items(0..thread.messages.len() + 1);
+            thread.list.remeasure_items(0..thread.list.item_count());
         }
         self.dispatch(Command::ShowTools(shown));
         self.finder_event("ui_tool_activity_visibility", cx);
@@ -1597,6 +1610,10 @@ impl Desktop {
             .when(narrow && has_map, |d| d.pr(px(4.)))
             .w_full();
         let Some(m) = thread.messages.get(i) else {
+            let index = i - thread.messages.len();
+            if let Some(bubble) = self.outgoing(key, index, layout, p, w, cx) {
+                return body.items_end().child(bubble);
+            }
             return body.child(self.working_block(key, layout, p, w, cx));
         };
         #[cfg(test)]
@@ -1692,7 +1709,7 @@ impl Desktop {
         if i > 0 {
             if m.mine {
                 block = block
-                    .max_w(gpui::relative(if narrow { 0.90 } else { 0.80 }))
+                    .max_w(layout.bubble_width())
                     .px(px(14.))
                     .py(px(9.))
                     .rounded(px(16.))
@@ -2600,25 +2617,37 @@ impl Desktop {
             self.dispatch(Command::File(key, request, file));
             return;
         }
+        self.local_preview(
+            key,
+            request,
+            move || {
+                if let Some(path) = file.selected {
+                    return crate::attachment::local(&path);
+                }
+                let data = match file.id.as_str() {
+                    "markdown" => "# Field notes\n\nCompare **north** and south",
+                    "csv" => "Region,Drift,Notes\nNorth,2,clear\nEast,1,late",
+                    _ => "Field notes\n01:00 North\n02:00 East",
+                };
+                Ok(crate::attachment::open(
+                    file.filename,
+                    &file.mime,
+                    data.as_bytes().to_vec(),
+                ))
+            },
+            cx,
+        );
+    }
+
+    fn local_preview(
+        &mut self,
+        key: Key,
+        request: u64,
+        read: impl FnOnce() -> std::io::Result<crate::attachment::Display> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    if let Some(path) = file.selected {
-                        return crate::attachment::local(&path);
-                    }
-                    let data = match file.id.as_str() {
-                        "markdown" => "# Field notes\n\nCompare **north** and south",
-                        "csv" => "Region,Drift,Notes\nNorth,2,clear\nEast,1,late",
-                        _ => "Field notes\n01:00 North\n02:00 East",
-                    };
-                    Ok(crate::attachment::open(
-                        file.filename,
-                        &file.mime,
-                        data.as_bytes().to_vec(),
-                    ))
-                })
-                .await;
+            let result = cx.background_executor().spawn(async move { read() }).await;
             let _ = view.update(cx, |t, cx| {
                 match result {
                     Ok(display) => t.show_file(&key, request, display),
