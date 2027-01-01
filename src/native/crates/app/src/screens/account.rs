@@ -1075,6 +1075,32 @@ mod tests {
     }
 
     #[gpui::test]
+    fn team_issue_description_opens_in_the_description_field(cx: &mut gpui::TestAppContext) {
+        let (page, cx) = cx.add_window_view(|_, _| {
+            let mut p = Page::new(
+                gpui::WeakEntity::new_invalid(),
+                super::super::team_issue::render,
+                "/teams/red/issues/DES-12",
+                "p",
+                true,
+                false,
+            );
+            p.set_mode("describe");
+            p
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let p = page.read(cx);
+            assert!(p.dialog_focus.is_some());
+            use gpui::Focusable;
+            assert!(p.fields["description"].focus_handle(cx).is_focused(w));
+        });
+        cx.simulate_keystrokes("escape");
+        cx.update(|_, cx| assert!(page.read(cx).mode.is_empty()));
+    }
+
+    #[gpui::test]
     fn a_reload_keeps_the_confirmation(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
         let page = cx.new(|_| {
