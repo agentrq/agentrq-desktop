@@ -69,14 +69,30 @@ fn append(dir: &Path, text: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Check availability without reading any of the log into the issue form.
+pub fn existing_crash_log(dir: &Path) -> Option<PathBuf> {
+    let log = log_file(dir);
+    let metadata = log.metadata().ok()?;
+    (metadata.is_file() && metadata.len() > 0).then_some(log)
+}
+
+#[test]
+fn report_can_find_an_already_seen_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    assert!(existing_crash_log(dir).is_none());
+    fs::write(log_file(dir), "").unwrap();
+    assert!(existing_crash_log(dir).is_none());
+    append(dir, "panic\n").unwrap();
+    assert_eq!(take_notice(dir), Some(log_file(dir)));
+    assert_eq!(existing_crash_log(dir), Some(log_file(dir)));
+}
+
 /// Only a new panic can cause a notice. A missing clean-exit marker alone
 /// would also flag machine shutdowns, updates and interrupted installs.
 pub fn take_notice(dir: &Path) -> Option<PathBuf> {
     let _guard = WRITING.lock().ok()?;
-    let log = log_file(dir);
-    if log.metadata().ok()?.len() == 0 {
-        return None;
-    }
+    let log = existing_crash_log(dir)?;
     fs::File::create_new(dir.join("panic.seen")).ok()?;
     Some(log)
 }

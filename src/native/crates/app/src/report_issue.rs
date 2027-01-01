@@ -56,6 +56,7 @@ pub(super) struct Report {
     description: Entity<Editor>,
     kind: usize,
     invalid: bool,
+    log: Option<std::path::PathBuf>,
 }
 fn next_kind(index: usize, key: &str) -> Option<usize> {
     Some(match key {
@@ -148,6 +149,9 @@ impl Desktop {
             description,
             kind: 0,
             invalid: false,
+            log: system::directory()
+                .ok()
+                .and_then(|root| system::existing_crash_log(&root.join("logs"))),
         });
         self.popup = Some(Popup::Report);
     }
@@ -257,7 +261,11 @@ impl Desktop {
             .child(column().gap(px(6.)).child(row().justify_between().child(label("Description")).child(help("Optional").text_color(rgb(p.muted))))
               .child(div().border_1().border_color(rgb(p.rail)).rounded(px(8.)).bg(rgb(if dark{0x09090b}else{p.stage})).p(px(10.)).px(px(12.)).child(r.description.clone()))
               .when(over>0,|d|d.child(text(format!("Too long for a GitHub link: shorten it by about {over} characters."),11.,16.5,0xe7000b)))
-              .child(help("Screenshots: drag or paste them into GitHub's editor once it opens.").mt(px(6.))));
+              .child(match r.log.clone() {
+                  Some(log) => button("report-log","Show crash log in folder",p,cx,move |_,_,cx| cx.reveal_path(&log))
+                      .mt(px(6.)).child(help("Crash log saved in logs/panic.log. Nothing is attached. Show in folder.").underline()).into_any_element(),
+                  None => help("Screenshots: drag or paste them into GitHub's editor once it opens.").mt(px(6.)).into_any_element(),
+              }));
         let footer = row()
             .gap(px(12.))
             .justify_end()
@@ -349,6 +357,8 @@ impl Desktop {
 
 #[std::prelude::v1::test]
 fn templates_preserve_drafts_and_limit_the_encoded_url() {
+    let url = handoff(0, "Crash", KINDS[0].3);
+    assert!(!url.contains("panic.log"));
     assert!(untouched(KINDS[0].3, 0));
     assert!(untouched(" ", 1));
     assert!(!untouched("notes", 1));
