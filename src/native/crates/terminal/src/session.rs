@@ -13,12 +13,18 @@ use std::{
 };
 use tungstenite::{Error, Message, stream::MaybeTlsStream};
 
+/// Connection state of the last published frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Status {
+    /// No socket or local demo.
     Offline,
+    /// Waiting for the first ticket and handshake.
     Connecting,
+    /// Accepting input.
     Live,
+    /// Retrying with a fresh ticket.
     Reconnecting,
+    /// The session ended and will not reconnect.
     Ended,
 }
 
@@ -50,7 +56,11 @@ impl Snapshot {
             cells: (0..rows.get())
                 .map(|r| {
                     (0..cols.get())
-                        .map(|c| s.cell(r, c).unwrap().clone())
+                        .map(|c| {
+                            s.cell(r, c)
+                                .expect("cell within visible screen dimensions")
+                                .clone()
+                        })
                         .collect()
                 })
                 .collect(),
@@ -67,10 +77,13 @@ impl Snapshot {
     }
 }
 pub(crate) fn parser() -> vt100::Parser {
-    vt100::Parser::new(24.try_into().unwrap(), 80.try_into().unwrap(), 5000)
+    const ROWS: NonZeroU16 = NonZeroU16::new(24).expect("nonzero default rows");
+    const COLS: NonZeroU16 = NonZeroU16::new(80).expect("nonzero default columns");
+    vt100::Parser::new(ROWS, COLS, 5000)
 }
 fn packet(kind: u8, data: &[u8]) -> Message {
-    let mut bytes = vec![0; 9];
+    let mut bytes = Vec::with_capacity(9 + data.len());
+    bytes.resize(9, 0);
     bytes[0] = kind;
     bytes.extend_from_slice(data);
     Message::Binary(bytes.into())
@@ -159,6 +172,8 @@ const HANDSHAKE: Duration = if cfg!(test) {
     Duration::from_secs(15)
 };
 type Socket = tungstenite::WebSocket<MaybeTlsStream<TcpStream>>;
+// Every handshake failure takes the same retry path. Never log the URL
+// or HTTP error body here, as they may include a one-use ticket.
 fn connect(url: &str) -> Option<Socket> {
     let addresses = url::Url::parse(url).ok()?.socket_addrs(|| None).ok()?;
     let tcp = addresses
@@ -197,10 +212,15 @@ pub(crate) fn start(
         // after the window has dropped its only frame receiver.
         while !frames.is_closed() {
             if dirty && Instant::now() >= publish {
-                let mut frame = Snapshot::capture(&p, status);
-                frame.viewers = notices.viewers.clone();
-                frame.auth = notices.auth;
-                dirty = frames.try_send(frame).is_err();
+                // A full queue means the previous grid is still waiting. Keep
+                // parsing bytes and capture only when the renderer has room.
+                if let Ok(slot) = frames.try_reserve() {
+                    let mut frame = Snapshot::capture(&p, status);
+                    frame.viewers = notices.viewers.clone();
+                    frame.auth = notices.auth;
+                    slot.send(frame);
+                    dirty = false;
+                }
                 publish = Instant::now() + Duration::from_millis(16);
             }
             let wait = if socket.is_some() {

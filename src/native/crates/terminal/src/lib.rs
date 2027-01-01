@@ -191,6 +191,7 @@ fn scroll_positions() {
     assert_eq!(offset(25., 50., 24), 12);
     assert_eq!(offset(60., 50., 24), 0);
 }
+/// A focusable terminal backed by a worker that owns its parser and socket.
 pub struct Terminal {
     drag: Option<f32>,
     blink: usize,
@@ -203,7 +204,14 @@ pub struct Terminal {
     bounds: Rc<Cell<Bounds<Pixels>>>,
     dark: bool,
 }
+// A queued UI callback may outlive the view. Once its worker has exited
+// there is no session to receive input, resize or scroll commands.
+fn dispatch(tx: &mpsc::Sender<Command>, command: Command) {
+    let _ = tx.send(command);
+}
+
 impl Terminal {
+    /// Request a fresh authenticated socket URL on each connection attempt.
     pub fn connect(
         dark: bool,
         url: impl FnMut() -> Option<String> + Send + 'static,
@@ -211,6 +219,7 @@ impl Terminal {
     ) -> Self {
         Self::new(dark, Some(Box::new(url)), false, cx)
     }
+    /// Create a disconnected terminal or an interactive local demo.
     pub fn offline(dark: bool, demo: bool, cx: &mut Context<Self>) -> Self {
         Self::new(dark, None, demo, cx)
     }
@@ -299,15 +308,19 @@ impl Terminal {
             dark,
         }
     }
+    /// Queue raw terminal output for the parser.
     pub fn feed(&self, bytes: &[u8]) {
-        let _ = self.tx.send(Command::Feed(bytes.to_vec()));
+        dispatch(&self.tx, Command::Feed(bytes.to_vec()));
     }
+    /// Whether the worker has seen an authentication failure.
     pub fn needs_auth(&self) -> bool {
         self.frame.auth
     }
+    /// Return the connection state of the displayed frame.
     pub fn status(&self) -> Status {
         self.frame.status
     }
+    /// Refresh the grid when the window theme changes.
     pub fn set_dark(&mut self, dark: bool, cx: &mut Context<Self>) {
         if dark != self.dark {
             self.dark = dark;
@@ -338,7 +351,7 @@ impl Terminal {
         if let Some(bytes) = bytes {
             self.blink = self.blink.wrapping_add(1);
             self.selection = None;
-            let _ = self.tx.send(Command::Input(bytes));
+            dispatch(&self.tx, Command::Input(bytes));
         }
     }
 }
@@ -368,7 +381,7 @@ impl Terminal {
                 ((f32::from(d.y) / h) as usize, (f32::from(d.x) / w) as usize)
             }
         };
-        let mut grid = div()
+        let grid = div()
             .relative()
             .flex_1()
             .overflow_hidden()
@@ -382,7 +395,7 @@ impl Terminal {
                         if bounds.replace(b).size != b.size {
                             let rows = (f32::from(b.size.height) / h) as u16;
                             let cols = ((f32::from(b.size.width) - 10.) / w) as u16;
-                            let _ = tx.send(Command::Size(rows.clamp(1, 512), cols.clamp(2, 1024)));
+                            dispatch(&tx, Command::Size(rows.clamp(1, 512), cols.clamp(2, 1024)));
                         }
                     },
                 )
@@ -413,11 +426,10 @@ impl Terminal {
                             };
                             this.drag = Some(grab);
                             this.selection = None;
-                            let _ = this.tx.send(Command::Offset(offset(
-                                y - grab,
-                                height - len,
-                                this.frame.history,
-                            )));
+                            dispatch(
+                                &this.tx,
+                                Command::Offset(offset(y - grab, height - len, this.frame.history)),
+                            );
                             return;
                         }
                         let p = pos(e.position);
@@ -434,11 +446,10 @@ impl Terminal {
                     let height = f32::from(bounds.size.height);
                     let (_, len) = thumb(height, this.frame.cells.len(), this.frame.history, 0);
                     let y = f32::from(e.position.y - bounds.origin.y);
-                    let _ = this.tx.send(Command::Offset(offset(
-                        y - grab,
-                        height - len,
-                        this.frame.history,
-                    )));
+                    dispatch(
+                        &this.tx,
+                        Command::Offset(offset(y - grab, height - len, this.frame.history)),
+                    );
                 } else if e.dragging()
                     && let Some((a, _)) = this.selection
                 {
@@ -448,7 +459,7 @@ impl Terminal {
             }))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 let n = f32::from(e.delta.pixel_delta(px(16.)).y) / 16.;
-                let _ = this.tx.send(Command::Scroll(n.round() as i32));
+                dispatch(&this.tx, Command::Scroll(n.round() as i32));
                 this.selection = None;
                 cx.stop_propagation()
             }));
@@ -458,7 +469,7 @@ impl Terminal {
         let selection = self.selection;
         let focused = self.focus.is_focused(window);
         let blink = self.blink;
-        grid = grid.child(
+        grid.child(
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, cx| {
@@ -541,6 +552,7 @@ impl Terminal {
                                     None,
                                 )
                             });
+                            // Keep drawing the rest of the grid if a single glyph fails.
                             let _ = glyph.paint(origin, px(h), TextAlign::Left, None, window, cx);
                         }
                     }
@@ -579,8 +591,7 @@ impl Terminal {
             )
             .absolute()
             .size_full(),
-        );
-        grid
+        )
     }
 }
 impl Render for Terminal {
@@ -809,12 +820,14 @@ impl Terminal {
     /// A login uses a private terminal with no visible grid. Keep long links intact.
     pub fn login(api: client::api::Api, id: String, cx: &mut Context<Self>) -> Self {
         let term = Self::with_ticket(api, id, false, cx);
-        let _ = term.tx.send(Command::Size(40, 1000));
+        dispatch(&term.tx, Command::Size(40, 1000));
         term
     }
+    /// Read all visible login output, preserving wrapped links.
     pub fn login_prompt(&self) -> String {
         selected(&self.frame, ((0, 0), (usize::MAX, usize::MAX)))
     }
+    /// Queue one control-free line if the session is live.
     pub fn submit_login(&self, line: &str) -> bool {
         self.status() == Status::Live
             && !line.contains(char::is_control)
@@ -836,15 +849,17 @@ impl Terminal {
             cx,
         )
     }
+    /// Use the signed-in profile for a remote terminal or fall back to an offline view.
     pub fn session(id: String, dark: bool, demo: bool, cx: &mut Context<Self>) -> Self {
         if !demo && let Some(SessionClient(api)) = cx.try_global::<SessionClient>().cloned() {
             return Self::with_ticket(api, id, dark, cx);
         }
         Self::offline(dark, demo, cx)
     }
+    /// End the demo locally or request remote deletion before disconnecting.
     pub fn stop(&self, id: String, demo: bool, cx: &App) {
         if demo {
-            let _ = self.tx.send(Command::End);
+            dispatch(&self.tx, Command::End);
         } else if let Some(SessionClient(api)) = cx.try_global::<SessionClient>().cloned() {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
@@ -855,7 +870,7 @@ impl Terminal {
                         .block_on(client::routes::delete_sessions_id(&id).send(&api))
                         .is_ok()
                 {
-                    let _ = tx.send(Command::End);
+                    dispatch(&tx, Command::End);
                 }
             });
         }
