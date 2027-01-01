@@ -900,10 +900,10 @@ fn login_prompts() {
     );
 }
 
-// The receiver belongs to the dialog. Closing it, changing methods or leaving
+// The subscription belongs to the dialog. Closing it, changing methods or leaving
 // the page also cancels a session that was still being created.
 pub(super) struct AgentLogin {
-    _cancel: std::sync::mpsc::Sender<()>,
+    _updates: gpui::Subscription,
     _listener: gpui::Task<()>,
     term: Option<Entity<terminal::Terminal>>,
     checking: bool,
@@ -912,6 +912,47 @@ enum LoginEvent {
     Started(String),
     Done,
     Failed(String),
+}
+// Login sessions are removed on exit. A GET after that point returns 404
+// for both success and failure. Subscribe before starting so a fast login's
+// final event waits in the channel until the POST tells us its session id.
+async fn run_login(
+    api: Api,
+    space: String,
+    body: StartAgentSignInRequest,
+    mut updates: tokio::sync::mpsc::UnboundedReceiver<Value>,
+    tx: tokio::sync::mpsc::UnboundedSender<LoginEvent>,
+) {
+    let key = match post_workspaces_id_agent_sign_in(&space, &body)
+        .send(&api)
+        .await
+    {
+        Ok(reply) => reply.session.and_then(|v| v.id).unwrap_or_default(),
+        Err(e) => {
+            let _ = tx.send(LoginEvent::Failed(e.to_string()));
+            return;
+        }
+    };
+    if key.is_empty() {
+        let _ = tx.send(LoginEvent::Failed(
+            "The machine did not start a sign-in.".into(),
+        ));
+        return;
+    }
+    let _ = tx.send(LoginEvent::Started(key.clone()));
+    while let Some(change) = updates.recv().await {
+        if s(&change["id"]) != key {
+            continue;
+        }
+        let result = match s(&change["status"]) {
+            "exited" if change["exitCode"] == 0 => LoginEvent::Done,
+            "failed" | "exited" | "killed" => LoginEvent::Failed(s(&change["error"]).into()),
+            _ => continue,
+        };
+        let _ = tx.send(result);
+        return;
+    }
+    let _ = delete_sessions_id(&key).send(&api).await;
 }
 fn begin_login(o: &mut Ops, cx: &mut Cx) {
     let Some(api) = o.api.clone() else { return };
@@ -931,7 +972,13 @@ fn begin_login(o: &mut Ops, cx: &mut Cx) {
     };
     let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
     o.error.clear();
-    let (cancel, closed) = std::sync::mpsc::channel::<()>();
+    let Some(owner) = o.owner.upgrade() else {
+        return;
+    };
+    let (changes, updates) = tokio::sync::mpsc::unbounded_channel();
+    let subscription = cx.subscribe(&owner, move |_, _, change: &SessionChanged, _| {
+        let _ = changes.send(change.0.clone());
+    });
     let client = api.clone();
     std::thread::spawn(move || {
         let Ok(rt) = tokio::runtime::Builder::new_current_thread()
@@ -940,63 +987,7 @@ fn begin_login(o: &mut Ops, cx: &mut Cx) {
         else {
             return;
         };
-        rt.block_on(async move {
-            let result = post_workspaces_id_agent_sign_in(&space, &body)
-                .send(&api)
-                .await;
-            let key = match result {
-                Ok(reply) => reply.session.and_then(|v| v.id).unwrap_or_default(),
-                Err(e) => {
-                    let _ = tx.send(LoginEvent::Failed(e.to_string()));
-                    return;
-                }
-            };
-            if key.is_empty() {
-                let _ = tx.send(LoginEvent::Failed(
-                    "The machine did not start a sign-in.".into(),
-                ));
-                return;
-            }
-            let _ = tx.send(LoginEvent::Started(key.clone()));
-            loop {
-                if closed
-                    .try_recv()
-                    .is_err_and(|e| e == std::sync::mpsc::TryRecvError::Disconnected)
-                {
-                    let _ = delete_sessions_id(&key).send(&api).await;
-                    return;
-                }
-                match get_sessions_id(&key).send(&api).await {
-                    Ok(reply) => {
-                        if let Some(v) = reply.session {
-                            match v.status.as_deref() {
-                                Some("exited") if v.exit_code == Some(0) => {
-                                    let _ = tx.send(LoginEvent::Done);
-                                    return;
-                                }
-                                Some("killed" | "failed" | "exited") => {
-                                    let _ = tx.send(LoginEvent::Failed(
-                                        v.additional
-                                            .get("error")
-                                            .and_then(Value::as_str)
-                                            .unwrap_or_default()
-                                            .to_owned(),
-                                    ));
-                                    return;
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    Err(client::api::Error::Http(404, _)) => {
-                        let _ = tx.send(LoginEvent::Failed(String::new()));
-                        return;
-                    }
-                    Err(_) => {}
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            }
-        });
+        rt.block_on(run_login(api, space, body, updates, tx));
     });
     let listener = cx.spawn(async move |weak, cx| {
         loop {
@@ -1016,6 +1007,9 @@ fn begin_login(o: &mut Ops, cx: &mut Cx) {
                         Some(LoginEvent::Done) => {
                             o.item["done"] = json!(true);
                             o.agent_login = None;
+                            if let Some(panel) = &o.agent_panel {
+                                panel.update(cx, |p, cx| p.recheck(cx));
+                            }
                         }
                         Some(LoginEvent::Failed(error)) => {
                             o.error = format!("The sign-in did not finish. {error}");
@@ -1036,7 +1030,7 @@ fn begin_login(o: &mut Ops, cx: &mut Cx) {
         }
     });
     o.agent_login = Some(AgentLogin {
-        _cancel: cancel,
+        _updates: subscription,
         _listener: listener,
         term: None,
         checking: false,
@@ -2884,6 +2878,61 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
 mod tests {
     use super::{can_restart, command_line, live, valid_id, words};
     use serde_json::json;
+    #[tokio::test]
+    async fn short_lived_login_uses_its_own_exit_even_before_start_returns() {
+        use super::{Api, LoginEvent, run_login};
+        use crate::shell::actions::test_server::{TestServer, reply};
+        use tokio::sync::mpsc::unbounded_channel;
+        for status in ["exited", "killed", "failed", "cancel"] {
+            let (changes, updates) = unbounded_channel();
+            let server = TestServer::start(move |req| {
+                if req.method == "DELETE" {
+                    return reply("204 No Content", &[], "");
+                }
+                reply(
+                    "202 Accepted",
+                    &[],
+                    r#"{"session":{"id":"login","status":"starting"}}"#,
+                )
+            })
+            .await;
+            let (tx, mut events) = unbounded_channel();
+            changes
+                .send(json!({"id":"other","status":"failed"}))
+                .unwrap();
+            changes
+                .send(json!({"id":"login","status":"running"}))
+                .unwrap();
+            if status != "cancel" {
+                changes
+                    .send(json!({"id":"login","status":status,"exitCode":0,"error":"stopped"}))
+                    .unwrap();
+            }
+            drop(changes);
+            run_login(
+                Api::new(&server.url).unwrap(),
+                "w".into(),
+                Default::default(),
+                updates,
+                tx,
+            )
+            .await;
+            assert!(matches!(events.recv().await,Some(LoginEvent::Started(k)) if k=="login"));
+            let result = events.recv().await;
+            match status {
+                "exited" => assert!(matches!(result, Some(LoginEvent::Done))),
+                "cancel" => assert!(result.is_none()),
+                _ => assert!(matches!(result,Some(LoginEvent::Failed(e)) if e=="stopped")),
+            }
+            let requests = server.seen.lock().unwrap();
+            assert_eq!(requests[0].target, "/api/v1/workspaces/w/agent/sign-in");
+            assert_eq!(requests.len(), if status == "cancel" { 2 } else { 1 });
+            if status == "cancel" {
+                assert_eq!(requests[1].method, "DELETE");
+                assert_eq!(requests[1].target, "/api/v1/sessions/login");
+            }
+        }
+    }
     #[test]
     fn machine_navigation() {
         for (i, key, next) in [
