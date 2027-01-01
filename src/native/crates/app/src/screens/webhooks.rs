@@ -159,6 +159,10 @@ fn details(p: &mut Page, ws: &str, h: &Value, cx: &mut Ctx<Page>) -> View {
                     .join(", "),
             ),
         );
+    if !p.busy {
+        p.data["testing"] = Value::Null;
+    }
+    let sending = p.data["testing"] == true;
     let key = id.to_owned();
     let del = key.clone();
     let reveal_id = key.clone();
@@ -195,18 +199,23 @@ fn details(p: &mut Page, ws: &str, h: &Value, cx: &mut Ctx<Page>) -> View {
                     p.action(
                         ui::forms::Action::Primary,
                         !enabled,
-                        "Test",
+                        if sending {
+                            "Sending…"
+                        } else {
+                            "Send test event"
+                        },
                         cx,
                         move |p, _, cx| {
+                            p.data["testing"] = json!(true);
                             p.run(
                                 request!(r::post_workspaces_id_webhooks_hook_test(
                                     &p.segment(2),
                                     &test
                                 )),
-                                |p, v, _| {
-                                    p.refresh();
-                                    p.message =
-                                        format!("Test delivery · {}", v["delivery"]["status"])
+                                |p, _, _| {
+                                    // Read the log again, where the test event shows.
+                                    p.data.as_object_mut().unwrap().remove("deliveries");
+                                    p.message = "Test event queued.".into()
                                 },
                                 cx,
                             )
@@ -260,7 +269,8 @@ fn details(p: &mut Page, ws: &str, h: &Value, cx: &mut Ctx<Page>) -> View {
         request!(r::get_workspaces_id_webhooks_hook_deliveries(ws, id).query("limit", 25)),
         cx,
     ) else {
-        return p.wait(cx);
+        // Below the webhook, which stays while its log is read again.
+        return b.child(p.wait(cx));
     };
     let items = list(&data["deliveries"]);
     b = b
