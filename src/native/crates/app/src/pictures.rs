@@ -57,7 +57,7 @@ impl Desktop {
 
 impl Connection {
     pub(in crate::shell) fn picture(&self, profile: &str, url: &str) -> Option<gpui::ImageSource> {
-        if !self.signed || url.is_empty() || url.len() > 8192 {
+        if (!self.signed && !self.live.contains(profile)) || url.is_empty() || url.len() > 8192 {
             return None;
         }
         let tx = self.tx.as_ref()?;

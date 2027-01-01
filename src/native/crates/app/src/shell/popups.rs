@@ -519,6 +519,11 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        if matches!(popup, Popup::Profile | Popup::ProfileCard) && !self.demo {
+            w.use_keyed_state("profile-menu-open", cx, |_, _| {
+                self.dispatch(Command::RefreshProfiles);
+            });
+        }
         if popup == Popup::Machines {
             return self.machine_switcher(scope, p, w, cx);
         }

@@ -313,7 +313,6 @@ impl Desktop {
                     self.connection.invited = false;
                     self.connection.region_step = Default::default();
                 }
-                self.connection.live.clear();
                 self.connection.profiles = profiles;
                 self.connection.locked = locked;
                 // Profiles can arrive after the first frame has already mounted the form.
@@ -334,9 +333,16 @@ impl Desktop {
                 }
             }
             Update::Picture(key, image) => self.connection.pictures.ready(key, image, cx),
+            Update::Identity(..) | Update::ProfileExpired(_) if self.connection.leaving => {}
+            Update::ProfileExpired(id) => {
+                self.connection.live.remove(&id);
+            }
             Update::Identity(id, account) => {
                 if let Some(row) = self.connection.profiles.iter_mut().find(|p| p.id == id) {
                     row.account = Some(account);
+                    if id == self.profile && self.connection.signed {
+                        self.account = profiles::title(row).to_owned();
+                    }
                     self.connection.live.insert(id);
                 }
             }
@@ -503,6 +509,7 @@ impl Desktop {
                 self.toasts.clear();
                 self.disconnects.clear();
                 self.toast = None;
+                self.connection.live.clear();
                 self.connection.pictures.clear(cx);
                 self.connection.user.clear();
                 self.connection.people.clear();
@@ -1683,6 +1690,13 @@ fn late_results_cannot_restore_removed_profiles_or_overwrite_clock_changes(
         let account = d.connection.profiles[0].account.clone().unwrap();
         d.receive(Update::Identity(id.clone(), account.clone()), cx);
         assert_eq!(d.connection.profiles[1].account.as_ref(), Some(&account));
+        d.receive(Update::ProfileExpired(id.clone()), cx);
+        assert!(!d.connection.live.contains(&id));
+        assert_eq!(d.connection.profiles[1].account.as_ref(), Some(&account));
+        d.connection.leaving = true;
+        d.receive(Update::Identity(id.clone(), account.clone()), cx);
+        assert!(!d.connection.live.contains(&id));
+        d.connection.leaving = false;
         d.receive(Update::Removed(id.clone()), cx);
         d.receive(Update::Identity(id.clone(), account), cx);
         assert!(!d.connection.live.contains(&id));

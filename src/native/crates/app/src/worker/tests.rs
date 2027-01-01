@@ -100,8 +100,10 @@ async fn signed_in(
         }
         tx.close();
     };
+    let mut reads = ProfileReads::default();
     let work = online(
         &mut profiles,
+        &mut reads,
         &session,
         &rx,
         &out,
@@ -353,4 +355,135 @@ async fn each_way_a_session_ends_keeps_or_deletes_what_is_on_disk() {
     let (end, ()) = soon(async { tokio::join!(work, story) }).await;
     end.unwrap();
     assert!(kept(&folder.0.join("local/other")).contains("other"));
+}
+
+#[tokio::test]
+async fn imported_profiles_refresh_together_without_switching_or_sharing_cookies() {
+    let first = TestServer::start(|r| match r.target.as_str() {
+        "/api/v1/auth/root/login" => {
+            let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+            reply(
+                "200 OK",
+                &[&format!(
+                    "Set-Cookie: at={}; Path=/",
+                    body["rootToken"].as_str().unwrap()
+                )],
+                "{}",
+            )
+        }
+        _ => match r.header("cookie") {
+            Some("at=one") => reply(
+                "200 OK",
+                &[],
+                r#"{"name":"Mira Vale","email":"mira@example.org","picture":"/mira"}"#,
+            ),
+            Some("at=two") => reply("200 OK", &[], r#"{"email":"kit@example.org"}"#),
+            _ => reply("401 Unauthorized", &[], ""),
+        },
+    })
+    .await;
+    let second = TestServer::start(|r| match r.target.as_str() {
+        "/api/v1/auth/root/login" => reply("200 OK", &["Set-Cookie: at=three; Path=/"], "{}"),
+        _ => reply("200 OK", &[], r#"{"name":"Rin Moss"}"#),
+    })
+    .await;
+    let slow = TestServer::start(|_| vec![Step::Wait(10_000)]).await;
+    let folder = Folder::new();
+    let source = folder.0.with_extension("json");
+    let raw = serde_json::json!({"activeProfileId":"three","profiles":[
+        {"id":"one","serverUrl":first.url},{"id":"two","serverUrl":first.url},
+        {"id":"three","serverUrl":second.url},
+        {"id":"expired","serverUrl":first.url,"account":{"name":"Fern Vale"}},
+        {"id":"slow","serverUrl":slow.url,"account":{"email":"ash@example.org"}}
+    ]});
+    std::fs::write(&source, raw.to_string()).unwrap();
+    client::local::import_profiles(&folder.0, &source).unwrap();
+    std::fs::remove_file(source).unwrap();
+    let mut profiles = Profiles::open(folder.0.clone()).unwrap();
+    for id in ["one", "two", "three"] {
+        profiles.activate(id).unwrap();
+        profiles.active().unwrap().password(id).await.unwrap();
+    }
+    let (out, updates) = async_channel::unbounded();
+    let mut reads = ProfileReads::default();
+    reads.refresh(&mut profiles, true);
+    reads.refresh(&mut profiles, true);
+    assert_eq!(reads.jobs.len(), 5);
+    for _ in 0..4 {
+        let result = tokio::time::timeout(Duration::from_secs(3), reads.jobs.join_next())
+            .await
+            .unwrap()
+            .unwrap();
+        reads.publish(result, &profiles, &out).await;
+    }
+    assert!(
+        std::iter::from_fn(|| updates.try_recv().ok())
+            .any(|u| matches!(u,Update::ProfileExpired(id) if id=="expired"))
+    );
+    let list = profiles.list();
+    assert_eq!(list.active_profile_id, "three");
+    let known = |i: usize| list.profiles[i].account.as_ref().unwrap();
+    assert_eq!(known(0).picture, "/mira");
+    assert_eq!(known(1).email, "kit@example.org");
+    assert_eq!(known(2).name, "Rin Moss");
+    assert_eq!(known(3).name, "Fern Vale");
+    assert!(
+        second
+            .requests()
+            .iter()
+            .skip(1)
+            .all(|r| r.header("cookie") == Some("at=three"))
+    );
+    assert!(
+        first
+            .requests()
+            .iter()
+            .all(|r| r.header("cookie") != Some("at=three"))
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), reads.jobs.join_next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        profiles.list().profiles[4].account.as_ref().unwrap().email,
+        "ash@example.org"
+    );
+}
+
+#[tokio::test]
+async fn removing_a_profile_during_a_lookup_discards_the_reply() {
+    let server = TestServer::start(|r| match r.target.as_str() {
+        "/api/v1/auth/user" => {
+            let mut steps = reply("200 OK", &[], r#"{"name":"Fern Vale"}"#);
+            steps.insert(0, Step::Wait(100));
+            steps
+        }
+        _ => config(),
+    })
+    .await;
+    let folder = Folder::new();
+    let mut profiles = on(&server, &folder).await;
+    let removed = profiles.list().active_profile_id;
+    let active = profiles.add("Next").unwrap().active_profile_id;
+    let mut reads = ProfileReads::default();
+    reads.refresh(&mut profiles, false);
+    soon(async {
+        while server.requests().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    profiles.remove(&removed, &active).unwrap();
+    reads.sessions.remove(&removed);
+    let (out, updates) = async_channel::unbounded();
+    let result = reads.jobs.join_next().await.unwrap();
+    assert!(matches!(result, Ok(Some(Update::Identity(..)))));
+    reads.publish(result, &profiles, &out).await;
+    assert!(updates.is_empty());
+    assert_eq!(profiles.list().profiles.len(), 1);
+    assert_eq!(profiles.list().active_profile_id, active);
 }
