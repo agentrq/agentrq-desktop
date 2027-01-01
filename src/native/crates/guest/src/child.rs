@@ -232,11 +232,36 @@ impl Child {
         let _ = self.web.evaluate_script("window.stop()");
     }
     pub fn dismiss(&self) {
-        for q in self.pending.borrow_mut().drain(..) {
-            q.answer(false)
-        }
+        dismiss_pending(&self.pending);
     }
 }
+// A denial may synchronously call back into the queue. Release the borrow
+// before dropping the questions, whose Drop answers each one exactly once.
+fn dismiss_pending(queue: &Queue) {
+    let pending = std::mem::take(&mut *queue.borrow_mut());
+    drop(pending);
+}
+
+#[test]
+fn denial_can_reenter_the_permission_queue() {
+    use agentrq_desktop_core::side_panel::platform_permissions::wk_media_ask;
+    let queue = Queue::default();
+    let weak = std::rc::Rc::downgrade(&queue);
+    let (send, events) = mpsc::channel();
+    let url = "https://site.test/";
+    ask(
+        Some(queue.clone()),
+        url,
+        wk_media_ask(0, url),
+        move |allow| {
+            assert!(weak.upgrade().unwrap().borrow().is_empty());
+            send.send(allow).unwrap();
+        },
+    );
+    dismiss_pending(&queue);
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [false]);
+}
+
 impl Drop for Child {
     fn drop(&mut self) {
         #[cfg(target_os = "macos")]
