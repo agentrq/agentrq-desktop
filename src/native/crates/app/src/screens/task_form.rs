@@ -679,10 +679,7 @@ fn grip(side: Edge, size: f32, limit: f32, p: Palette, cx: &Cx) -> Stateful<Div>
         .role(Role::Slider)
         .aria_numeric_value(size as f64)
         .aria_description("Use arrows to resize or Enter to reset.")
-        .tooltip(move |_, cx| {
-            cx.new(|_| Tooltip("Drag to resize · double-click to reset".into(), p))
-                .into()
-        })
+        .tooltip(ui::tooltip::title("Drag to resize · double-click to reset"))
         .focusable()
         .tab_stop(true)
         .focus_visible(ui::rows::focus_ring)

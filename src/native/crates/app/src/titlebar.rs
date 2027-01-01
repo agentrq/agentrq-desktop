@@ -155,7 +155,7 @@ fn dot(tab: &Tab, p: Palette) -> gpui::AnyElement {
 fn control(button: Stateful<Div>, label: String, p: Palette) -> Stateful<Div> {
     button
         .flex_none()
-        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone(), p)).into())
+        .tooltip(ui::tooltip::title(label.clone()))
 }
 
 impl Desktop {
@@ -419,7 +419,7 @@ impl Desktop {
             .size(px(28.))
             .justify_center()
             .child(icon(svg, 14., p.button))
-            .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into(), p)).into())
+            .tooltip(ui::tooltip::title(name))
         };
         let mut menu = column()
             .flex_none()

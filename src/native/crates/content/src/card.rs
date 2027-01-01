@@ -1079,7 +1079,7 @@ fn chart(c: &V, p: ui::theme::Palette, i: usize) -> Div {
                 .flex()
                 .items_end()
                 .justify_center()
-                .tooltip(move |_, cx| cx.new(|_| ui::overlay::Tooltip(tip.clone())).into())
+                .tooltip(ui::tooltip::title(tip))
                 .when(bars, |d| {
                     d.relative().child(
                         div()

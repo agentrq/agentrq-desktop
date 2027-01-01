@@ -259,10 +259,7 @@ impl Desktop {
             .h_full()
             .justify_center()
             .cursor_col_resize()
-            .tooltip(move |_, cx| {
-                cx.new(|_| Tooltip("Drag to resize · double-click to reset".into(), p))
-                    .into()
-            })
+            .tooltip(ui::tooltip::title("Drag to resize · double-click to reset"))
             .child(div().w(px(4.)).h(px(40.)).rounded_full().bg(rgb(p.rail)))
             .on_mouse_down(
                 MouseButton::Left,

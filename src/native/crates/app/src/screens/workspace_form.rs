@@ -185,10 +185,7 @@ pub(super) fn templates(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx)
                 t.work.set("category", "all")
             })
             .aria_label("Back to all categories")
-            .tooltip(move |_, cx| {
-                cx.new(|_| Tooltip("Back to all categories".into(), p))
-                    .into()
-            })
+            .tooltip(ui::tooltip::title("Back to all categories"))
             .border_0(),
         );
         for &(name, mission) in items {

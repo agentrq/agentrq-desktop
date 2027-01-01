@@ -323,9 +323,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 info = info.child(
                     hint(format!("{} · paused {relative}", people(a)), p)
                         .id(format!("paused-{group}-{id}"))
-                        .tooltip(move |_, cx| {
-                            cx.new(|_| ui::overlay::Tooltip(full.clone())).into()
-                        }),
+                        .tooltip(ui::tooltip::title(full.clone())),
                 );
             }
             let mut line = card(p)

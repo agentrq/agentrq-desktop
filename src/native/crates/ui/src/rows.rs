@@ -657,9 +657,7 @@ impl MemberRow<'_> {
                         badge(self.queued, p)
                             .id("queued")
                             .aria_label(label.clone())
-                            .tooltip(move |_, cx| {
-                                cx.new(|_| crate::overlay::Tooltip(label.clone())).into()
-                            }),
+                            .tooltip(crate::tooltip::title(label.clone())),
                     )
                 })
                 .child(mark),

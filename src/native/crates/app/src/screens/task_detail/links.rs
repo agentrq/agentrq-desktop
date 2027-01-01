@@ -98,9 +98,7 @@ impl Desktop {
                 }
             },
         )
-        .when(folded, |b| {
-            b.tooltip(move |_, cx| cx.new(|_| Tip("Links".into(), p)).into())
-        });
+        .when(folded, |b| b.tooltip(ui::tooltip::title("Links")));
         let summary = if pinned {
             String::new()
         } else {
@@ -248,7 +246,7 @@ fn chip(i: usize, link: &Link, p: Palette, cx: &Context<Desktop>) -> Stateful<Di
         .border_1()
         .border_color(rgb(edge(p)))
         .hover(move |s| s.border_color(rgb(p.muted)).text_color(rgb(p.ink)))
-        .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone(), p)).into())
+        .tooltip(ui::tooltip::title(tip.clone()))
         .on_click(cx.listener(move |d, _, w, cx| {
             if target.starts_with('/') {
                 d.visit(target.clone());

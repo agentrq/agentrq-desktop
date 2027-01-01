@@ -493,7 +493,7 @@ impl Ops {
                 } else {
                     0x7f22fe
                 }))
-                .tooltip(move |_, cx| cx.new(|_| ui::overlay::Tooltip(tip.into())).into())
+                .tooltip(ui::tooltip::title(tip))
                 .child(if step { token } else { what }),
             );
         }

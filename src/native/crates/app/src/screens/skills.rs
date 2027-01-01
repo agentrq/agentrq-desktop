@@ -784,15 +784,9 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 tools = tools.child(
                     hint("Off for all workspaces", p)
                         .id(format!("off-{name}"))
-                        .tooltip(move |_, cx| {
-                            cx.new(|_| {
-                                Tooltip(
-                                    "Turned off for the whole account, so no agent sees it".into(),
-                                    p,
-                                )
-                            })
-                            .into()
-                        }),
+                        .tooltip(ui::tooltip::title(
+                            "Turned off for the whole account, so no agent sees it",
+                        )),
                 );
             }
             let title = if enabled {
@@ -819,7 +813,7 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 )
                 .aria_label(format!("On in this workspace: {name}"))
                 .opacity(if t.work.saving { 0.3 } else { 1. })
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(title.into(), p)).into()),
+                .tooltip(ui::tooltip::title(title)),
             );
             for team in list(&data["team"], "teamWorkspaces") {
                 let (ws, n, id) = (

@@ -1,0 +1,279 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! The host owns pointer tracking, delay, scroll/click dismissal and lifetime.
+//! Only the visible tip measures text or listens for keyboard input.
+use crate::{
+    scale::px,
+    theme::{DARK, Palette},
+};
+use gpui::{
+    AnyView, App, AvailableSpace, Bounds, Context, Div, FontWeight, Pixels, Point, Role,
+    SharedString, Size, Stateful, Window, canvas, div, point, prelude::*, rgb, size,
+};
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Side {
+    Right,
+    Left,
+    Top,
+    Bottom,
+}
+
+fn position(
+    side: Option<Side>,
+    b: Bounds<Pixels>,
+    s: Size<Pixels>,
+    view: Size<Pixels>,
+) -> Point<Pixels> {
+    let center = b.center() - point(s.width * 0.5, s.height * 0.5);
+    let choose = |near: Pixels, far: Pixels, span: Pixels, limit: Pixels, positive: bool| {
+        let before = near - span;
+        let after = far;
+        if positive && (after + span <= limit || limit - far >= near)
+            || !positive && before < px(0.) && limit - far > near
+        {
+            after
+        } else {
+            before
+        }
+    };
+    let at = match side {
+        None => point(
+            b.left(),
+            choose(
+                b.top() - px(2.),
+                b.bottom() + px(16.),
+                s.height,
+                view.height,
+                true,
+            ),
+        ),
+        Some(Side::Right | Side::Left) => point(
+            choose(
+                b.left() - px(12.),
+                b.right() + px(12.),
+                s.width,
+                view.width,
+                side == Some(Side::Right),
+            ),
+            center.y,
+        ),
+        Some(Side::Top | Side::Bottom) => point(
+            center.x,
+            choose(
+                b.top() - px(8.),
+                b.bottom() + px(8.),
+                s.height,
+                view.height,
+                side == Some(Side::Bottom),
+            ),
+        ),
+    };
+    point(
+        at.x.min(view.width - s.width).max(px(0.)),
+        at.y.min(view.height - s.height).max(px(0.)),
+    )
+}
+
+struct Tooltip {
+    label: SharedString,
+    dark: bool,
+    side: Option<Side>,
+    target: Bounds<Pixels>,
+    dismissed: bool,
+}
+
+fn show(
+    label: SharedString,
+    dark: bool,
+    side: Option<Side>,
+    target: Bounds<Pixels>,
+    cx: &mut App,
+) -> AnyView {
+    let dismissed = cx.has_active_drag();
+    cx.new(|cx: &mut Context<Tooltip>| {
+        cx.observe_keystrokes(|this, _, _, cx| {
+            if !this.dismissed {
+                this.dismissed = true;
+                cx.notify();
+            }
+        })
+        .detach();
+        Tooltip {
+            label,
+            dark,
+            side,
+            target,
+            dismissed,
+        }
+    })
+    .into()
+}
+
+/// Native title, with the platform toolkit's normal hover delay.
+pub fn title(
+    label: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let label = label.into();
+    move |w, cx| {
+        show(
+            label.clone(),
+            false,
+            None,
+            Bounds::new(w.mouse_position(), Size::default()),
+            cx,
+        )
+    }
+}
+
+pub trait Hint: Sized {
+    fn hint(self, label: impl Into<SharedString>, side: Side, p: Palette) -> Self;
+}
+
+impl Hint for Stateful<Div> {
+    fn hint(self, label: impl Into<SharedString>, side: Side, p: Palette) -> Self {
+        let label = label.into();
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        let capture = bounds.clone();
+        self.child(
+            canvas(move |b, _, _| capture.set(b), |_, _, _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+        .tooltip_show_delay(Duration::ZERO)
+        .tooltip(move |_, cx| {
+            show(
+                label.clone(),
+                p.stage == DARK.stage,
+                Some(side),
+                bounds.get(),
+                cx,
+            )
+        })
+    }
+}
+
+impl Render for Tooltip {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = w.viewport_size();
+        let Self {
+            dark, side, target, ..
+        } = *self;
+        if self.dismissed || cx.has_active_drag() || self.label.is_empty() {
+            return div().into_any_element();
+        }
+        let body = div()
+            .id("tooltip")
+            .role(Role::Tooltip)
+            .debug_selector(|| "visible-tip".into())
+            .aria_label(self.label.clone())
+            .max_w(view.width)
+            .max_h(view.height)
+            .overflow_hidden()
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .when_else(
+                side.is_some(),
+                |d| {
+                    d.px(px(12.))
+                        .py(px(6.))
+                        .rounded(px(2.))
+                        .shadow_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(if dark { 0xffffff } else { 0 }))
+                        .bg(rgb(if dark { 0x27272a } else { 0xffffff }))
+                        .border_1()
+                        .border_color(rgb(if dark { 0x3f3f46 } else { 0xe5e7eb }))
+                },
+                |d| {
+                    d.px(px(6.))
+                        .py(px(3.))
+                        .rounded(px(3.))
+                        .bg(rgb(0x27272a))
+                        .text_color(rgb(0xffffff))
+                },
+            )
+            .child(self.label.clone());
+        // Measure after wrapping to the viewport. Absolute placement keeps the
+        // host tooltip hit area empty so it can't intercept an adjacent control.
+        canvas(
+            move |_, w, cx| {
+                let mut el = body.into_any_element();
+                let s = el.layout_as_root(
+                    size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+                    w,
+                    cx,
+                );
+                el.prepaint_at(position(side, target, s, view), w, cx);
+                el
+            },
+            |_, mut el, w, cx| el.paint(w, cx),
+        )
+        .size(px(0.))
+        .into_any_element()
+    }
+}
+
+#[test]
+fn anchors_flip_clamp_and_center() {
+    use Side::*;
+    let anchor = |x, y, side| {
+        position(
+            side,
+            Bounds::new(point(px(x), px(y)), size(px(20.), px(20.))),
+            size(px(80.), px(30.)),
+            size(px(240.), px(160.)),
+        )
+    };
+    let pt = |x, y| point(px(x), px(y));
+    assert_eq!(anchor(100., 70., Some(Right)), pt(132., 65.));
+    assert_eq!(anchor(100., 70., Some(Left)), pt(8., 65.));
+    assert_eq!(anchor(100., 70., Some(Top)), pt(70., 32.));
+    assert_eq!(anchor(100., 70., Some(Bottom)), pt(70., 98.));
+    assert_eq!(anchor(220., 0., Some(Right)), pt(128., 0.));
+    assert_eq!(anchor(0., 140., Some(Left)), pt(32., 130.));
+    assert_eq!(anchor(220., 0., Some(Top)), pt(160., 28.));
+    assert_eq!(anchor(0., 140., Some(Bottom)), pt(0., 102.));
+    assert_eq!(anchor(220., 140., None), pt(160., 108.));
+    assert_eq!(anchor(30., 20., None), pt(30., 56.));
+}
+
+#[gpui::test]
+fn immediate_delayed_and_dismissed(cx: &mut gpui::TestAppContext) {
+    struct Sample;
+    impl Render for Sample {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(
+                    div()
+                        .id("one")
+                        .size(px(60.))
+                        .hint("Open\nproject", Side::Right, DARK),
+                )
+                .child(div().id("two").size(px(60.)).tooltip(title("Name")))
+        }
+    }
+    let (_, cx) = cx.add_window_view(|_, _| Sample);
+    let visible = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        cx.debug_bounds("visible-tip")
+    };
+    let first = point(px(20.), px(20.));
+    let second = point(px(20.), px(90.));
+    assert!(visible(cx).is_none());
+    cx.simulate_mouse_move(first, None, Default::default());
+    cx.cx.dispatcher.advance_clock(Duration::from_millis(1));
+    assert_eq!(visible(cx).unwrap().left(), px(72.));
+    cx.simulate_keystrokes("escape");
+    assert!(visible(cx).is_none());
+    cx.simulate_mouse_move(second, None, Default::default());
+    assert!(visible(cx).is_none());
+    cx.cx.dispatcher.advance_clock(Duration::from_secs(1));
+    assert!(visible(cx).is_some());
+    cx.simulate_click(second, Default::default());
+    assert!(visible(cx).is_none());
+}

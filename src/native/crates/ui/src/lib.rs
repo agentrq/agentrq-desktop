@@ -14,6 +14,7 @@ pub mod motion;
 pub mod picker;
 pub mod scale;
 pub mod theme;
+pub mod tooltip;
 pub mod typography;
 
 gpui::actions!(gallery, [Next, Previous]);

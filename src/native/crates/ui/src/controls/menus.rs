@@ -23,21 +23,6 @@ impl Menu {
     }
 }
 
-struct Tip(String, Palette);
-impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(px(4.))
-            .bg(rgb(self.1.ink))
-            .text_color(rgb(self.1.stage))
-            .text_size(px(12.))
-            .max_w(px(260.))
-            .child(self.0.clone())
-    }
-}
-
 fn measure(w: &Window, text: &str, size: f32, weight: u16) -> f32 {
     let run = gpui::TextRun {
         len: text.len(),
@@ -59,7 +44,6 @@ fn clipped(
     width: f32,
     size: f32,
     weight: u16,
-    p: Palette,
 ) -> Stateful<Div> {
     let cell = div()
         .id(id)
@@ -72,7 +56,7 @@ fn clipped(
         return cell;
     }
     let full = text.to_owned();
-    cell.tooltip(move |_, cx| cx.new(|_| Tip(full.clone(), p)).into())
+    cell.tooltip(crate::tooltip::title(full))
 }
 
 impl Controls {
@@ -303,7 +287,6 @@ impl Controls {
                 label_width,
                 12.,
                 if checked { 600 } else { 500 },
-                p,
             )
             .relative()
             .top(shift)
@@ -351,7 +334,6 @@ impl Controls {
                         room - label_width - 30.,
                         11.,
                         400,
-                        p,
                     )
                     .flex_1()
                     .text_color(rgb(p.muted)),

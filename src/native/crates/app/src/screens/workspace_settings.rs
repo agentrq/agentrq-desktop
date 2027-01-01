@@ -1049,7 +1049,7 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             },
         )
         .id("settings-agent-status")
-        .tooltip(move |_, cx| cx.new(|_| Tooltip(status.into(), p)).into());
+        .tooltip(ui::tooltip::title(status));
     let dot = if moving {
         dot.with_animation(
             "settings-activity",

@@ -133,7 +133,7 @@ impl Tool {
                     move |w, cx| send(Action::Inspect(id.clone()), w, cx),
                 )
                 .when_some(first_path(&self.input), |d, path| {
-                    d.tooltip(move |_, cx| cx.new(|_| ui::overlay::Tooltip(path.clone())).into())
+                    d.tooltip(ui::tooltip::title(path.clone()))
                 }),
             );
         if expanded {

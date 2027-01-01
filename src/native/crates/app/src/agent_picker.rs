@@ -724,7 +724,7 @@ impl Picker {
                 button(format!("agent-{id}"), tip.clone(), p)
                     .role(Role::RadioButton)
                     .aria_selected(active)
-                    .tooltip(move |_, cx| cx.new(|_| ui::overlay::Tooltip(tip.clone())).into())
+                    .tooltip(ui::tooltip::title(tip.clone()))
                     .relative()
                     .size(px(35.))
                     .justify_center()
@@ -781,10 +781,7 @@ impl Picker {
                     .size(px(35.))
                     .justify_center()
                     .when(self.adding, |d| d.bg(rgb(p.stage)))
-                    .tooltip(|_, cx| {
-                        cx.new(|_| ui::overlay::Tooltip("Add an agent".into()))
-                            .into()
-                    })
+                    .tooltip(ui::tooltip::title("Add an agent"))
                     .child(icon(
                         r#"<path stroke-width="2" d="M5 12h14M12 5v14"/>"#,
                         16.,
@@ -827,9 +824,7 @@ impl Picker {
                     0xf3f4f6
                 }))
             })
-            .when_some(tip, |d, msg| {
-                d.tooltip(move |_, cx| cx.new(|_| ui::overlay::Tooltip(msg.clone())).into())
-            })
+            .when_some(tip, |d, msg| d.tooltip(ui::tooltip::title(msg.clone())))
             .child(
                 line(label.to_owned(), if active { p.ink } else { p.quiet })
                     .min_w_0()

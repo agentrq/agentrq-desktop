@@ -2066,7 +2066,7 @@ impl Desktop {
                                 .id(format!("status-{}-{}", ws, key.id))
                                 .role(Role::Image)
                                 .aria_label(status)
-                                .tooltip(move |_, cx| cx.new(|_| Tooltip(status.into(), p)).into())
+                                .tooltip(ui::tooltip::title(status))
                                 .child(ui::icons::mark(tone, p, 0, true)),
                         )
                         .child(
@@ -2078,7 +2078,7 @@ impl Desktop {
                                 move |t, _, _| t.visit(path.clone()),
                             )
                             .min_w_0()
-                            .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone(), p)).into())
+                            .tooltip(ui::tooltip::title(tooltip.clone()))
                             .child(
                                 text(title, 12., 16., p.button)
                                     .font_weight(FontWeight::BOLD)

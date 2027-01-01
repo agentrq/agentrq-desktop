@@ -692,7 +692,7 @@ impl Desktop {
             .child(
                 row()
                     .id(format!("author-{id}"))
-                    .tooltip(move |_, cx| cx.new(|_| Tooltip(by.clone(), p)).into())
+                    .tooltip(ui::tooltip::title(by.clone()))
                     .flex_none()
                     .size(px(24.))
                     .rounded_full()
@@ -727,7 +727,7 @@ impl Desktop {
                 .flex_1()
                 .truncate()
                 .id(format!("expiry-{id}"))
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(expiry.clone(), p)).into()),
+                .tooltip(ui::tooltip::title(expiry.clone())),
             );
         for (label, svg) in [
             (
@@ -766,7 +766,7 @@ impl Desktop {
                 })
                 .p(px(4.))
                 .rounded(px(2.))
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(label.into(), p)).into())
+                .tooltip(ui::tooltip::title(label))
                 .when_else(
                     label == "Make it a task" && self.pages.notes.making_task,
                     |d| d.opacity(0.4).tab_stop(false).cursor_default(),
@@ -937,7 +937,7 @@ impl Desktop {
                 )
                 .aria_label("Untag the doc")
                 .aria_description(note.clone())
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(note.clone(), p)).into()),
+                .tooltip(ui::tooltip::title(note.clone())),
             )
         }
         for (i, f) in notes.uploads.iter().enumerate() {
@@ -1192,7 +1192,7 @@ impl Desktop {
                         cx,
                         move |t, _, _| t.visit(format!("/pano/new?color={}", s.name)),
                     )
-                    .tooltip(move |_, cx| cx.new(|_| Tooltip(s.label.into(), p)).into())
+                    .tooltip(ui::tooltip::title(s.label))
                     .group("new-paper")
                     .child(
                         swatch(s.swatch, 20.)

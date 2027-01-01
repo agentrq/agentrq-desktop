@@ -5,6 +5,7 @@
 //! Workspace groups use separate destinations for the parent and each task.
 use super::*;
 use ui::rows::{MemberRow, WorkspaceRow};
+use ui::tooltip::{Hint, Side};
 const DOWN: &str = r#"<path stroke-width="2" d="M6 9l6 6 6-6"/>"#;
 const EVENTS: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z" />"#;
 const FLOW: &str = ui::icons::WORKFLOW;
@@ -643,8 +644,7 @@ impl Desktop {
                 )
             })
             .when(folded, |d| {
-                d.justify_center()
-                    .tooltip(move |_, cx| cx.new(|_| Tooltip("Projects".into(), p)).into())
+                d.justify_center().hint("Projects", Side::Right, p)
             })
         };
         let link = |name: &'static str, path: &str, svg: &'static str| {
@@ -661,10 +661,7 @@ impl Desktop {
             .when(active, |d| d.bg(rgb(p.line)).text_color(rgb(p.accent)))
             .child(icon(svg, 16., if active { p.accent } else { p.quiet }))
             .when(!folded, |d| d.child(name))
-            .when(folded, |d| {
-                d.justify_center()
-                    .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into(), p)).into())
-            })
+            .when(folded, |d| d.justify_center().hint(name, Side::Right, p))
         };
         let project_path = format!("{}/projects", self.team());
         let project_link = || link("Projects", &project_path, TIMELINE);
@@ -678,7 +675,7 @@ impl Desktop {
                         .justify_center()
                         .h(px(30.))
                         .child(icon(svg, 16., p.quiet))
-                        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.into(), p)).into())
+                        .hint(label, Side::Right, p)
                 };
             return column()
                 .w(px(64.))
@@ -770,7 +767,7 @@ impl Desktop {
                         }
                     })
                     .debug_selector(|| "collapse-sidebar".into())
-                    .tooltip(move |_, cx| cx.new(|_| Tooltip("Collapse sidebar".into(), p)).into())
+                    .tooltip(ui::tooltip::title("Collapse sidebar"))
                     .child(icon(BACK, 16., p.quiet)),
                 )
             });
@@ -924,7 +921,7 @@ impl Desktop {
                             .id(format!("dot-{id}"))
                             .role(Role::Status)
                             .aria_label(status)
-                            .tooltip(move |_, cx| cx.new(|_| Tooltip(status.into(), p)).into()),
+                            .tooltip(ui::tooltip::title(status)),
                     );
                 let header = WorkspaceRow {
                     name: &name,
@@ -950,13 +947,10 @@ impl Desktop {
                         ui::rows::badge(parent.queued, p)
                             .id(format!("queued-{id}"))
                             .aria_label(format!("{} queued for the agent", parent.queued))
-                            .tooltip({
-                                let n = parent.queued;
-                                move |_, cx| {
-                                    cx.new(|_| Tooltip(format!("{n} queued for the agent"), p))
-                                        .into()
-                                }
-                            })
+                            .tooltip(ui::tooltip::title(format!(
+                                "{} queued for the agent",
+                                parent.queued
+                            )))
                             .when(phone && !team_mode, |d| d.mr(px(20.)))
                             .when(!phone && !team_mode, |d| {
                                 d.group_hover("workspace-row", |s| s.opacity(0.))

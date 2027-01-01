@@ -166,7 +166,7 @@ fn tipped(element: Div, key: String, tip: String) -> Row {
     element
         .id(key)
         .aria_label(tip.clone())
-        .tooltip(move |_, cx| cx.new(|_| ui::overlay::Tooltip(tip.clone())).into())
+        .tooltip(ui::tooltip::title(tip.clone()))
 }
 fn updated(v: &Value) -> String {
     chrono::DateTime::parse_from_rfc3339(s(v))

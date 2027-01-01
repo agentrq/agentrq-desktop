@@ -417,7 +417,7 @@ impl Desktop {
                     let list = &plan.comments[step];
                     let tip = format!("Comment on: {step}");
                     let reply = pressable(("comment", i), tip.clone(), p)
-                        .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone(), p)).into())
+                        .tooltip(ui::tooltip::title(tip.clone()))
                         .when(!disabled, |b| {
                             b.on_click(cx.listener(move |d, _, w, cx| {
                                 d.start_comment(&k, s.clone(), p, w, cx);

@@ -365,7 +365,7 @@ impl Desktop {
             .flex_1()
             .min_w_0()
             .rounded(px(4.))
-            .tooltip(move |_, cx| cx.new(|_| Tooltip(sub.clone(), p)).into())
+            .tooltip(ui::tooltip::title(sub.clone()))
             .child(
                 self.avatar(person, 24., p)
                     .border_1()
@@ -395,9 +395,7 @@ impl Desktop {
                     .opacity(0.)
                     .group_hover("profile", |s| s.opacity(1.))
                     .focus(|s| s.opacity(1.))
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| Tooltip("Remove this profile".into(), p)).into()
-                    })
+                    .tooltip(ui::tooltip::title("Remove this profile"))
                     .child(icon(CROSS, 14., p.muted)),
                 );
             }
@@ -451,7 +449,7 @@ impl Desktop {
                     .justify_center()
                     .rounded(px(6.))
                     .aria_selected(selected)
-                    .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into(), p)).into())
+                    .tooltip(ui::tooltip::title(name))
                     .when(selected, |d| {
                         d.bg(rgb(if self.dark { 0x52525b } else { 0xffffff }))
                             .shadow(ui::theme::shadow_sm())

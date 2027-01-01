@@ -7,21 +7,11 @@ use super::*;
 use gpui::{TimedTransformation, Transformation};
 use std::time::Duration;
 use ui::editor::Editor;
+use ui::tooltip::{Hint, Side};
 use voice::{Event, Model, SIZE_MB, Session};
 
 const MIC: &str = r#"<path stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4M12 15a3 3 0 003-3V5a3 3 0 00-6 0v7a3 3 0 003 3z"/>"#;
 const SPINNER: &str = r#"<path stroke-width="2.5" d="M4 12a8 8 0 018-8v8H4z"/>"#;
-
-struct Tip(&'static str, Palette);
-impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        text(self.0, 12., 16., self.1.stage)
-            .bg(rgb(self.1.ink))
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(px(4.))
-    }
-}
 
 pub(super) enum State {
     Consent,
@@ -193,7 +183,7 @@ impl Desktop {
         control
             .flex_none()
             .justify_center()
-            .tooltip(move |_, cx| cx.new(|_| Tip(label, p)).into())
+            .hint(label, Side::Top, p)
             .w(px(if form && !small { 28. } else { 24. }))
             .h(px(if form { 28. } else { 24. }))
             .rounded(px(if form { 6. } else { 4. }))

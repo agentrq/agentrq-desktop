@@ -523,10 +523,7 @@ impl Desktop {
                 .aria_toggled(if on { Toggled::True } else { Toggled::False })
                 .gap(px(8.))
                 .flex_none()
-                .tooltip(move |_, cx| {
-                    cx.new(|_| Tip("Show each new entry as it arrives".into(), p))
-                        .into()
-                })
+                .tooltip(ui::tooltip::title("Show each new entry as it arrives"))
                 .child(small("Follow", 9., p.quiet))
                 .child(
                     row()
@@ -663,9 +660,7 @@ impl Desktop {
                                             d.bg(rgb(if dark { 0x27272a } else { 0xf3f4f6 }))
                                         })
                                         .aria_selected(active)
-                                        .tooltip(move |_, cx| {
-                                            cx.new(|_| Tip(tip.clone(), p)).into()
-                                        })
+                                        .tooltip(ui::tooltip::title(tip.clone()))
                                         .when(!e.parent.is_empty(), |d| {
                                             d.pl(px(24.)).child(text("↳", 10., 14., p.quiet))
                                         })
@@ -788,7 +783,7 @@ fn copy(
         })
         .detach();
     })
-    .tooltip(move |_, cx| cx.new(|_| Tip("Copy raw text".into(), p)).into())
+    .tooltip(ui::tooltip::title("Copy raw text"))
     .p(px(2.))
     .child(icon(
         if copied {

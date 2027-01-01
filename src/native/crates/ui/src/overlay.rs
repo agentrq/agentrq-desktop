@@ -421,7 +421,7 @@ impl Render for Overlay {
                             .size(px(6.))
                             .rounded_full()
                             .bg(rgb(color))
-                            .tooltip(move |_, cx| cx.new(|_| Tooltip(status.into())).into()),
+                            .tooltip(crate::tooltip::title(status)),
                     )
             })
             .when_some(this.icons.get(i).copied().flatten(), |d, svg| {
@@ -489,21 +489,6 @@ impl Render for Overlay {
     }
 }
 
-pub struct Tooltip(pub String);
-impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("tooltip")
-            .role(Role::Tooltip)
-            .aria_label(self.0.clone())
-            .bg(rgb(0x101828))
-            .rounded(px(4.))
-            .px(px(8.))
-            .py(px(4.))
-            .child(text(self.0.clone(), 11., 16., 0xffffff))
-            .with_animation("tip-in", motion::MENU.animation(), |d, t| d.opacity(t))
-    }
-}
 pub fn toast(
     label: &str,
     w: &Window,

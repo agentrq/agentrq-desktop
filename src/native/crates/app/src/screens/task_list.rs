@@ -588,9 +588,7 @@ impl Desktop {
                             d.child(
                                 text(format!("Waiting on {}", task.waiting_on), 10., 15., p.quiet)
                                     .id("waiting-on")
-                                    .tooltip(move |_, cx| {
-                                        cx.new(|_| Tooltip(tip.clone(), p)).into()
-                                    }),
+                                    .tooltip(ui::tooltip::title(tip.clone())),
                             )
                         })
                         .when(!this.team().is_empty(), |d| {
@@ -598,9 +596,7 @@ impl Desktop {
                             d.child(
                                 row()
                                     .id("owner")
-                                    .tooltip(move |_, cx| {
-                                        cx.new(|_| Tooltip(owner.clone(), p)).into()
-                                    })
+                                    .tooltip(ui::tooltip::title(owner.clone()))
                                     .flex_none()
                                     .gap(px(4.))
                                     .child(ui::rows::avatar(

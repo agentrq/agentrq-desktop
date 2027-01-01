@@ -43,7 +43,7 @@ impl Desktop {
         } else {
             gpui::Toggled::False
         })
-        .tooltip(move |_, cx| cx.new(|_| Tip(label.into(), p)).into())
+        .tooltip(ui::tooltip::title(label))
         .size(px(14.))
         .flex_none()
         .rounded_full()

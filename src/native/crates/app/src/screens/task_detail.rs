@@ -5,7 +5,7 @@
 //! V026 • Only visible messages are laid out. Each task retains its editor and
 //! list anchor when the user moves to another route.
 use super::*;
-use gpui::AnimationExt;
+use ui::tooltip::{Hint, Side};
 #[path = "task_detail/links.rs"]
 mod links;
 #[path = "task_detail/minimap.rs"]
@@ -36,20 +36,6 @@ fn terminal_question_is_for_the_active_agent_only() {
     board.spaces[3].connected = true;
     board.spaces[3].asking = false;
     assert!(!waiting_for_terminal(&board, &key, &thread));
-}
-struct Tip(String, Palette);
-impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        text(self.0.clone(), 12., 16., self.1.stage)
-            .max_w(px(340.))
-            .bg(rgb(self.1.ink))
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(px(4.))
-            .with_animation("tooltip-show", ui::motion::MENU.animation(), |d, t| {
-                d.opacity(t)
-            })
-    }
 }
 
 // The panel must also work on installations without a color emoji font.
@@ -471,7 +457,7 @@ impl Desktop {
                     }
                 })
                 .role(Role::Tab)
-                .tooltip(move |_, cx| cx.new(|_| Tip(tip.into(), p)).into())
+                .tooltip(ui::tooltip::title(tip))
                 .aria_selected(active)
                 .on_key_down(ui::rows::tab_arrows(idx, choices.len()))
                 .min_w(px(35.))
@@ -525,9 +511,7 @@ impl Desktop {
                     .when(!archived && self.team().is_empty(), |d| {
                         d.role(Role::Button)
                             .aria_label(format!("Rename task, {title}"))
-                            .tooltip(move |_, cx| {
-                                cx.new(|_| Tip("Click to rename".into(), p)).into()
-                            })
+                            .tooltip(ui::tooltip::title("Click to rename"))
                             .focusable()
                             .tab_stop(true)
                             .focus_visible(ui::rows::focus_ring)
@@ -582,7 +566,7 @@ impl Desktop {
                         .border_1()
                         .border_color(rgb(p.line))
                         .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-                        .tooltip(move |_, cx| cx.new(|_| Tip(label.into(), p)).into())
+                        .hint(label, Side::Bottom, p)
                         .child(icon(ui::icons::TERMINAL, 14., color)),
                     )
                 },
@@ -606,10 +590,11 @@ impl Desktop {
                     button("panel", "Side panel", p, cx, |t, _, _| {
                         t.panel = true;
                     })
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| Tooltip(shortcut_hint!("Open side panel  ", "\\", "").into(), p))
-                            .into()
-                    })
+                    .hint(
+                        shortcut_hint!("Open side panel  ", "\\", ""),
+                        Side::Bottom,
+                        p,
+                    )
                     .w(px(if narrow { 26. } else { 29. }))
                     .h(px(29.))
                     .flex_none()
@@ -1131,10 +1116,7 @@ impl Desktop {
                                 )
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .id(("worked", i))
-                                .tooltip(move |_, cx| {
-                                    cx.new(|_| Tip("Time since the message this answers".into(), p))
-                                        .into()
-                                }),
+                                .tooltip(ui::tooltip::title("Time since the message this answers")),
                             )
                         },
                     ),
@@ -1987,7 +1969,7 @@ impl Desktop {
                 t.dispatch(Command::Yolo(key.clone(), !yolo))
             }
         })
-        .tooltip(move |_, cx| cx.new(|_| Tip(hint.into(), p)).into())
+        .tooltip(ui::tooltip::title(hint))
         .h(px(24.))
         .rounded(px(4.))
         .px(px(8.))
@@ -2018,7 +2000,7 @@ impl Desktop {
         )
         .aria_expanded(self.popup == Some(Popup::Agent))
         .when(sending, |d| d.opacity(0.4))
-        .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone(), p)).into())
+        .tooltip(ui::tooltip::title(tip.clone()))
         .rounded(px(4.))
         .h(px(24.))
         .px(px(5.))
@@ -2742,7 +2724,7 @@ fn card_button(
             thread.list.remeasure_items(i..i + 1);
         }
     })
-    .tooltip(move |_, cx| cx.new(|_| Tip(hint.into(), p)).into())
+    .tooltip(ui::tooltip::title(hint))
     .child(text(label, 11., 16., p.quiet))
 }
 
@@ -3024,7 +3006,7 @@ fn timeline(m: &Message, p: Palette, narrow: bool, clock: AccountClock) -> Div {
             column()
                 .id(("transition", i))
                 .aria_label(title.clone())
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(title.clone(), p)).into())
+                .tooltip(ui::tooltip::title(title.clone()))
                 .min_w(px(if narrow { 20. } else { 72. }))
                 .when(!current, |d| d.flex_1())
                 .when(current, |d| d.flex_none())
