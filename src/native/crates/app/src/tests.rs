@@ -283,6 +283,33 @@ fn tree(cx: &mut gpui::VisualTestContext) -> serde_json::Value {
 }
 
 #[gpui::test]
+fn workspace_tabs_precede_the_task_in_reading_order(cx: &mut TestAppContext) {
+    fn labels(tree: &serde_json::Value, key: &str, order: &mut Vec<String>) {
+        let node = &tree["nodes"][key];
+        if let Some(label) = node["aria"]["label"].as_str() {
+            order.push(label.to_owned());
+        }
+        if let Some(children) = node["children"].as_array() {
+            for child in children {
+                labels(tree, child.as_str().unwrap(), order);
+            }
+        }
+    }
+    let (_, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new(ROUTE.into(), true, false);
+        d.titlebar.mac = true;
+        d
+    });
+    cx.simulate_resize(size(px(1280.), px(860.)));
+    cx.simulate_accessibility_activation();
+    let tree = tree(cx);
+    let mut order = Vec::new();
+    labels(&tree, tree["root"].as_str().unwrap(), &mut order);
+    let at = |name| order.iter().position(|s| s == name).unwrap();
+    assert!(at("Workspace and its forks") < at("Task view"));
+}
+
+#[gpui::test]
 fn every_route_has_named_reachable_controls(cx: &mut TestAppContext) {
     walk_routes(cx, false)
 }

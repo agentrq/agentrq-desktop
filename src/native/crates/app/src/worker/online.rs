@@ -467,7 +467,10 @@ pub(super) async fn online(
                         .map_err(|e| e.to_string());
                     let _ = out.send(Update::Machines(machines)).await;
                 }
-                Command::ReloadWorkspaces => live.reload(),
+                Command::ReloadWorkspaces => {
+                    live.reload();
+                    refresh = true;
+                }
                 Command::Teams => {
                     if let Ok(reply) = r::get_teams().send(api).await {
                         let _ = out

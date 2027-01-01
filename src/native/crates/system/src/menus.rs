@@ -136,6 +136,59 @@ fn standard_bindings(items: &[menu::MenuItem]) -> Vec<KeyBinding> {
         .collect()
 }
 
+fn application_keys(opts: MenuOptions<'_>) -> Vec<menu_keys::KeyBinding> {
+    let mut keys = menu_keys::key_bindings(MenuOptions {
+        platform: Platform::Linux,
+        ..opts
+    });
+    if opts.platform == Platform::MacOs {
+        // AppKit displays GPUI's first binding. Bind the logical character
+        // (including keypad + and unshifted + on German layouts) first.
+        keys.sort_by_key(|b| !(b.action == ActionId::ZoomIn && b.key == "+" && !b.shift));
+    }
+    keys
+}
+
+#[test]
+fn mac_zoom_displays_plus_and_accepts_both_characters() {
+    let keys = |platform| {
+        application_keys(MenuOptions::new(platform))
+            .into_iter()
+            .filter(|b| b.action == ActionId::ZoomIn)
+            .map(|b| shortcut(b, platform == Platform::MacOs))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(Platform::MacOs), ["cmd-+", "cmd-=", "cmd-shift-+"]);
+    assert_eq!(keys(Platform::Linux), ["ctrl-=", "ctrl-shift-+", "ctrl-+"]);
+}
+
+#[test]
+fn application_menu_uses_the_installed_product_for_every_role() {
+    let name = if cfg!(feature = "preview") {
+        "AgentRQ Preview"
+    } else {
+        "AgentRQ"
+    };
+    let groups = menu::build_menu(MenuOptions {
+        platform: Platform::MacOs,
+        ..options(false)
+    });
+    assert_eq!(groups[0].label, name);
+    for (wanted, verb) in [
+        (Role::About, "About"),
+        (Role::Hide, "Hide"),
+        (Role::Quit, "Quit"),
+    ] {
+        assert!(
+            groups[0]
+                .items
+                .iter()
+                .any(|item| matches!(item, menu::MenuItem::Role {role,label}
+            if *role == wanted && label == &format!("{verb} {name}")))
+        );
+    }
+}
+
 /// Register application shortcuts and initial menus before the first event.
 pub fn install(cx: &mut App, events: Events, updates: bool) {
     // Before the first event of the run, so the click that started the app counts.
@@ -147,10 +200,7 @@ pub fn install(cx: &mut App, events: Events, updates: bool) {
     let opts = options(updates);
     let mac = opts.platform == Platform::MacOs;
     let mut bindings = Vec::new();
-    for b in menu_keys::key_bindings(MenuOptions {
-        platform: Platform::Linux,
-        ..opts
-    }) {
+    for b in application_keys(opts) {
         let id = b.action;
         let keys = if mac && id == ActionId::ToggleFullScreen {
             "ctrl-cmd-f".into()

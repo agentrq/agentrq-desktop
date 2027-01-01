@@ -7,6 +7,14 @@ use super::*;
 
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A manual reload remounts account and operations pages whose
+        // requests are tied to the lifetime of window-keyed state.
+        w.with_id(("page", self.page_generation), |w| self.render_frame(w, cx))
+    }
+}
+
+impl Desktop {
+    fn render_frame(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         #[cfg(test)]
         toasts::view::SHELL_DRAWS.set(toasts::view::SHELL_DRAWS.get() + 1);
         ui::scale::configure(
@@ -472,7 +480,7 @@ impl Render for Desktop {
                 )
             }
         }
-        let mut frame = root.pt(height).child(frame).children(bar).children(menus);
+        let mut frame = root.pt(height).children(bar).children(menus).child(frame);
         let update = cx.try_global::<system::updates::Notice>().cloned();
         let closing = ui::motion::leaving("update-exit", update.clone(), ui::motion::UPDATE, w, cx);
         if let Some(notice) = update {

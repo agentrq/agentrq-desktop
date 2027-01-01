@@ -471,7 +471,11 @@ impl Desktop {
                         div()
                             .flex_none()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(concat!("AgentRQ v", env!("CARGO_PKG_VERSION"))),
+                            .child(format!(
+                                "{} v{}",
+                                system::PRODUCT,
+                                env!("CARGO_PKG_VERSION")
+                            )),
                     )
                     .child(
                         fill()

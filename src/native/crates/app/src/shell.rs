@@ -123,6 +123,7 @@ pub struct Desktop {
     client: client::Client,
     demo: bool,
     pages: boards::Pages,
+    page_generation: usize,
     board: Board,
     threads: HashMap<Key, Thread>,
     scrolls: HashMap<String, ScrollHandle>,
@@ -517,6 +518,7 @@ impl Desktop {
             },
             demo,
             pages: Default::default(),
+            page_generation: 0,
             board: if demo {
                 Board::demo()
             } else {
@@ -1234,7 +1236,22 @@ impl Desktop {
                     Popup::Profile
                 })
             }
-            Reload | ForceReload => self.dismiss(),
+            Reload | ForceReload => {
+                self.dismiss();
+                self.page_generation += 1;
+                self.pages.refresh();
+                if self.connection.signed {
+                    // Reconcile the loaded lists and explicitly read the current
+                    // team even if its ID has not changed since navigation.
+                    self.dispatch(Command::ReloadWorkspaces);
+                    if !self.connection.team_id.is_empty() {
+                        self.dispatch(Command::Team(self.connection.team_id.clone()));
+                    }
+                }
+                // Reopen the current task and workspace without visiting a new
+                // history entry or replacing the profile and its drafts.
+                self.route_changed();
+            }
             _ => {}
         }
     }

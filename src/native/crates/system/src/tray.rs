@@ -34,6 +34,36 @@ fn icon(unread: bool) -> Option<Icon> {
     }
     Icon::from_rgba(bytes, info.width, info.height).ok()
 }
+fn template(workspaces: &[RecentWorkspace], count: i64) -> Vec<TrayMenuItem> {
+    let mut items = tray::build_tray_menu_template(workspaces, count);
+    for item in &mut items {
+        if let TrayMenuItem::Item {
+            label,
+            action: Some(action),
+            ..
+        } = item
+        {
+            match action {
+                TrayAction::Open => *label = format!("Open {}", super::PRODUCT),
+                TrayAction::Quit => *label = format!("Quit {}", super::PRODUCT),
+                _ => {}
+            }
+        }
+    }
+    items
+}
+
+#[test]
+fn tray_uses_the_same_product_as_the_application_menu() {
+    let items = template(&[], 0);
+    for (id, verb) in [("open", "Open"), ("quit", "Quit")] {
+        assert_eq!(
+            tray::find_menu_items(&items, id)[0].text().unwrap(),
+            format!("{verb} {}", super::PRODUCT)
+        );
+    }
+}
+
 fn menu(items: &[TrayMenuItem]) -> Menu {
     let menu = Menu::new();
     for item in items {
@@ -95,7 +125,7 @@ pub struct Tray {
 impl Tray {
     /// Create the icon when a tray is available.
     pub fn new(events: Events) -> Option<Self> {
-        let items = tray::build_tray_menu_template(&[], 0);
+        let items = template(&[], 0);
         let icon = TrayIconBuilder::new()
             .with_icon(icon(false)?)
             .with_menu(Box::new(menu(&items)))
@@ -122,7 +152,7 @@ impl Tray {
     /// Refresh workspace shortcuts, tooltip and unread badge.
     pub fn update(&mut self, workspaces: &[RecentWorkspace], count: i64) {
         let new_task = tray::new_task_route(workspaces);
-        let items = tray::build_tray_menu_template(workspaces, count);
+        let items = template(workspaces, count);
         self.icon.set_menu(Some(Box::new(menu(&items))));
         let events = self.events.clone();
         MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {

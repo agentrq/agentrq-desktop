@@ -1089,6 +1089,42 @@ fn routes() -> impl Iterator<Item = String> {
     router::sample_routes().chain(["/connection".into()])
 }
 #[gpui::test]
+fn menu_reload_reads_the_current_page_again(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    for (path, endpoint) in [
+        ("/tasks/active/w1/t1", "/workspaces/w1/tasks/t1"),
+        ("/machines", "/machines"),
+        ("/pano", "/pano"),
+        ("/settings", "/account/settings"),
+    ] {
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        h.settle(&app, win, &rx);
+        for action in [system::ActionId::Reload, system::ActionId::ForceReload] {
+            let from = h.count();
+            win.update(|_, cx| {
+                app.update(cx, |d, cx| {
+                    d.system_action(action);
+                    assert_eq!(d.path, path);
+                    cx.notify();
+                })
+            });
+            h.settle(&app, win, &rx);
+            let requests = h.server.seen.lock().unwrap();
+            let reads = requests[from..]
+                .iter()
+                .filter(|r| r.method == "GET")
+                .map(|r| r.target.split('?').next().unwrap())
+                .collect::<Vec<_>>();
+            assert!(
+                reads.iter().any(|r| r.ends_with(endpoint)),
+                "{path} {reads:?}"
+            );
+        }
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
 fn route_sweep(cx: &mut TestAppContext) {
     let h = Harness::new();
     let mut seen = HashSet::new();
