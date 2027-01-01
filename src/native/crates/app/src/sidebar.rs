@@ -2194,7 +2194,7 @@ impl Desktop {
                             .child(text(sidebar_name(name),12.,16.,p.quiet).truncate()))
                         .child(button(format!("restore-{id}"),format!("Restore {name}"),p,cx,move|t,_,_|t.restore_workspace(&key))
                             .size(px(20.)).justify_center().tooltip(ui::tooltip::title("Restore"))
-                            .opacity(0.).group_hover("archive-row",|d|d.opacity(1.)).focus_visible(|d|d.opacity(1.))
+                            .when(!self.menu,|d|d.opacity(0.).group_hover("archive-row",|d|d.opacity(1.))).focus_visible(|d|d.opacity(1.))
                             .when(busy,|d|d.opacity(0.5).cursor_default())
                             .child(icon(r#"<path stroke-width="2" d="M3 10h10a5 5 0 015 5v2M3 10l5-5M3 10l5 5"/>"#,14.,p.muted))));
                 }
