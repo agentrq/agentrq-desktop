@@ -204,6 +204,7 @@ pub struct Desktop {
     work: work::Pages,
     profile: String,
     pending_file: Option<guest::Attachment>,
+    attachment_route: String,
     panel_url: Option<String>,
     request: u64,
     guest: Option<Entity<guest::Panel>>,
@@ -597,6 +598,7 @@ impl Desktop {
             panel: false,
             guest: None,
             pending_file: None,
+            attachment_route: String::new(),
             panel_url: None,
             request: 0,
             preview: None,
@@ -1111,6 +1113,14 @@ impl Desktop {
     }
 
     fn sync_guest(&mut self, w: &Window, cx: &mut Context<Self>) {
+        // File previews belong to the page that opened them. A browsing
+        // session, on the other hand, survives navigation.
+        if self.attachment_route != self.path
+            && (self.pending_file.is_some()
+                || self.guest.as_ref().is_some_and(|g| g.read(cx).attachment()))
+        {
+            self.close_guest(cx);
+        }
         if !self.panel || self.pending_file.is_some() {
             self.panel_url = None;
             if let Some(panel) = self.guest.take() {
@@ -1237,6 +1247,7 @@ impl Desktop {
             }
             crate::attachment::Display::Panel(file) => {
                 self.preview = None;
+                self.attachment_route.clone_from(&self.path);
                 self.pending_file = Some(file);
                 self.panel = true;
             }

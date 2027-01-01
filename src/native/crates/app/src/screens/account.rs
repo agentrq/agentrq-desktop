@@ -368,9 +368,10 @@ impl Render for Page {
                 .items_center()
                 .justify_center()
                 .p(px(16.))
+                .pt(top + px(16.))
                 .when(large_team_form && self.tight, |d| {
                     d.items_start()
-                        .pt((window.viewport_size().height - top) * 0.08)
+                        .pt(top + (window.viewport_size().height - top) * 0.08)
                 })
                 .occlude()
                 .on_mouse_down(
@@ -521,8 +522,8 @@ impl Render for Page {
                     ui::Layer::Dialog
                 })
                 .at(
-                    gpui::point(px(0.), top),
-                    backdrop(overlay.w(size.width).h(size.height - top)),
+                    gpui::point(px(0.), px(0.)),
+                    backdrop(overlay.w(size.width).h(size.height)),
                 )
                 .into_any_element()
             }
