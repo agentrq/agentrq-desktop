@@ -746,7 +746,8 @@ impl Ops {
             }
             .clone();
             let search_key = run_search_key(issues, has_tasks);
-            let q = self.val(search_key, cx).to_lowercase();
+            let query = self.val(search_key, cx);
+            let q = query.to_lowercase();
             let title = if issues {
                 "Issues"
             } else if made {
@@ -803,26 +804,16 @@ impl Ops {
                     .map(name)
                     .unwrap_or_default()
             };
-            let filtered = list(&items).iter().filter(|v| {
-                format!(
-                    "{} {} {} {}",
-                    s(&v["title"]),
-                    s(&v["identifier"]),
-                    place(v),
-                    s(&v["status"]).replace("notstarted", "not started")
-                )
-                .to_lowercase()
-                .contains(&q)
-            });
+            let filtered = list(&items)
+                .iter()
+                .filter(|item| q.is_empty() || run_matches(item, &place(item), issues, &q));
             let groups = run_groups(filtered, issues, false);
             if groups.is_empty() && !q.is_empty() {
+                let noun = if issues { "issue" } else { "run" };
                 rows = rows.child(
-                    self.note(if issues {
-                        "No matching issues."
-                    } else {
-                        "No matching tasks."
-                    })
-                    .py(px(24.)),
+                    self.note(format!("No {noun} matches “{query}”."))
+                        .px(px(8.))
+                        .py(px(24.)),
                 );
             }
             for (label, items) in groups {
@@ -893,6 +884,34 @@ impl Ops {
         rows
     }
 }
+fn run_matches(item: &Value, place: &str, issue: bool, query: &str) -> bool {
+    let status = match s(&item["status"]) {
+        "notstarted" => "not started",
+        "completed" if !issue => "done",
+        "cron" if !issue => "scheduled",
+        other => other,
+    };
+    [s(&item["title"]), place, status]
+        .iter()
+        .any(|v| v.to_lowercase().contains(query))
+}
+
+#[std::prelude::v1::test]
+fn runs_match_individual_visible_fields_with_the_displayed_status() {
+    let mut row = json!({"identifier":"STF-2","title":"QA issue","status":"notstarted"});
+    for query in ["qa issue", "not started", "checkout"] {
+        assert!(run_matches(&row, "Checkout", true, query));
+    }
+    for query in ["stf", "issue checkout", "notstarted"] {
+        assert!(!run_matches(&row, "Checkout", true, query));
+    }
+    row["status"] = json!("completed");
+    assert!(run_matches(&row, "", false, "done"));
+    assert!(run_matches(&row, "", true, "completed"));
+    row["status"] = json!("cron");
+    assert!(run_matches(&row, "", false, "scheduled"));
+}
+
 fn run_search_key(issues: bool, has_tasks: bool) -> &'static str {
     if issues && has_tasks {
         "issue-search"
