@@ -62,7 +62,6 @@ struct Card {
     task: Task,
     human: bool,
     agent: String,
-    schedule: String,
     order: f64,
     changed: i64,
     proposed: bool,
@@ -103,7 +102,6 @@ impl Card {
         let mut card = Self {
             human,
             agent: t.agent.clone().unwrap_or_default(),
-            schedule: t.cron_schedule.clone().unwrap_or_default(),
             proposed: human
                 && t.status.as_deref() == Some("notstarted")
                 && t.created_by.as_deref() == Some("agent"),
@@ -126,7 +124,7 @@ impl Card {
     }
     fn lane(&self) -> usize {
         match self.task.status.as_str() {
-            "paused" if !self.schedule.is_empty() => 0,
+            "paused" if !self.task.schedule.is_empty() => 0,
             "paused" => 1,
             "rejected" => 4,
             s => LANES.iter().position(|v| v.0 == s).unwrap_or(1),
@@ -1419,7 +1417,7 @@ impl Desktop {
         let surface = if self.dark { p.hover } else { 0xf3f4f6 };
         let mut details = row().relative().min_w_0().flex_shrink(1.);
         let age = match t.status.as_str() {
-            "cron" => c.schedule.clone(),
+            "cron" => t.run_label(),
             "paused" => "Paused".into(),
             _ => t.age.clone(),
         };
@@ -1438,6 +1436,22 @@ impl Desktop {
             .min_w_0()
             .truncate(),
         );
+        if let Some(tip) = task_list::blocker_hint(t) {
+            details = details.child(
+                row()
+                    .id("waiting-on")
+                    .ml(px(8.))
+                    .gap(px(4.))
+                    .tooltip(ui::tooltip::title(tip))
+                    .child(icon(icons::WAITING_ICON, 12., p.quiet))
+                    .child(text(
+                        format!("Waiting on {}", t.waiting_on),
+                        10.,
+                        15.,
+                        p.quiet,
+                    )),
+            );
+        }
         if spin {
             let key = k.clone();
             let title = t.title.clone();

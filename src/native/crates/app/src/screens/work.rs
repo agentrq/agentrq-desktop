@@ -43,6 +43,7 @@ mod terminal_text;
 mod workspace_analytics;
 #[path = "workspace_detail.rs"]
 mod workspace_detail;
+pub(super) use workspace_detail::listed_as;
 #[path = "workspace_form.rs"]
 mod workspace_form;
 #[path = "workspace_settings.rs"]

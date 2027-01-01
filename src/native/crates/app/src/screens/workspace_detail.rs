@@ -33,7 +33,7 @@ fn frequency(schedule: &str) -> usize {
         .position(|(expr, _)| *expr == schedule)
         .unwrap_or(FREQUENCIES.len() - 1)
 }
-fn listed_as<'a>(status: &'a str, schedule: &str) -> &'a str {
+pub(in crate::shell) fn listed_as<'a>(status: &'a str, schedule: &str) -> &'a str {
     match status {
         "paused" if schedule.is_empty() => "notstarted",
         "paused" => "cron",

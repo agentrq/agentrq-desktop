@@ -767,3 +767,218 @@ async fn pinned_conversation() -> Result<()> {
     submit(&api, &k, Change::Delete).await?;
     Ok(())
 }
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../client/src/test_server.rs"]
+pub(crate) mod test_server;
+
+#[cfg(test)]
+mod task_requests {
+    use super::test_server::{TestServer, reply};
+    use super::*;
+    use crate::worker::post;
+
+    fn key() -> Key {
+        Key {
+            space: "fork".into(),
+            id: "task".into(),
+        }
+    }
+
+    fn check(server: &TestServer, method: &str, path: &str, body: Value) {
+        let requests = std::mem::take(&mut *server.seen.lock().unwrap());
+        assert_eq!(requests.len(), 1, "{method} {path}");
+        let req = &requests[0];
+        assert_eq!(
+            req.target,
+            format!("/api/v1/workspaces/fork/tasks/task{path}")
+        );
+        assert_eq!(req.method, method);
+        if body.is_null() {
+            assert!(req.body.is_empty());
+        } else {
+            assert_eq!(serde_json::from_slice::<Value>(&req.body).unwrap(), body);
+        }
+    }
+
+    #[tokio::test]
+    async fn menu_changes_send_once_and_navigate_only_after_success() {
+        let key = key();
+        for refused in [false, true] {
+            let server = TestServer::start(move |req| {
+                if refused {
+                    reply("403 Forbidden", &[], r#"{"error":{"message":"Read only"}}"#)
+                } else if req.target.ends_with("/fork") {
+                    reply(
+                        "200 OK",
+                        &[],
+                        r#"{"task":{"workspaceId":"new","id":"copy"}}"#,
+                    )
+                } else {
+                    reply("200 OK", &[], "")
+                }
+            })
+            .await;
+            let api = Api::new(&server.url).unwrap();
+            for (change, method, suffix, body, to) in [
+                (
+                    Change::Rename("New".into()),
+                    "PATCH",
+                    "/title",
+                    json!({"title":{"value":"New"}}),
+                    None,
+                ),
+                (
+                    Change::Order(3.5),
+                    "PATCH",
+                    "/order",
+                    json!({"order":{"value":3.5}}),
+                    None,
+                ),
+                (
+                    Change::Proposal(true),
+                    "PATCH",
+                    "/assignee",
+                    json!({"assignee":{"value":"agent"}}),
+                    None,
+                ),
+                (
+                    Change::Proposal(false),
+                    "POST",
+                    "/respond",
+                    json!({"response":{"action":"reject"}}),
+                    None,
+                ),
+                (
+                    Change::Move("dest".into()),
+                    "PATCH",
+                    "/workspace",
+                    json!({"workspace":{"value":"dest"}}),
+                    Some("/workspaces/dest/tasks/task"),
+                ),
+                (
+                    Change::Delete,
+                    "DELETE",
+                    "",
+                    Value::Null,
+                    Some("/tasks/active"),
+                ),
+                (
+                    Change::Fork("m".into()),
+                    "POST",
+                    "/fork",
+                    json!({"messageId":"m"}),
+                    Some("/workspaces/new/tasks/copy"),
+                ),
+                (Change::Stop, "POST", "/stop", Value::Null, None),
+                (Change::EndTurn, "POST", "/end-turn", Value::Null, None),
+                (
+                    Change::Deliver("held".into()),
+                    "POST",
+                    "/messages/held/send",
+                    Value::Null,
+                    None,
+                ),
+                (
+                    Change::Elicit("r".into(), "accept".into(), Some(json!({"x":false}))),
+                    "POST",
+                    "/elicitation",
+                    json!({"requestId":"r","action":"accept","content":{"x":false}}),
+                    None,
+                ),
+            ] {
+                let result = submit(&api, &key, change).await;
+                check(&server, method, suffix, body);
+                if refused {
+                    assert!(result.is_err(), "{suffix}");
+                } else {
+                    assert_eq!(result.unwrap().as_deref(), to, "{suffix}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn conversation_commands_bind_to_the_selected_task_and_surface_errors() {
+        for refused in [false, true] {
+            let server = TestServer::start(move |req| {
+                if refused {
+                    reply(
+                        "500 Server Error",
+                        &[],
+                        r#"{"error":{"message":"Save failed"}}"#,
+                    )
+                } else if req.target.ends_with("/permission") {
+                    reply("200 OK", &[], "OK")
+                } else {
+                    reply("200 OK", &[], "{}")
+                }
+            })
+            .await;
+            let api = Api::new(&server.url).unwrap();
+            let card =
+                json!({"messageId":"m","surfaceId":"s","name":"apply","context":{"index":0}});
+            let pick = Pick {
+                agent: "a".into(),
+                model: "m".into(),
+                effort: "low".into(),
+                ..Default::default()
+            };
+            for (cmd, method, path, body) in [
+                (
+                    Command::Handoff(key(), pick, "Continue".into(), false),
+                    "POST",
+                    "/handoff",
+                    json!({"agent":"a","model":"m","effort":"low","text":"Continue"}),
+                ),
+                (
+                    Command::Reply(key(), "Reply".into(), vec![]),
+                    "POST",
+                    "/respond",
+                    json!({"response":{"action":"text","text":"Reply","attachments":[]}}),
+                ),
+                (
+                    Command::Status(key(), "rejected".into()),
+                    "PATCH",
+                    "/status",
+                    json!({"status":{"value":"rejected"}}),
+                ),
+                (
+                    Command::Yolo(key(), false),
+                    "PATCH",
+                    "/allow_all",
+                    json!({"allowAll":{"value":false}}),
+                ),
+                (
+                    Command::Permission(key(), "m".into(), "r".into(), true),
+                    "POST",
+                    "/permission",
+                    json!({"messageId":"m","requestId":"r","behavior":"allow"}),
+                ),
+                (
+                    Command::Permission(key(), "m".into(), "r".into(), false),
+                    "POST",
+                    "/permission",
+                    json!({"messageId":"m","requestId":"r","behavior":"deny"}),
+                ),
+                (
+                    Command::AlwaysAllow(key(), "m".into(), "r".into()),
+                    "POST",
+                    "/permission",
+                    json!({"messageId":"m","requestId":"r","behavior":"allow_always"}),
+                ),
+                (
+                    Command::Card(key(), card.clone()),
+                    "POST",
+                    "/a2ui/actions",
+                    card,
+                ),
+            ] {
+                let result = post(&api, cmd).await;
+                check(&server, method, path, body);
+                assert_eq!(result.is_err(), refused, "{path}: {result:?}");
+            }
+        }
+    }
+}

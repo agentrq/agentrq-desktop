@@ -78,6 +78,12 @@ pub fn summary(t: api::Task) -> Option<Task> {
             .or(t.body)
             .unwrap_or_else(|| "Untitled task".into()),
         created,
+        updated: t
+            .updated_at
+            .as_deref()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()),
+        schedule: t.cron_schedule.unwrap_or_default(),
+        missed_at: t.missed_at.unwrap_or_default(),
         age: created
             .map(|stamp| relative(chrono::Utc::now().timestamp() - stamp.timestamp()))
             .unwrap_or_default(),

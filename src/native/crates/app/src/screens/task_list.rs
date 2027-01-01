@@ -6,6 +6,96 @@
 use super::*;
 use ui::tooltip::{Hint, Side};
 
+fn list_path(task: &Task, base: &str, suffix: &str) -> String {
+    let mut path = task.key.path(base);
+    if base.starts_with("/tasks/") && work::listed_as(&task.status, &task.schedule) == "cron" {
+        path.push_str("/instances");
+    }
+    path + suffix
+}
+
+// The live cache is keyed by ID, independent of each filter's server ordering.
+fn sort_rows(rows: &mut [usize], tasks: &[Task], filter: &str, status: &str) {
+    let now = chrono::Utc::now();
+    match (filter, status) {
+        (_, "cron") => rows.sort_by_cached_key(|&i| tasks[i].due(now)),
+        ("notstarted", _) => rows.sort_by(|&i, &j| {
+            tasks[i]
+                .order
+                .total_cmp(&tasks[j].order)
+                .then_with(|| tasks[i].key.id.cmp(&tasks[j].key.id))
+        }),
+        ("pending", _) => rows.sort_by_key(|&i| tasks[i].created),
+        _ => rows.sort_by_key(|&i| std::cmp::Reverse(tasks[i].updated.or(tasks[i].created))),
+    }
+}
+
+fn made_ago(task: &Task, narrow: bool, now: chrono::DateTime<chrono::Utc>) -> String {
+    let age = if let Some(created) = task.created {
+        let elapsed = now.signed_duration_since(created);
+        if task.status == "cron" || elapsed.num_days() >= 7 {
+            let date = created
+                .with_timezone(&chrono::Local)
+                .format("%b %-d")
+                .to_string();
+            return if narrow { date } else { date.to_uppercase() };
+        }
+        if elapsed.num_minutes() < 1 {
+            return if narrow { "now" } else { "JUST NOW" }.into();
+        }
+        crate::records::relative(elapsed.num_seconds())
+    } else {
+        task.age.clone()
+    };
+    if narrow || age.is_empty() {
+        age
+    } else {
+        format!("{} AGO", age.to_uppercase())
+    }
+}
+
+fn row_info(task: &Task, p: Palette) -> Div {
+    let mut info = row().gap(px(8.)).flex_none();
+    if let Some(tip) = blocker_hint(task) {
+        info = info.child(
+            row()
+                .id("waiting-on")
+                .gap(px(4.))
+                .tooltip(ui::tooltip::title(tip))
+                .child(icon(icons::WAITING_ICON, 12., p.quiet))
+                .child(text(
+                    format!("Waiting on {}", task.waiting_on),
+                    10.,
+                    15.,
+                    p.quiet,
+                )),
+        );
+    }
+    match task.status.as_str() {
+        "cron" if !task.schedule.is_empty() => info.child(
+            row()
+                .gap(px(6.))
+                .child(icon(
+                    r#"<path stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
+                    12.,
+                    p.quiet,
+                ))
+                .child(text(task.run_label(), 9., 14., p.quiet).font_weight(FontWeight::MEDIUM)),
+        ),
+        "paused" => info.child(text(
+            "PAUSED",
+            9.,
+            14.,
+            if p.stage == theme::DARK.stage {
+                0xff8904
+            } else {
+                0xf54900
+            },
+        )),
+        _ => info,
+    }
+}
+
 fn compact_input(input: &str) -> (String, bool) {
     let mut column = 0;
     let mut row = 1;
@@ -541,7 +631,7 @@ impl Desktop {
                     if status == "pending" {
                         t.pending
                     } else {
-                        t.status == status
+                        work::listed_as(&t.status, &t.schedule) == status
                     }
                 })
                 .filter(|(_, t)| {
@@ -551,9 +641,7 @@ impl Desktop {
                 })
                 .map(|(i, _)| i)
                 .collect();
-            if matches!(status, "notstarted" | "ongoing" | "blocked") {
-                rows.sort_by(|a, b| tasks[*a].order.total_cmp(&tasks[*b].order));
-            }
+            sort_rows(&mut rows, tasks, filter, status);
             if team {
                 more |= page_rows(&mut rows, &mut left);
             }
@@ -581,7 +669,7 @@ impl Desktop {
             .iter()
             .enumerate()
             .filter_map(|(index, (_, _, task))| {
-                task.map(|i| (index, tasks[i].key.path(&base) + &suffix))
+                task.map(|i| (index, list_path(&tasks[i], &base, &suffix)))
             })
             .collect();
         let total = stops.len();
@@ -712,7 +800,7 @@ impl Desktop {
                                 .tooltip(ui::tooltip::title(name.to_owned())),
                             )
                     };
-                    let path = task.key.path(&format!("{}/tasks/{filter}", this.team())) + &suffix;
+                    let path = list_path(task, &format!("{}/tasks/{filter}", this.team()), &suffix);
                     let waiting =
                         space.is_some_and(|s| s.asking) && task.status == "ongoing" && !task.human;
                     let activity = if waiting {
@@ -720,18 +808,31 @@ impl Desktop {
                     } else {
                         label(status)
                     };
+                    let age = made_ago(task, narrow, chrono::Utc::now());
+                    let dot =
+                        if waiting || task.pending {
+                            ui::rows::task_dot(Tone::Pending, p)
+                        } else {
+                            match task.status.as_str() {
+                                "cron" => ui::rows::task_dot(Tone::Idle, p).bg(rgb(0x53eafd)),
+                                "paused" => ui::rows::task_dot(Tone::Idle, p)
+                                    .bg(rgb(if this.dark { 0xff8904 } else { 0xffb86a })),
+                                "rejected" => ui::rows::task_dot(Tone::Idle, p).bg(rgb(0xfb2c36)),
+                                _ => ui::rows::task_dot(task.tone(), p),
+                            }
+                        };
                     let line = row()
                         .w_full()
                         .h(px(20.))
                         .gap(px(if narrow { 10. } else { 12. }))
-                        .child(ui::rows::task_dot(
-                            if waiting { Tone::Pending } else { task.tone() },
-                            p,
-                        ))
+                        .child(dot)
                         .when(!narrow, |d| d.child(workspace()))
                         .child(
                             ui::typography::Style::Task
                                 .text(task.title.clone(), p)
+                                .when(task.status == "completed", |d| {
+                                    d.text_color(rgb(if this.dark { p.muted } else { p.quiet }))
+                                })
                                 .when(task.status != "completed", |d| {
                                     d.group_hover("task-row", move |d| d.text_color(rgb(p.accent)))
                                 })
@@ -741,13 +842,12 @@ impl Desktop {
                                 .min_w_0()
                                 .truncate(),
                         )
-                        .when_some(blocker_hint(task), |d, tip| {
-                            d.child(
-                                text(format!("Waiting on {}", task.waiting_on), 10., 15., p.quiet)
-                                    .id("waiting-on")
-                                    .tooltip(ui::tooltip::title(tip.clone())),
-                            )
-                        })
+                        .when(
+                            !narrow
+                                && (task.waiting_on > 0
+                                    || matches!(task.status.as_str(), "paused" | "cron")),
+                            |d| d.child(row_info(task, p)),
+                        )
                         .when(!this.team().is_empty(), |d| {
                             let owner = task.owner.clone();
                             d.child(
@@ -771,18 +871,13 @@ impl Desktop {
                         })
                         .child(
                             (if narrow {
-                                text(task.age.clone(), 11., 16., p.quiet)
+                                text(age.clone(), 11., 16., p.quiet)
                                     .flex_none()
                                     .font(ui::theme::tabular(500))
                             } else {
-                                let age = if task.age.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!("{} AGO", task.age.to_uppercase())
-                                };
                                 row()
                                     .flex_none()
-                                    .w(px(if team { 56. } else { 114. }))
+                                    .w(px(56.))
                                     .justify_end()
                                     .font(ui::theme::tabular(500))
                                     .child(ui::rows::tracked(
@@ -872,7 +967,15 @@ impl Desktop {
                                 .h(px(if narrow { 48. } else { 40. }))
                                 .child(line)
                                 .when(narrow, |d| {
-                                    d.child(workspace().w_full().h(px(16.)).pl(px(16.)))
+                                    d.child(
+                                        row()
+                                            .gap(px(8.))
+                                            .w_full()
+                                            .h(px(16.))
+                                            .pl(px(16.))
+                                            .child(workspace().min_w_0())
+                                            .child(row_info(task, p)),
+                                    )
                                 }),
                             )
                             .when(status == "pending" && this.team().is_empty(), |d| {
@@ -1167,4 +1270,91 @@ pub(super) fn answer_row(task: &Task, path: String, p: Palette, cx: &Context<Des
         )
     }
     detail.child(actions)
+}
+
+#[tokio::test]
+async fn scheduled_rows_keep_their_owner_missed_runs_and_destination() {
+    use super::actions::test_server::{TestServer, reply};
+    let server = TestServer::start(|_| reply("200 OK", &[], r#"{"tasks":[
+        {"workspaceId":"w","id":"a","status":"cron","cronSchedule":"invalid"},
+        {"workspaceId":"w","id":"b","status":"paused","cronSchedule":"0 * * * *"},
+        {"workspaceId":"f","id":"c","status":"cron","cronSchedule":"0 * * * *","missedAt":"2020-01-02T04:05:00Z"},
+        {"workspaceId":"f","id":"d","status":"paused"}
+    ]}"#)).await;
+    let api = client::api::Api::new(&server.url).unwrap();
+    let tasks: Vec<_> = client::routes::get_tasks()
+        .query("status", "cron")
+        .send(&api)
+        .await
+        .unwrap()
+        .tasks
+        .unwrap()
+        .into_iter()
+        .filter_map(crate::records::summary)
+        .collect();
+    assert_eq!(server.requests()[0].target, "/api/v1/tasks?status=cron");
+    let mut rows: Vec<_> = (0..tasks.len())
+        .filter(|&i| work::listed_as(&tasks[i].status, &tasks[i].schedule) == "cron")
+        .collect();
+    sort_rows(&mut rows, &tasks, "active", "cron");
+    assert_eq!(rows, [2, 1, 0]);
+    assert!(tasks[2].run_label().starts_with("MISSED "));
+    assert_eq!(
+        list_path(&tasks[2], "/tasks/active", ""),
+        "/tasks/active/f/c/instances"
+    );
+    assert_eq!(
+        list_path(&tasks[1], "/tasks/scheduled", ""),
+        "/tasks/scheduled/w/b/instances"
+    );
+    assert_eq!(
+        list_path(&tasks[1], "/teams/t/tasks/active", "?member=m"),
+        "/teams/t/tasks/active/w/b?member=m"
+    );
+    assert_eq!(
+        list_path(&tasks[3], "/tasks/notstarted", ""),
+        "/tasks/notstarted/f/d"
+    );
+}
+
+#[test]
+fn lists_use_queue_order_only_for_the_queue_and_refresh_relative_times() {
+    let now = chrono::Utc::now();
+    let tasks = [0, 1, 2].map(|i| Task {
+        order: [2., 1., 3.][i],
+        created: Some((now - chrono::Duration::hours(i as i64)).fixed_offset()),
+        updated: Some((now - chrono::Duration::minutes([1, 2, 0][i])).fixed_offset()),
+        ..Default::default()
+    });
+    let mut rows = [0, 1, 2];
+    for (filter, expected) in [
+        ("active", [2, 0, 1]),
+        ("notstarted", [1, 0, 2]),
+        ("pending", [2, 1, 0]),
+    ] {
+        sort_rows(&mut rows, &tasks, filter, "notstarted");
+        assert_eq!(rows, expected);
+    }
+    for (i, narrow, expected) in [
+        (0, false, "JUST NOW"),
+        (0, true, "now"),
+        (1, false, "1H AGO"),
+        (2, true, "2h"),
+    ] {
+        assert_eq!(made_ago(&tasks[i], narrow, now), expected);
+    }
+    let date = now
+        .with_timezone(&chrono::Local)
+        .format("%b %-d")
+        .to_string();
+    assert_eq!(
+        made_ago(&tasks[0], true, now + chrono::Duration::days(7)),
+        date
+    );
+    let scheduled = Task {
+        status: "cron".into(),
+        ..tasks[0].clone()
+    };
+    assert_eq!(made_ago(&scheduled, false, now), date.to_uppercase());
+    assert_eq!(made_ago(&Task::default(), false, now), "");
 }

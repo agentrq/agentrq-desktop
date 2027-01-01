@@ -518,22 +518,41 @@ fn schedule_boundaries() {
 }
 
 pub(super) fn due(item: &Value) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(string(item, "missedAt"))
+    due_at(
+        string(item, "cronSchedule"),
+        string(item, "missedAt"),
+        Utc::now(),
+    )
+}
+
+fn due_at(schedule: &str, missed: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(missed)
         .ok()
         .map(|d| d.to_utc())
-        .or_else(|| next_run(string(item, "cronSchedule"), Utc::now()))
+        .or_else(|| next_run(schedule, now))
 }
-pub(super) fn relative_due(item: &Value) -> String {
-    if !string(item, "missedAt").is_empty() {
-        return format!(
-            "MISSED {}",
-            local_date(string(item, "missedAt"), false).to_uppercase()
-        );
+
+impl Task {
+    pub(in crate::shell) fn due(&self, now: DateTime<Utc>) -> DateTime<Utc> {
+        due_at(&self.schedule, &self.missed_at, now).unwrap_or(DateTime::<Utc>::MAX_UTC)
     }
-    let Some(next) = due(item) else {
+    pub(in crate::shell) fn run_label(&self) -> String {
+        run_label(&self.schedule, &self.missed_at)
+    }
+}
+
+pub(super) fn relative_due(item: &Value) -> String {
+    run_label(string(item, "cronSchedule"), string(item, "missedAt"))
+}
+fn run_label(schedule: &str, missed: &str) -> String {
+    if !missed.is_empty() {
+        return format!("MISSED {}", local_date(missed, false).to_uppercase());
+    }
+    let now = Utc::now();
+    let Some(next) = next_run(schedule, now) else {
         return String::new();
     };
-    let mins = (next - Utc::now()).num_minutes();
+    let mins = (next - now).num_minutes();
     remaining(mins)
 }
 fn remaining(mins: i64) -> String {
