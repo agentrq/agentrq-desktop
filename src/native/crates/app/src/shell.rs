@@ -67,6 +67,8 @@ enum Popup {
     Emoji,
     React,
     Profile,
+    More,
+    RemoveProfile,
     Find,
     Workspaces,
     Machines,
@@ -94,6 +96,7 @@ pub struct Desktop {
     lists: HashMap<String, gpui::ListState>,
     sections: ui::virtual_list::Sections,
     dark: bool,
+    theme_mode: preferences::ThemeMode,
     contrast: bool,
     text_scale: f32,
     zoom: system::Zoom,
@@ -341,6 +344,7 @@ impl Desktop {
             lists: HashMap::new(),
             sections: Default::default(),
             dark,
+            theme_mode: Default::default(),
             contrast: false,
             text_scale: 1.,
             zoom: Default::default(),
@@ -369,7 +373,11 @@ impl Desktop {
             panel_url: None,
             request: 0,
             preview: None,
-            connection: Default::default(),
+            connection: if demo {
+                connection::Connection::demo()
+            } else {
+                Default::default()
+            },
             work: Default::default(),
             profile: "demo".into(),
             account: if demo { "Kai Patel" } else { "Sign in" }.into(),
@@ -500,6 +508,11 @@ impl Desktop {
         };
         let finder = primary && !k.modifiers.alt && !k.modifiers.shift && k.key == "k";
         if (cmd || k.modifiers.alt) && matches!(k.key.as_str(), "escape" | "tab" | "f10") {
+            return;
+        }
+        if k.key == "escape" && self.cancel_add() {
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if self.popup.is_some() || self.preview.is_some() {
@@ -858,6 +871,44 @@ impl Desktop {
                 panel = panel.child(options)
             }
             Popup::Profile => {
+                return column()
+                    .absolute()
+                    .inset_0()
+                    .justify_end()
+                    .pl(px(if self.collapsed && !self.menu {
+                        68.
+                    } else {
+                        16.
+                    }))
+                    .pb(px(60.))
+                    .pt(px(8.))
+                    .child(
+                        panel
+                            .p(px(4.))
+                            .gap_0()
+                            .w(px(224.))
+                            .rounded(px(12.))
+                            .child(self.account_menu(p, cx)),
+                    );
+            }
+            Popup::RemoveProfile => {
+                return column()
+                    .absolute()
+                    .inset_0()
+                    .justify_center()
+                    .items_center()
+                    .p(px(16.))
+                    .occlude()
+                    .bg(rgba(0x00000066))
+                    .child(
+                        panel
+                            .p(px(24.))
+                            .rounded(px(4.))
+                            .w(px(448.))
+                            .child(self.remove_confirmation(p, cx)),
+                    );
+            }
+            Popup::More => {
                 if self.team().is_empty()
                     && router::resolve(&self.path).main == "V026"
                     && let Some(key) = Key::from_path(&self.path)
@@ -894,19 +945,7 @@ impl Desktop {
                         text(self.account.clone(), 14., 24., p.ink).font_weight(FontWeight::BOLD),
                     )
                     .child(link("Account settings".into(), "/settings".into()))
-                    .child(
-                        button("theme", "Switch theme", p, cx, |this, _, _| {
-                            this.dark = !this.dark;
-                            this.dismiss()
-                        })
-                        .h(px(32.))
-                        .px(px(8.))
-                        .child(if self.dark {
-                            "Light mode"
-                        } else {
-                            "Dark mode"
-                        }),
-                    )
+                    .child(self.theme_picker(p, cx))
                     .child(
                         button("help", "Shortcuts", p, cx, |this, _, _| {
                             this.popup = Some(Popup::Help)

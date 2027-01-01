@@ -137,7 +137,33 @@ impl Desktop {
                     .font_weight(FontWeight::BOLD),
                 ),
         );
-        if self.connection.profiles.len() > 1 {
+        if self.connection.can_cancel {
+            card = card.child(
+                button("cancel-add", "Cancel", p, cx, |t, _, _| {
+                    t.cancel_add();
+                })
+                .mt(px(16.))
+                .h(px(58.))
+                .rounded(px(16.))
+                .border_1()
+                .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                .justify_center()
+                .when(self.connection.busy, |d| d.opacity(0.5))
+                .child(
+                    text(
+                        if self.connection.cancelling {
+                            "Going back..."
+                        } else {
+                            "Cancel"
+                        },
+                        16.,
+                        24.,
+                        if self.dark { p.quiet } else { 0x4a5565 },
+                    )
+                    .font_weight(FontWeight::BOLD),
+                ),
+            );
+        } else if self.connection.profiles.len() > 1 {
             card = card.child(self.profile_list(p, cx))
         }
         card=card.child(text("Point this at the AgentRQ server you run — on this machine, your network, or a hosted instance. If it has regions, you choose yours when you sign in.",12.,19.5,p.quiet).mt(px(24.)).text_center())

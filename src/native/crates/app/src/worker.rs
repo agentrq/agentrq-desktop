@@ -32,6 +32,8 @@ pub enum Command {
     Browser(String, String),
     Activate(String),
     Add,
+    CancelAdd,
+    Remove(String),
     Logout,
     Page(String, usize),
     Open(Option<Key>),
@@ -56,7 +58,10 @@ pub enum Update {
     VoiceLanguages(HashMap<String, String>),
     QueueResult(Key, Option<String>),
     Changed(Key, String),
-    Profiles(String, Vec<(String, String)>, bool),
+    Profiles(String, Vec<client::profiles::Profile>, bool),
+    CanCancel(bool),
+    Identity(String, client::identity::Account),
+    Removed(String),
     Browser(guest::SignIn),
     LoginEnded(Option<String>),
     Signed(
@@ -117,22 +122,81 @@ pub fn start(notifications: Option<system::Events>) -> (Sender<Command>, Receive
     (tx, events)
 }
 fn profiles(p: &Profiles) -> Update {
-    let list = p.list();
-    let server = p
-        .locked_server()
-        .or_else(|| {
-            list.profiles
-                .iter()
-                .find(|s| s.id == list.active_profile_id)
-                .map(|s| s.server_url.as_str())
-        })
-        .unwrap_or_default();
+    let mut list = p.list();
+    if let Some(server) = p.locked_server() {
+        for row in &mut list.profiles {
+            row.server_url = server.into();
+        }
+    }
     Update::Profiles(
-        server.into(),
-        list.profiles.into_iter().map(|p| (p.id, p.label)).collect(),
+        list.active().server_url.clone(),
+        list.profiles,
         p.locked_server().is_some(),
     )
 }
+
+struct Adding {
+    previous: String,
+    id: String,
+}
+impl Adding {
+    fn start(p: &mut Profiles) -> Result<Self> {
+        let previous = p.list().active_profile_id;
+        let id = p.add("")?.active_profile_id;
+        Ok(Self { previous, id })
+    }
+    fn cancel(&self, p: &mut Profiles) -> Result<bool> {
+        let list = p.list();
+        if list.active_profile_id != self.id || list.active().account.is_some() {
+            return Ok(false);
+        }
+        let after = p.remove(&self.id, &self.previous)?;
+        Ok(after.active_profile_id != self.id)
+    }
+}
+
+fn account_label(user: &r::AuthenticatedUser, server: &str) -> String {
+    let name = [user.name.as_deref(), user.email.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("Profile");
+    let host = server
+        .split_once("://")
+        .map_or(server, |(_, s)| s)
+        .trim_end_matches('/');
+    format!("{name} · {host}")
+}
+
+#[test]
+fn added_profile_returns_to_the_selected_account() {
+    let root = std::env::temp_dir().join(format!("profiles-{}", getrandom::u64().unwrap()));
+    let mut p = Profiles::open(root.clone()).unwrap();
+    let first = p.list().active_profile_id;
+    let second = p.add("Work").unwrap().active_profile_id;
+    let adding = Adding::start(&mut p).unwrap();
+    assert_ne!(p.list().active().label, "New profile");
+    p.activate(&first).unwrap();
+    assert!(!adding.cancel(&mut p).unwrap());
+    p.activate(&adding.id).unwrap();
+    assert!(adding.cancel(&mut p).unwrap());
+    assert_eq!(p.list().active_profile_id, second);
+    assert_eq!(p.list().profiles.len(), 2);
+    assert!(!adding.cancel(&mut p).unwrap());
+    std::fs::remove_dir_all(root).unwrap();
+    let mut user = r::AuthenticatedUser::default();
+    assert_eq!(account_label(&user, "local"), "Profile · local");
+    user.email = Some("bob@example.org".into());
+    user.name = Some(" ".into());
+    assert_eq!(
+        account_label(&user, "https://a.test/"),
+        "bob@example.org · a.test"
+    );
+    user.name = Some("Bob".into());
+    assert_eq!(account_label(&user, "https://a.test/b"), "Bob · a.test/b");
+}
+
 async fn run(
     mut profiles_store: Profiles,
     rx: Receiver<Command>,
@@ -140,8 +204,22 @@ async fn run(
     notifications: Option<system::Events>,
 ) -> Result<()> {
     let mut restore = true;
+    let list = profiles_store.list();
+    let mut adding = (client::profiles::can_discard_active_profile(Some(&list.state()))
+        && list.active().account.is_none())
+    .then(|| Adding {
+        id: list.active_profile_id.clone(),
+        previous: list
+            .profiles
+            .iter()
+            .rev()
+            .find(|p| p.id != list.active_profile_id)
+            .map(|p| p.id.clone())
+            .unwrap_or_default(),
+    });
     loop {
         let _ = out.send(profiles(&profiles_store)).await;
+        let _ = out.send(Update::CanCancel(adding.is_some())).await;
         let login = if restore {
             restore = false;
             profiles_store.identify().await.ok()
@@ -154,10 +232,27 @@ async fn run(
             let Ok(cmd) = rx.recv().await else { break };
             match cmd {
                 Command::Add => {
-                    profiles_store.add("New profile")?;
+                    adding = Some(Adding::start(&mut profiles_store)?);
+                    continue;
+                }
+                Command::CancelAdd => {
+                    if let Some(pending) = &adding {
+                        match pending.cancel(&mut profiles_store) {
+                            Ok(true) => {
+                                let _ = out.send(Update::Removed(pending.id.clone())).await;
+                                restore = true;
+                                adding = None;
+                            }
+                            Ok(false) => adding = None,
+                            Err(e) => {
+                                let _ = out.send(Update::LoginEnded(Some(e.to_string()))).await;
+                            }
+                        }
+                    }
                     continue;
                 }
                 Command::Activate(id) => {
+                    adding = None;
                     profiles_store.activate(&id)?;
                     restore = true;
                     continue;
@@ -180,6 +275,13 @@ async fn run(
             }
         };
         let mut session = profiles_store.active()?;
+        if adding.take().is_some_and(|new| new.id == session.id)
+            && let Err(error) =
+                profiles_store.rename(&session.id, &account_label(&user, session.api.server()))
+        {
+            let _ = out.send(Update::Notice(error.to_string())).await;
+        }
+        let _ = out.send(Update::CanCancel(false)).await;
         session.api = session.api.for_account(
             user.additional
                 .get("accountId")
@@ -217,7 +319,16 @@ async fn run(
                 user.addons.unwrap_or_default(),
             ))
             .await;
-        let next = online(&session, &rx, &out, notifications.as_ref(), local, links).await?;
+        let next = online(
+            &mut profiles_store,
+            &session,
+            &rx,
+            &out,
+            notifications.as_ref(),
+            local,
+            links,
+        )
+        .await?;
         let _ = out.send(Update::SignedOut(next.is_none())).await;
         match next {
             Some(Command::Activate(id)) => {
@@ -225,7 +336,7 @@ async fn run(
                 restore = true
             }
             Some(Command::Add) => {
-                profiles_store.add("New profile")?;
+                adding = Some(Adding::start(&mut profiles_store)?);
             }
             Some(Command::Logout) => {
                 let _ = session.sign_out().await;
@@ -562,6 +673,7 @@ fn voice_languages(local: &client::local::Local) -> Update {
 }
 
 async fn online(
+    profiles_store: &mut Profiles,
     session: &Session,
     rx: &Receiver<Command>,
     out: &Sender<Update>,
@@ -590,6 +702,20 @@ async fn online(
     let clock = async { r::get_account_settings().send(api).await };
     tokio::pin!(clock);
     let mut reading_clock = true;
+    let mut identities = tokio::task::JoinSet::new();
+    for other in profiles_store.other_sessions() {
+        identities.spawn(async move {
+            let user = r::get_auth_user()
+                .timeout(std::time::Duration::from_millis(
+                    client::identity::IDENTITY_TIMEOUT_MS,
+                ))
+                .send(&other.api)
+                .await
+                .ok()?;
+            let account = client::identity::describe_identity(&serde_json::to_value(user).ok()?)?;
+            Some(Update::Identity(other.id, account))
+        });
+    }
     #[cfg(feature = "voice")]
     if let Some(store) = &local {
         let _ = out.send(voice_languages(store)).await;
@@ -600,6 +726,10 @@ async fn online(
         .unwrap_or_default();
     loop {
         let cmd = tokio::select! {
+            Some(result) = identities.join_next(), if !identities.is_empty() => {
+                if let Ok(Some(identity))=result {let _=out.send(identity).await;}
+                continue;
+            }
             result = &mut clock, if reading_clock => {
                 reading_clock = false;
                 if let Some(format) = result.ok().and_then(|r| r.settings?.display?.time_format) {
@@ -809,6 +939,23 @@ async fn online(
                             Err(e) => {
                                 let _ = out.send(Update::Notice(e.to_string())).await;
                             }
+                        }
+                    }
+                }
+                Command::CancelAdd => {}
+                Command::Remove(id) => {
+                    if id != session.id && profiles_store.list().profiles.iter().any(|p| p.id == id)
+                    {
+                        let result = profiles_store.remove(&id, &session.id);
+                        if !profiles_store.list().profiles.iter().any(|p| p.id == id) {
+                            let _ = out.send(Update::Removed(id)).await;
+                        }
+                        if let Err(error) = result {
+                            let _ = out
+                                .send(Update::Notice(format!(
+                                    "Could not remove that profile: {error}"
+                                )))
+                                .await;
                         }
                     }
                 }

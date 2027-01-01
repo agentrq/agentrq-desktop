@@ -419,6 +419,14 @@ impl Desktop {
             }
         }
         footer = footer.child(links);
+        if self.connection.can_cancel {
+            footer = footer.child(
+                button("cancel-add", "Cancel", p, cx, |t, _, _| {
+                    t.cancel_add();
+                })
+                .child(Style::Footer.text("Cancel", p)),
+            );
+        }
         if !self.connection.locked {
             footer = footer.child(
                 button("server", "Change server", p, cx, |t, _, _| {

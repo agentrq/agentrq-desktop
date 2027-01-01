@@ -149,6 +149,8 @@ impl Popup {
             Self::Agent => "Choose agent",
             Self::Emoji | Self::React => "Choose emoji",
             Self::Profile => "Profile",
+            Self::More => "Profiles",
+            Self::RemoveProfile => "Remove profile",
             Self::Find => "Find task",
             Self::Workspaces => "Workspaces",
             Self::Machines => "Machines",

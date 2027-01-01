@@ -9,6 +9,8 @@ use ui::editor::{Editor, Mode};
 
 #[path = "screens/login.rs"]
 mod login;
+#[path = "profiles.rs"]
+mod profiles;
 #[path = "screens/connection.rs"]
 mod server;
 
@@ -24,7 +26,11 @@ pub(super) struct Connection {
     secret: Option<FocusHandle>,
     busy: bool,
     pub(super) login: Option<guest::SignIn>,
-    profiles: Vec<(String, String)>,
+    profiles: Vec<client::profiles::Profile>,
+    live: HashSet<String>,
+    can_cancel: bool,
+    cancelling: bool,
+    removing: Option<String>,
     pub signed: bool,
     pub(super) addons: Vec<String>,
     resume: Option<(String, String)>,
@@ -114,6 +120,7 @@ impl Desktop {
                     self.connection.password.clear();
                     self.connection.signup = false;
                 }
+                self.connection.live.clear();
                 self.connection.profiles = profiles;
                 self.connection.locked = locked;
                 if let Some(addr) = &self.connection.address {
@@ -122,6 +129,25 @@ impl Desktop {
                         e.set_value(&url, cx)
                     });
                 }
+            }
+            Update::CanCancel(enabled) => {
+                self.connection.can_cancel = enabled;
+                if self.connection.cancelling {
+                    self.connection.busy = false;
+                    self.connection.cancelling = false;
+                }
+            }
+            Update::Identity(id, account) => {
+                if let Some(row) = self.connection.profiles.iter_mut().find(|p| p.id == id) {
+                    row.account = Some(account);
+                    self.connection.live.insert(id);
+                }
+            }
+            Update::Removed(id) => {
+                self.connection.profiles.retain(|p| p.id != id);
+                self.connection.live.remove(&id);
+                #[cfg(target_os = "macos")]
+                guest::forget_profile(&id);
             }
             Update::Browser(login) => {
                 self.close_guest(cx);
@@ -146,6 +172,7 @@ impl Desktop {
                 if let Some(path) = landing {
                     self.path = path.into();
                 }
+                self.connection.live.insert(id.clone());
                 self.profile = id;
                 self.account = name;
                 self.connection.signed = true;
@@ -471,37 +498,23 @@ impl Desktop {
             Command::Login(url, secret)
         })
     }
-    pub(super) fn profile_list(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let mut menu = column();
-        for (id, label) in &self.connection.profiles {
-            let id = id.clone();
-            menu = menu.child(
-                button(
-                    format!("profile-{id}"),
-                    label.clone(),
-                    p,
-                    cx,
-                    move |t, _, _| {
-                        if !t.connection.busy {
-                            t.connection.password.clear();
-                            t.dispatch(Command::Activate(id.clone()))
-                        }
-                    },
-                )
-                .p(px(8.))
-                .child(label.clone()),
-            )
+    pub(super) fn cancel_add(&mut self) -> bool {
+        if self.connection.busy || !self.connection.can_cancel || self.connection.signed {
+            return false;
         }
-        menu.child(
-            button("add-profile", "Add profile", p, cx, |t, _, _| {
-                if !t.connection.busy {
-                    t.connection.password.clear();
-                    t.dispatch(Command::Add)
-                }
-            })
-            .p(px(8.))
-            .child("Add profile"),
-        )
+        self.connection.busy = true;
+        if self.demo {
+            self.connection.busy = false;
+            self.connection.can_cancel = false;
+            self.back(false);
+            return true;
+        }
+        self.connection.cancelling = true;
+        self.toast = None;
+        self.connection.config = None;
+        self.connection.password.clear();
+        self.dispatch(Command::CancelAdd);
+        true
     }
 }
 

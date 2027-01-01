@@ -163,7 +163,7 @@ impl Desktop {
             })
             .child(
                 button("profiles", "Profiles", p, cx, |t, _, _| {
-                    t.popup = Some(Popup::Profile)
+                    t.popup = Some(Popup::More)
                 })
                 .pr(px(3.))
                 .child(icon(DOWN, 14., p.quiet)),
@@ -470,7 +470,7 @@ impl Desktop {
                     .child(
                         button("account", "Account menu", p, cx, |t, _, _| {
                             t.popup = Some(Popup::Profile)
-                        })
+                        }).when(self.popup==Some(Popup::Profile),|d|d.bg(rgb(p.line)))
                         .px(px(8.))
                         .gap(px(10.))
                         .h(px(28.))

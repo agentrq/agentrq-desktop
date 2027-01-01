@@ -81,6 +81,61 @@ fn read() -> Preferences {
     }
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ThemeMode {
+    Light,
+    Dark,
+    #[default]
+    System,
+}
+
+impl ThemeMode {
+    fn value(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        }
+    }
+    fn load(root: &std::path::Path) -> Self {
+        match std::fs::read_to_string(root.join("theme"))
+            .as_deref()
+            .map(str::trim)
+        {
+            Ok("light") => Self::Light,
+            Ok("dark") => Self::Dark,
+            _ => Self::System,
+        }
+    }
+    fn save(self, root: &std::path::Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(root)?;
+        std::fs::write(root.join("theme"), self.value())
+    }
+    fn resolve(self, appearance: WindowAppearance) -> bool {
+        match self {
+            Self::Light => false,
+            Self::Dark => true,
+            Self::System => dark(appearance),
+        }
+    }
+}
+
+#[test]
+fn theme_round_trip_and_system_changes() {
+    use ThemeMode::*;
+    let root = std::env::temp_dir().join(format!("theme-{}", getrandom::u64().unwrap()));
+    assert_eq!(ThemeMode::load(&root), System);
+    for mode in [Light, Dark, System] {
+        mode.save(&root).unwrap();
+        assert_eq!(ThemeMode::load(&root), mode);
+        assert_eq!(mode.resolve(WindowAppearance::Dark), mode != Light);
+        assert_eq!(mode.resolve(WindowAppearance::Light), mode == Dark);
+    }
+    std::fs::write(root.join("theme"), "unknown").unwrap();
+    assert_eq!(ThemeMode::load(&root), System);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn dark(appearance: WindowAppearance) -> bool {
     matches!(
         appearance,
@@ -91,13 +146,26 @@ fn dark(appearance: WindowAppearance) -> bool {
 impl Desktop {
     pub(crate) fn follow_system(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !std::env::args().any(|arg| arg == "--theme") {
-            self.dark = dark(w.appearance());
-            cx.observe_window_appearance(w, |this, w, cx| {
+            if !self.demo
+                && let Ok(root) = system::directory()
+            {
+                self.theme_mode = ThemeMode::load(&root);
+            }
+            self.dark = self.theme_mode.resolve(w.appearance());
+        } else {
+            self.theme_mode = if self.dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
+        }
+        cx.observe_window_appearance(w, |this, w, cx| {
+            if this.theme_mode == ThemeMode::System {
                 this.dark = dark(w.appearance());
                 cx.notify();
-            })
-            .detach();
-        }
+            }
+        })
+        .detach();
         cx.on_text_scale_factor_change(|cx| cx.refresh_windows())
             .detach();
         cx.observe_window_activation(w, |_, w, cx| {
@@ -107,6 +175,16 @@ impl Desktop {
         })
         .detach();
         Self::refresh_preferences(cx);
+    }
+
+    pub(super) fn choose_theme(&mut self, mode: ThemeMode, w: &Window) {
+        self.theme_mode = mode;
+        self.dark = mode.resolve(w.appearance());
+        if !self.demo
+            && let Err(error) = system::directory().and_then(|root| mode.save(&root))
+        {
+            self.toast = Some(format!("Could not save theme: {error}"));
+        }
     }
 
     fn refresh_preferences(cx: &mut Context<Self>) {
