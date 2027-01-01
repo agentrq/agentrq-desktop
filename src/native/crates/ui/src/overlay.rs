@@ -120,6 +120,14 @@ pub struct WorkspaceResult {
 const FOLDER: &str = r#"<path stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>"#;
 const WORKSPACE_HEIGHT: f32 = 39.5;
 
+// Each list item is laid out on its own. Snap the edges of the whole
+// sequence so the half pixel in the line height isn't lost on every row.
+fn workspace_height(index: usize) -> Pixels {
+    let height = px(WORKSPACE_HEIGHT);
+    let top = height * index as f32;
+    (top + height).round() - top.round()
+}
+
 fn workspace_row(
     item: Stateful<Div>,
     row: &WorkspaceResult,
@@ -128,6 +136,7 @@ fn workspace_row(
     p: Palette,
 ) -> Stateful<Div> {
     let (color, status) = row.dot;
+    let height = workspace_height(index);
     let rail = || {
         div()
             .absolute()
@@ -154,18 +163,18 @@ fn workspace_row(
         });
     item.relative()
         .aria_description(status)
-        .h(px(WORKSPACE_HEIGHT))
+        .h(height)
         .pl(px(if row.nested { 40. } else { 16. }))
         .pr(px(16.))
         .gap(px(12.))
         .when(continues, |d| {
             d.child(
                 rail()
-                    .top(px(if row.nested {
-                        0.
+                    .top(if row.nested {
+                        px(0.)
                     } else {
-                        WORKSPACE_HEIGHT / 2. + 5.
-                    }))
+                        height * 0.5 + px(5.)
+                    })
                     .bottom_0(),
             )
         })
@@ -1447,6 +1456,15 @@ mod tests {
                 assert_eq!(v.matches[v.active], 0);
             })
         })
+    }
+
+    #[test]
+    fn workspace_rows_keep_the_half_pixel_between_lines() {
+        let mut bottom = gpui::px(0.);
+        for i in 0..10 {
+            bottom += super::workspace_height(i);
+            assert_eq!(bottom, gpui::px((39.5 * (i + 1) as f32).round()));
+        }
     }
 
     #[gpui::test]
