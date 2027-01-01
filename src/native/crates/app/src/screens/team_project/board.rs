@@ -755,6 +755,92 @@ fn issue_view_uses_route_then_preference() {
     assert_eq!(remembered_view("unknown", Some("invalid".into())), "list");
     assert_eq!(remembered_view("", None), "list");
 }
+fn issue_toolbar(
+    p: &mut Page,
+    data: &Value,
+    tabs: View,
+    phone: bool,
+    cx: &mut Ctx<Page>,
+) -> (View, String) {
+    let mut who = vec![
+        ("".into(), "Anyone".into()),
+        ("mine".into(), "Assigned to me".into()),
+        ("worked".into(), "Worked on by me".into()),
+        ("unassigned".into(), "Unassigned".into()),
+    ];
+    who.extend(
+        list(&p.data["roster"]["members"])
+            .iter()
+            .map(|m| (s(&m["userId"]).into(), s(&m["name"]).into())),
+    );
+    let mut priorities = vec![("".into(), "Any priority".into())];
+    priorities.extend(PRIORITY.iter().map(|k| (k.to_string(), label(k))));
+    let mut points = vec![("".into(), "Any milestone".into())];
+    points.extend(
+        list(&data["milestones"])
+            .iter()
+            .map(|m| (s(&m["id"]).into(), s(&m["name"]).into())),
+    );
+    let initial = p.query("milestone");
+    p.choices
+        .entry("filter:milestone".into())
+        .or_insert(initial);
+    let search = search_editor(p, cx);
+    let q = search.read(cx).value().trim().to_lowercase();
+    let mut toolbar =
+        row()
+            .flex_nowrap()
+            .gap(px(if phone { 6. } else { 8. }))
+            .child(tabs.flex_none())
+            .child(filter_choice(p, "filter:who", who, cx))
+            .child(filter_choice(p, "filter:priority", priorities, cx))
+            .child(filter_choice(p, "filter:milestone", points, cx))
+            .child(
+                row()
+                    .flex_nowrap()
+                    .border_1()
+                    .border_color(rgb(p.p.line))
+                    .rounded(px(8.))
+                    .min_w_0()
+                    .bg(rgb(p.p.stage))
+                    .when(phone, |d| d.flex_1())
+                    .when(!phone, |d| {
+                        d.w(px(if p.project_layout == Layout::Columns {
+                            224.
+                        } else {
+                            176.
+                        }))
+                    })
+                    .h(px(32.))
+                    .px(px(8.))
+                    .child(ui::icons::icon(ui::icons::SEARCH, 14., p.p.muted))
+                    .child(div().flex_1().min_w_0().relative().child(search).when(
+                        q.is_empty(),
+                        |d| {
+                            d.child(
+                                line("Search", 12., 16., p.p.muted)
+                                    .absolute()
+                                    .left_0()
+                                    .top(px(7.)),
+                            )
+                        },
+                    ))
+                    .when(!phone && q.is_empty(), |d| {
+                        d.child(
+                            line("/", 10., 14., p.p.muted)
+                                .px(px(5.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(p.p.line)),
+                        )
+                    }),
+            );
+    toolbar = toolbar
+        .when(!phone, |d| d.child(div().flex_1()))
+        .child(primary(p, "New issue", "issue", cx));
+    (toolbar, q)
+}
+
 pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     let team = p.segment(2);
     let id = p.segment(4);
@@ -772,20 +858,16 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     };
     let query = p.query("view");
     let demo = p.demo;
-    let view = p
-        .choices
-        .entry("filter:view".into())
-        .or_insert_with(|| {
-            let stored = if demo || !query.is_empty() {
-                None
-            } else {
-                system::directory()
-                    .ok()
-                    .and_then(|d| std::fs::read_to_string(d.join("issue-view")).ok())
-            };
-            remembered_view(&query, stored)
-        })
-        .clone();
+    let view = p.choices.entry("filter:view".into()).or_insert_with(|| {
+        let stored = if demo || !query.is_empty() {
+            None
+        } else {
+            system::directory()
+                .ok()
+                .and_then(|d| std::fs::read_to_string(d.join("issue-view")).ok())
+        };
+        remembered_view(&query, stored)
+    });
     let phone = p.small || p.project_layout == Layout::Phone;
     let board = view == "board";
     let milestones = view == "milestones";
@@ -839,123 +921,24 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             }),
         )
     }
-    let mut who = vec![
-        ("".into(), "Anyone".into()),
-        ("mine".into(), "Assigned to me".into()),
-        ("worked".into(), "Worked on by me".into()),
-        ("unassigned".into(), "Unassigned".into()),
-    ];
-    who.extend(
-        list(&p.data["roster"]["members"])
-            .iter()
-            .map(|m| (s(&m["userId"]).into(), s(&m["name"]).into())),
-    );
-    let mut priorities = vec![("".into(), "Any priority".into())];
-    priorities.extend(PRIORITY.iter().map(|k| (k.to_string(), label(k))));
-    let mut points = vec![("".into(), "Any milestone".into())];
-    points.extend(
-        list(&data["milestones"])
-            .iter()
-            .map(|m| (s(&m["id"]).into(), s(&m["name"]).into())),
-    );
-    let initial = p.query("milestone");
-    p.choices
-        .entry("filter:milestone".into())
-        .or_insert(initial);
-    let first = !p.fields.contains_key("q");
-    let saved = p.choices.get("q").cloned().unwrap_or_default();
-    p.field("q", "Search", &saved, cx);
-    let search = p.fields["q"].clone();
-    if first {
-        search.update(cx, |e, _| {
-            e.inline = Some(ui::editor::Inline {
-                size: 12.,
-                line: 16.,
-                height: 30.,
-                weight: FontWeight::NORMAL,
-            })
-        });
-        cx.subscribe(&search, |p, e, event, cx| {
-            if matches!(event, ui::editor::EditorEvent::Changed) {
-                p.choices.insert("q".into(), e.read(cx).value().into());
-                cx.notify()
-            }
-        })
-        .detach();
-    }
-    let q = p.value("q", cx).trim().to_lowercase();
+    let (toolbar, q) = issue_toolbar(p, data, tabs, phone, cx);
     let get = |key: &str| p.choices.get(key).map_or("", String::as_str);
     let blocked = get("filter:blocked");
-    let mut toolbar =
-        row()
-            .flex_nowrap()
-            .gap(px(if phone { 6. } else { 8. }))
-            .child(tabs.flex_none())
-            .child(filter_choice(p, "filter:who", who, cx))
-            .child(filter_choice(p, "filter:priority", priorities, cx))
-            .child(filter_choice(p, "filter:milestone", points.clone(), cx))
-            .child(
-                row()
-                    .flex_nowrap()
-                    .border_1()
-                    .border_color(rgb(p.p.line))
-                    .rounded(px(8.))
-                    .min_w_0()
-                    .bg(rgb(p.p.stage))
-                    .when(phone, |d| d.flex_1())
-                    .when(!phone, |d| {
-                        d.w(px(if p.project_layout == Layout::Columns {
-                            224.
-                        } else {
-                            176.
-                        }))
-                    })
-                    .h(px(32.))
-                    .px(px(8.))
-                    .child(ui::icons::icon(ui::icons::SEARCH, 14., p.p.muted))
-                    .child(div().flex_1().min_w_0().relative().child(search).when(
-                        q.is_empty(),
-                        |d| {
-                            d.child(
-                                line("Search", 12., 16., p.p.muted)
-                                    .absolute()
-                                    .left_0()
-                                    .top(px(7.)),
-                            )
-                        },
-                    ))
-                    .when(!phone && q.is_empty(), |d| {
-                        d.child(
-                            line("/", 10., 14., p.p.muted)
-                                .px(px(5.))
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(rgb(p.p.line)),
-                        )
-                    }),
-            );
-    toolbar = toolbar
-        .when(!phone, |d| d.child(div().flex_1()))
-        .child(primary(p, "New issue", "issue", cx));
+    let who = match get("filter:who") {
+        "mine" => match my_member(&p.data) {
+            "" => "missing-member",
+            id => id,
+        },
+        "worked" => "",
+        v => v,
+    };
+    let priority = get("filter:priority");
+    let milestone = get("filter:milestone");
     let mut entries: Vec<_> = list(&all["issues"])
         .iter()
         .filter(|i| {
             (blocked != "no" || i["blockedByOpen"].as_u64().unwrap_or(0) == 0)
-                && matches_issue(
-                    i,
-                    &q,
-                    match get("filter:who") {
-                        "mine" => match my_member(&p.data) {
-                            "" => "missing-member",
-                            id => id,
-                        },
-                        "worked" => "",
-                        v => v,
-                    },
-                    get("filter:priority"),
-                    get("filter:milestone"),
-                    blocked == "yes",
-                )
+                && matches_issue(i, &q, who, priority, milestone, blocked == "yes")
         })
         .collect();
     entries.sort_by(|a, b| order(a).total_cmp(&order(b)));
@@ -971,8 +954,11 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             .mt(px(64.)),
         );
     }
-    let mut points = list(&data["milestones"]).iter().collect::<Vec<_>>();
-    points.sort_by(|a, b| order(a).total_cmp(&order(b)));
+    let mut points: Vec<&Value> = Vec::new();
+    if milestones {
+        points.extend(list(&data["milestones"]));
+        points.sort_by(|a, b| order(a).total_cmp(&order(b)));
+    }
     let mut groups: Vec<(String, String)> = if milestones {
         points
             .iter()
@@ -1028,12 +1014,17 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             !milestones && matches!(key.as_str(), "completed" | "rejected"),
             p.choices.get(&state).map(String::as_str),
         );
-        let mut rows = if board {
-            items.into_iter().map(|i| (i, false)).collect()
+        let rows = if board {
+            items
+                .into_iter()
+                .take(visible)
+                .map(|i| (i, false))
+                .collect()
         } else {
-            nested(&items, milestones)
+            let mut rows = nested(&items, milestones);
+            rows.truncate(visible);
+            rows
         };
-        rows.truncate(visible);
         for (issue, _) in &rows {
             handles.push(
                 p.issue_handles
@@ -1055,7 +1046,7 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         let hidden = count - rows.len();
         let folded = hidden > 0;
         let toggle = state.clone();
-        let point = points.iter().find(|m| milestones && m["id"] == key);
+        let point = points.iter().find(|m| m["id"] == key);
         if count == 0 && !board {
             continue;
         }

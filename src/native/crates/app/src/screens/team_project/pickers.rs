@@ -86,23 +86,12 @@ pub(super) fn filter_choice(
     options: Vec<(String, String)>,
     cx: &Ctx<Page>,
 ) -> View {
-    choice(p, key, "", options, cx)
-}
-pub(in crate::screens) fn choice(
-    p: &Page,
-    key: &'static str,
-    default: &str,
-    options: Vec<(String, String)>,
-    cx: &Ctx<Page>,
-) -> View {
-    let value = p.choices.get(key).map_or(default, String::as_str);
-    let prior = value.to_string();
-    let fallback = (prior.clone(), prior.clone());
+    let value = p.choices.get(key).map_or("", String::as_str);
     let current = options
         .iter()
         .find(|(id, _)| id == value)
         .or_else(|| options.first().filter(|_| value.is_empty()))
-        .unwrap_or(&fallback);
+        .map_or(value, |(_, name)| name.as_str());
     let open = p.choices.get("menu").is_some_and(|m| m == key);
     let compact = key.starts_with("filter:") && (p.small || p.project_layout == Layout::Phone);
     let blockers = if key == "filter:priority" { 3 } else { 0 };
@@ -116,7 +105,7 @@ pub(in crate::screens) fn choice(
             }
         }))
         .child(
-            control(p, key, current.1.clone(), cx, move |p, _| {
+            control(p, key, current.to_owned(), cx, move |p, _| {
                 if open {
                     p.choices.remove("menu");
                 } else {
@@ -140,7 +129,7 @@ pub(in crate::screens) fn choice(
                 };
                 d.w(px(32.))
                     .justify_center()
-                    .tooltip(ui::tooltip::title(current.1.clone()))
+                    .tooltip(ui::tooltip::title(current.to_owned()))
                     .child(ui::icons::icon(
                         &format!(r#"<path stroke-width="2" d="{path}"/>"#),
                         14.,
@@ -148,7 +137,7 @@ pub(in crate::screens) fn choice(
                     ))
             })
             .when(!compact, |d| {
-                d.child(line(current.1.clone(), 12., 16., p.p.button))
+                d.child(line(current.to_owned(), 12., 16., p.p.button))
                     .when(
                         key == "filter:priority"
                             && p.choices
@@ -208,10 +197,9 @@ pub(in crate::screens) fn choice(
             }
         }
         for (index, (id, name)) in options.into_iter().enumerate() {
-            let prior = prior.clone();
             panel = panel.child(
                 control(p, format!("{key}-{id}"), name.clone(), cx, move |p, _| {
-                    select_relation(&mut p.choices, key, &id, &prior);
+                    p.choices.insert(key.into(), id.clone());
                     p.choices.remove("menu");
                 })
                 .on_key_down(ui::rows::tab_arrows(index + 1 + blockers, count))

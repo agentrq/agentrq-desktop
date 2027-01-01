@@ -728,6 +728,30 @@ fn project_row(
     )
 }
 
+pub(super) fn search_editor(p: &mut Page, cx: &mut Ctx<Page>) -> gpui::Entity<ui::editor::Editor> {
+    let first = !p.fields.contains_key("q");
+    let saved = p.choices.get("q").cloned().unwrap_or_default();
+    let (search, _) = p.input_editor("q", "Search", &saved, ui::editor::Mode::Field, cx);
+    if first {
+        search.update(cx, |e, _| {
+            e.inline = Some(ui::editor::Inline {
+                size: 12.,
+                line: 16.,
+                height: 30.,
+                weight: FontWeight::NORMAL,
+            })
+        });
+        cx.subscribe(&search, |p, e, event, cx| {
+            if matches!(event, ui::editor::EditorEvent::Changed) {
+                p.choices.insert("q".into(), e.read(cx).value().to_owned());
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+    search
+}
+
 fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
     let wide = !p.compact;
     let mut body = col();
@@ -792,28 +816,8 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
             .child(p.choose("New project","create",cx).mt(px(8.)));
         return p.with_header(header, empty);
     }
-    let first = !p.fields.contains_key("q");
-    let q = p.choices.get("q").cloned().unwrap_or_default();
-    p.field("q", "Search", &q, cx);
-    let search = p.fields["q"].clone();
-    if first {
-        search.update(cx, |e, _| {
-            e.inline = Some(ui::editor::Inline {
-                size: 12.,
-                line: 16.,
-                height: 30.,
-                weight: FontWeight::NORMAL,
-            })
-        });
-        cx.subscribe(&search, |p, e, event, cx| {
-            if matches!(event, ui::editor::EditorEvent::Changed) {
-                p.choices.insert("q".into(), e.read(cx).value().to_owned());
-                cx.notify();
-            }
-        })
-        .detach();
-    }
-    let words = p.value("q", cx).to_lowercase();
+    let search = search_editor(p, cx);
+    let words = search.read(cx).value().trim().to_lowercase();
     let filter = p
         .choices
         .get("filter:projects")
