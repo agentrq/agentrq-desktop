@@ -1355,6 +1355,7 @@ impl Page {
                     | "confirmation"
                     | "find-issue"
                     | "find-doc"
+                    | "mission"
                     | "property-search"
                     | "repo"
                     | "content"

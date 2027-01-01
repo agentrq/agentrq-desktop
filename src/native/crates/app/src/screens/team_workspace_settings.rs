@@ -4,6 +4,154 @@
 
 //! AV017 · Shared agent instructions, skills, and repository sync.
 use super::account::*;
+use super::{missions::GROUPS, team_projects::control};
+use gpui::{FontWeight, rgb};
+
+fn apply_mission(p: &mut Page, text: &str, cx: &mut Ctx<Page>) {
+    let current = p.fields["mission"].read(cx).value().to_owned();
+    if current == text {
+        return;
+    }
+    p.choices.insert("previous-mission".into(), current);
+    p.choices.insert("applied-mission".into(), text.into());
+    p.fields["mission"].update(cx, |e, cx| e.set_value(text, cx));
+}
+fn templates(p: &Page, cx: &mut Ctx<Page>) -> View {
+    let current = p.value("mission", cx);
+    let mut head = row()
+        .child(line("Start from a template", 12., 16., p.p.button).font_weight(FontWeight::BOLD))
+        .child(line("Optional", 11., 16., p.p.muted).font_weight(FontWeight::MEDIUM));
+    if p.choices.get("applied-mission") == Some(&current) {
+        head = head.child(
+            control(p, "undo-template", "Undo", cx, |p, cx| {
+                if let Some(text) = p.choices.remove("previous-mission") {
+                    p.fields["mission"].update(cx, |e, cx| e.set_value(&text, cx));
+                    p.choices.remove("applied-mission");
+                }
+            })
+            .ml_auto()
+            .child(p.help("Undo")),
+        );
+    }
+    let mut chips = row().gap(px(6.));
+    let category = p.choices.get("category").map(String::as_str);
+    let chip = |name: &'static str, active: bool, mission: Option<&'static str>| {
+        control(p, name, name, cx, move |p, cx| {
+            if let Some(text) = mission {
+                apply_mission(p, text, cx)
+            } else {
+                p.choices.insert("category".into(), name.into());
+            }
+        })
+        .h(px(26.5))
+        .px(px(10.))
+        .border_1()
+        .border_color(rgb(if active { p.p.accent } else { p.p.line }))
+        .aria_selected(active)
+        .when(active, |d| d.bg(rgb(p.p.accent)))
+        .child(
+            line(name, 11., 16.5, if active { p.p.stage } else { p.p.button })
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+    };
+    if let Some(&(name, items)) = GROUPS.iter().find(|(name, items)| {
+        items.len() > 1
+            && category.map_or_else(
+                || items.iter().any(|(_, text)| *text == current),
+                |selected| selected == *name,
+            )
+    }) {
+        chips = chips.child(
+            control(p, "categories", "Back to all categories", cx, |p, _| {
+                p.choices.insert("category".into(), "all".into());
+            })
+            .child(p.help(format!("‹  {name}"))),
+        );
+        for &(name, text) in items {
+            chips = chips.child(chip(name, current == text, Some(text)))
+        }
+    } else {
+        for &(name, items) in GROUPS {
+            chips = chips.child(chip(
+                name,
+                items.iter().any(|(_, text)| *text == current),
+                (items.len() == 1).then(|| items[0].1),
+            ))
+        }
+    }
+    col().gap(px(8.)).child(head).child(chips)
+}
+fn introduction(p: &Page, title: &str, description: &str) -> View {
+    col()
+        .pl(px(4.))
+        .gap(px(4.))
+        .child(ui::rows::tracked(
+            &title.to_uppercase(),
+            10.,
+            1.,
+            p.p.muted,
+            FontWeight::BOLD,
+        ))
+        .child(line(description.to_owned(), 11., 16.5, p.p.quiet).font_weight(FontWeight::MEDIUM))
+}
+fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
+    let mut out=col().gap(px(20.)).child(introduction(p,"General","The mission and self-learning strategy this team workspace gives the agents of the workspaces shared into it."));
+    for (key, title, rows) in [
+        ("mission", "Mission Description", 8),
+        ("note", "Self-Learning Strategy", 6),
+    ] {
+        let _ = p.input(
+            key,
+            title,
+            s(&data[if key == "note" {
+                "selfLearningLoopNote"
+            } else {
+                key
+            }]),
+            ui::editor::Mode::TextArea(rows),
+            cx,
+        );
+        let field = &p.fields[key];
+        field.update(cx, |e, _| {
+            e.inline = Some(ui::editor::Inline {
+                size: 14.,
+                line: 20.,
+                height: rows as f32 * 20.,
+                weight: FontWeight::NORMAL,
+            });
+            e.placeholder = Some(if key == "mission" {
+                "What are we building together?"
+            } else {
+                "Extract successful workarounds and record them in skills md files..."
+            });
+        });
+        let ring = p.p.ring;
+        let mut group = col()
+            .gap(px(8.))
+            .child(line(title, 12., 16., p.p.button).font_weight(FontWeight::BOLD));
+        if key == "mission" {
+            group = group.child(templates(p, cx).pb(px(4.)))
+        } else {
+            group = group.mt(px(18.))
+        }
+        group = group.child(
+            gpui::div()
+                .id(format!("team-{key}"))
+                .border_1()
+                .border_color(rgb(p.p.rail))
+                .rounded(px(8.))
+                .px(px(12.))
+                .py(px(10.))
+                .bg(rgb(if p.dark { 0x09090b } else { p.p.stage }))
+                .in_focus(move |d| d.shadow(ui::theme::ring(ring, 2.)))
+                .child(field.clone()),
+        );
+        out = out.child(group);
+    }
+    out.child(col().gap(px(8.)).mt(px(-12.)).child(p.help("Guidance for the agent to optimize its strategy over time."))
+        .child(p.help(format!("Every workspace shared into {} gives its agent these in place of its own, unless its share keeps its own.",s(&data["name"])))))
+}
+
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let (team, ws) = (p.segment(2), p.segment(4));
     // Text and Git writes use the team's version, not the workspace timestamp.
@@ -47,7 +195,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let v = current["version"].as_i64().unwrap_or_default();
     let mut body = col().gap(px(16.));
     match tab {
-        "skills" => body = skills(p, &team, &ws, cx),
+        "skills" => body = body.gap(px(20.)).child(introduction(p,"Skills","The skills this team workspace owns. Any member changes them, and every workspace shared into it gets them unless its owner opts it out.")).child(skills(p,&team,&ws,cx)),
         "git" => {
             use crate::shell::{git_access, git_hosts, git_matches, git_provider};
             let Some(mut git) = p.read(
@@ -162,11 +310,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             }
         }
         _ => {
-            body=body.child(p.area("mission","Mission",s(&data["mission"]),cx)).child(p.area("note","Self-learning loop note",s(&data["selfLearningLoopNote"]),cx))
-    .child(p.button("Save",cx,move|p,_,cx|{
-        let patch=json!({"version":v,"mission":p.value("mission",cx),"selfLearningLoopNote":p.value("note",cx)});
-        p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id(&p.segment(2),&p.segment(4),&Default::default()).json(&patch)),Page::saved,cx)
-    }));
+            body=instructions(p,&data,cx);
             let Some(spaces) = p.read(
                 "spaces",
                 json!({"workspaces":[]}),
@@ -175,26 +319,22 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             ) else {
                 return p.wait(cx);
             };
-            for w in list(&spaces["workspaces"])
-                .iter()
-                .filter(|w| w["teamWorkspaceId"] == ws && s(&w["forkOfId"]).is_empty())
-            {
-                let id = s(&w["id"]).to_owned();
-                body = body.child(p.confirm(&copy_label(w), &id.clone(), cx, move |p, cx| {
-                    p.run(
-                        request!(
-                            r::put_teams_team_id_team_workspaces_team_workspace_id(
-                                &p.segment(2),
-                                &p.segment(4),
-                                &Default::default()
-                            )
-                            .json(&json!({"version":v,"fromWorkspaceId":id}))
-                        ),
-                        Page::saved,
-                        cx,
-                    )
-                }))
+            let mut choices=vec![(String::new(),"Copy from a workspace…".into())];
+            for w in list(&spaces["workspaces"]).iter().filter(|w|w["teamWorkspaceId"]==ws && s(&w["forkOfId"]).is_empty()){
+                choices.push((s(&w["id"]).into(),copy_label(w)));
             }
+            if choices.len()>1{
+                let id=p.choices.get("from").cloned().unwrap_or_default();
+                body=body.child(row().child(super::team_project::form_choice(p,"from","",choices,cx).max_w(px(320.)))
+                    .child(p.action(ui::forms::Action::Cancel,id.is_empty(),"Copy",cx,move|p,_,cx|{
+                        let patch=json!({"version":v,"fromWorkspaceId":id});
+                        p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id(&p.segment(2),&p.segment(4),&Default::default()).json(&patch)),Page::saved,cx)
+                    })));
+            }
+            body=body.child(row().justify_end().border_t_1().border_color(rgb(p.p.line)).pt(px(16.)).child(p.button("Save",cx,move|p,_,cx|{
+                let patch=json!({"version":v,"mission":p.value("mission",cx),"selfLearningLoopNote":p.value("note",cx)});
+                p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id(&p.segment(2),&p.segment(4),&Default::default()).json(&patch)),Page::saved,cx)
+            })));
         }
     }
     let subtitle = match s(&current["name"]) {
@@ -651,17 +791,17 @@ fn done(p: &mut Page, _: Value, _: &mut Ctx<Page>) {
 fn copy_label(w: &Value) -> String {
     let name = s(&w["name"]);
     match s(&w["owner"]["name"]) {
-        "" => format!("Copy from {name}"),
-        owner => format!("Copy from {name} · {owner}"),
+        "" => name.to_owned(),
+        owner => format!("{owner}'s {name}"),
     }
 }
 #[test]
 fn distinguish_instructions_with_the_same_shared_name() {
     assert_eq!(
         copy_label(&json!({"name":"Design","owner":{"name":"Ada"}})),
-        "Copy from Design · Ada"
+        "Ada's Design"
     );
-    assert_eq!(copy_label(&json!({"name":"Design"})), "Copy from Design");
+    assert_eq!(copy_label(&json!({"name":"Design"})), "Design");
 }
 
 #[gpui::test]

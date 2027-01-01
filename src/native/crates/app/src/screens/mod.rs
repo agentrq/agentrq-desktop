@@ -20,6 +20,7 @@ mod invitation;
 mod invitation_accept;
 mod invitations;
 mod license_locked;
+pub(crate) mod missions;
 mod new_organization;
 mod no_organization;
 mod no_plan;

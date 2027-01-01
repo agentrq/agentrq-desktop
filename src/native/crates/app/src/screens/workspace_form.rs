@@ -4,9 +4,7 @@
 
 //! V033 · Workspace creation and shared mission picker.
 use super::*;
-#[path = "missions.rs"]
-mod missions;
-use missions::{GROUPS, NOTE};
+use crate::screens::missions::{GROUPS, NOTE};
 
 pub(super) fn live_name(s: &str) -> String {
     s.to_ascii_lowercase()
