@@ -980,6 +980,27 @@ impl Desktop {
         .child(
             text(if raw { "TXT" } else { "MD" }, 9., 14., p.button).font_weight(FontWeight::BOLD),
         );
+        if thread.chat.toolbar_focus.len() > 128 {
+            thread.chat.toolbar_focus.retain(|_, f| f.is_rendered(w));
+        }
+        let toolbar = thread
+            .chat
+            .toolbar_focus
+            .entry(m.id.clone())
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
+        let keep = toolbar.contains_focused(w, cx)
+            || (self.popup == Some(Popup::React)
+                && thread.chat.reaction_for.as_ref() == Some(&m.id));
+        let actions = || {
+            row()
+                .id(("message-tools", i))
+                .track_focus(&toolbar)
+                .tab_stop(false)
+                .when(!keep, |d| {
+                    d.opacity(0.).group_hover("reply", |d| d.opacity(1.))
+                })
+        };
         let mut task_box = None;
         if i == 0 {
             let target = key.clone();
@@ -1000,13 +1021,7 @@ impl Desktop {
                             .mt(px(4.))
                             .gap(px(6.))
                             .child(text(m.text.clone(), 11., 16., p.quiet).flex_1().min_w_0())
-                            .child(
-                                row()
-                                    .when(!w.last_input_was_keyboard(), |d| {
-                                        d.opacity(0.).group_hover("reply", |d| d.opacity(1.))
-                                    })
-                                    .child(copy),
-                            ),
+                            .child(actions().child(copy)),
                     )
                     .child(timeline(m, p, narrow, clock));
             }
@@ -1086,7 +1101,9 @@ impl Desktop {
             let editor = thread.editor.clone();
             let k = key.clone();
             let mid = m.id.clone();
-            tools=Some(row().h(px(36.)).gap(px(8.)).when(!narrow && !w.last_input_was_keyboard(),|d|d.opacity(0.).group_hover("reply",|s|s.opacity(1.)))
+            let reaction_key = key.clone();
+            let reaction_id = m.id.clone();
+            tools=Some(actions().h(px(36.)).gap(px(8.))
                     .when(m.metadata["type"] == "a2ui", |d| {
                         d.child(card_button(
                             key,
@@ -1119,7 +1136,8 @@ impl Desktop {
                         replies.can_send && thread.chat.latest == Some(i) && self.connection.team_id.is_empty(),
                         |d| {
                             d.child(
-                                button(format!("react-{i}"), "React", p, cx, |t, _, _| {
+                                button(format!("react-{i}"), "React", p, cx, move|t, _, _| {
+                                    if let Some(thread)=t.threads.get_mut(&reaction_key){thread.chat.reaction_for=Some(reaction_id.clone());}
                                     t.popup = Some(Popup::React)
                                 })
                                 .child(icon(SMILE,10.,p.quiet)),
@@ -2898,4 +2916,38 @@ fn media_names(message: &Message) -> Vec<(String, String)> {
         .iter()
         .map(|a| (a.filename.clone(), a.url.clone().unwrap_or_default()))
         .collect()
+}
+
+#[gpui::test]
+fn typing_in_composer_keeps_message_actions_local(cx: &mut gpui::TestAppContext) {
+    let route = "/workspaces/w3/tasks/t3";
+    let key = Key::from_path(route).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let t = &app.read(cx).threads[&key];
+        let field = t.editor.as_ref().unwrap().focus_handle(cx);
+        w.focus(&field, cx);
+    });
+    cx.simulate_keystrokes("a b c");
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let focused = |w: &Window, cx: &gpui::App| {
+            app.read(cx).threads[&key]
+                .chat
+                .toolbar_focus
+                .values()
+                .filter(|f| f.contains_focused(w, cx))
+                .count()
+        };
+        assert_eq!(focused(w, cx), 0);
+        assert!(app.read(cx).threads[&key].chat.toolbar_focus.len() > 1);
+        for _ in 0..160 {
+            w.focus_next(cx);
+            if focused(w, cx) > 0 {
+                break;
+            }
+        }
+        assert_eq!(focused(w, cx), 1);
+    });
 }

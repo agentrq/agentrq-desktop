@@ -77,6 +77,8 @@ fn offline_replies_respect_assignment_and_handoff() {
 
 #[derive(Default)]
 pub struct Chat {
+    pub toolbar_focus: HashMap<String, gpui::FocusHandle>,
+    pub reaction_for: Option<String>,
     pub map: minimap::Minimap,
     pub links: Vec<links::Link>,
     pub links_open: bool,
