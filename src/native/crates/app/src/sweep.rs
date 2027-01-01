@@ -130,10 +130,26 @@ impl Data {
             "workspaces/w1/tasks/t1" | "teams/sample/tasks/t1" => {
                 json!({"task":{"id":"t1","title":"First task","workspaceId":"w1","status":"notstarted","messages":[{"id":"m","text":"Hello"}]}})
             }
+            "workspaces/w1/memories" => json!({"memories":[{"name":"memory.md"}]}),
+            "workspaces/w1/memories/memory.md" => {
+                json!({"memory":{"content":"![Blue sky](/api/v1/pano/images/files/pic)"}})
+            }
+            "workspaces/w1/skills/pictures" => {
+                json!({"skill":{"id":"pictures","name":"pictures","files":[{"path":"SKILL.md"}]}})
+            }
+            "workspaces/w1/skills/pictures/files/SKILL.md" => {
+                json!({"file":{"content":"![Blue sky](/api/v1/pano/images/files/pic)"}})
+            }
+            "workspaces/w1/tasks/photos" => {
+                json!({"task":{"id":"photos","workspaceId":"w1","title":"Photos","status":"notstarted","body":"![Blue sky](sky.png)","attachments":[{"filename":"sky.png","id":"original","mimeType":"image/png"}],"messages":[{"id":"comment","sender":"agent","text":"![More sky](attachment:cloud.png)","attachments":[{"filename":"cloud.png","id":"reply","mimeType":"image/png"}]}]}})
+            }
             "pano/images" | "teams/sample/pano/images" => {
                 json!({"doc":{"id":"images","title":"Photo","markdown":"![Blue sky](sky.png)\n\n![Missing](bad.png)","files":[{"id":"pic","filename":"sky.png","mimeType":"image/png"},{"id":"bad","filename":"bad.png","mimeType":"image/png"}]}})
             }
-            "pano/images/files/pic" | "teams/sample/pano/images/files/pic" => {
+            "workspaces/w1/tasks/photos/attachments/original"
+            | "workspaces/w1/tasks/photos/attachments/reply"
+            | "pano/images/files/pic"
+            | "teams/sample/pano/images/files/pic" => {
                 use base64::{Engine, engine::general_purpose::STANDARD};
                 let bytes = STANDARD.decode(inline_image::PNG).unwrap();
                 return vec![Step::Send(format!("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",bytes.len()).into_bytes()),Step::Send(bytes)];
@@ -317,9 +333,16 @@ impl Harness {
                                 0,
                                 detail
                                     .task
-                                    .and_then(|t| t.messages)
-                                    .unwrap_or_default()
                                     .into_iter()
+                                    .flat_map(|t| {
+                                        let description = r::Message {
+                                            text: t.body,
+                                            attachments: t.attachments,
+                                            ..Default::default()
+                                        };
+                                        std::iter::once(description)
+                                            .chain(t.messages.unwrap_or_default())
+                                    })
                                     .map(crate::records::message)
                                     .collect(),
                                 Vec::new(),
@@ -596,9 +619,16 @@ fn focus(cx: &mut VisualTestContext, tree: &Value, label: &str) -> bool {
 fn focus_matching(cx: &mut VisualTestContext, tree: &Value, label: &str, input: bool) -> bool {
     let matches = |a: &Value| {
         a["label"] == label
-            && a["role"]
-                .as_str()
-                .is_some_and(|r| r.ends_with("Input") == input)
+            && a["role"].as_str().is_some_and(|r| {
+                if input {
+                    r.ends_with("Input")
+                } else {
+                    matches!(
+                        r,
+                        "Button" | "RadioButton" | "CheckBox" | "Switch" | "MenuItem"
+                    )
+                }
+            })
     };
     let count = tree["frame"]["tab_stop_count"].as_u64().unwrap();
     // Most controls are in paint order. Jump to the likely tab stop first,
@@ -874,7 +904,7 @@ fn write_sweep(cx: &mut TestAppContext) {
         covered.len()
     );
     assert_eq!(departures, covered.len() * 3);
-    assert!(covered.len() >= 16, "lost a previously reachable form");
+    assert!(covered.len() >= 17, "lost a previously reachable form");
 }
 
 // Accessibility roles do not say whether an action sends HTTP. Try mutation
@@ -921,6 +951,7 @@ fn find_confirmation(tree: &Value) -> Option<String> {
             matches!(
                 v.to_lowercase().as_str(),
                 "delete"
+                    | "delete project"
                     | "stop"
                     | "remove"
                     | "rotate"
@@ -971,10 +1002,18 @@ fn button_sweep(cx: &mut TestAppContext) {
             }
             let start = h.count();
             let opens = action == label
+                && find_confirmation(&tree).as_ref() != Some(&action)
                 && ["Delete", "Rotate", "Stop", "Restart"]
                     .iter()
                     .any(|v| label.starts_with(v));
-            activate(win, if opens { 1 } else { 2 });
+            if find_confirmation(&tree).as_ref() == Some(&action)
+                && let Some(bounds) = win.debug_bounds("confirmation-submit")
+                && (label == action || state == Missing)
+            {
+                double_click(win, bounds.center());
+            } else {
+                activate(win, if opens { 1 } else { 2 });
+            }
             tree = h.settle(&app, win, &rx);
             if opens {
                 win.update(|w, cx| w.simulate_next_frame(cx));
@@ -1008,6 +1047,9 @@ fn button_sweep(cx: &mut TestAppContext) {
                         win.simulate_keystrokes("right");
                         h.settle(&app, win, &rx);
                         win.simulate_keystrokes("enter enter");
+                    } else if let Some(bounds) = win.debug_bounds("confirmation-submit") {
+                        action = confirm;
+                        double_click(win, bounds.center());
                     } else if focus(win, &tree, &confirm) {
                         action = confirm;
                         activate(win, 2);
@@ -1090,7 +1132,7 @@ fn button_sweep(cx: &mut TestAppContext) {
         }
         win.update(|w, _| w.remove_window());
     }
-    assert!(reached.len() >= 24, "lost button coverage {missed:?}");
+    assert!(reached.len() >= 26, "lost button coverage {missed:?}");
     println!(
         "{} button paths {reached:?}, unreached candidates {missed:?}",
         reached.len()
@@ -1155,6 +1197,9 @@ fn inline_picture_sweep(cx: &mut TestAppContext) {
         ("/pano/images", false),
         ("/pano/images", true),
         ("/teams/sample/pano/images", false),
+        ("/workspaces/w1/settings?tab=memories", false),
+        ("/workspaces/w1/settings/skills/pictures", false),
+        ("/workspaces/w1/tasks/photos", false),
     ] {
         let (app, win, rx) = h.open(cx, path, h.board().unwrap());
         let mut tree = h.settle(&app, win, &rx);
@@ -1165,19 +1210,38 @@ fn inline_picture_sweep(cx: &mut TestAppContext) {
                 tree = h.settle(&app, win, &rx);
             }
         }
+        if path.ends_with("photos") && buttons(&tree).any(|s| s == "Expand task") {
+            assert!(focus(win, &tree, "Expand task"));
+            activate(win, 1);
+            tree = h.settle(&app, win, &rx);
+        }
         let label = "Open image — Blue sky";
         assert!(
             buttons(&tree).any(|v| v == label),
             "{path} {edit}: {:?}",
             names(&tree, path)
         );
-        assert!(nodes(&tree).any(|a| a["label"] == "Could not load image — Missing"));
+        if path.contains("/pano/") {
+            assert!(nodes(&tree).any(|a| a["label"] == "Could not load image — Missing"));
+        }
+        if path.ends_with("photos") {
+            assert!(
+                buttons(&tree).any(|v| v == "Open image — More sky"),
+                "{:?}",
+                names(&tree, path)
+            );
+        }
         assert!(focus(win, &tree, label));
         let start = h.count();
-        activate(win, 1);
+        if path == "/pano/images" && !edit {
+            let target = win.debug_bounds("image:Blue sky").unwrap().center();
+            win.simulate_click(target, Default::default());
+        } else {
+            activate(win, 1);
+        }
         win.update(|w, cx| {
             let d = app.read(cx);
-            assert!(d.pending_file.is_some() || d.panel);
+            assert!(d.pending_file.is_some() || d.panel, "{path}");
             w.remove_window()
         });
         assert_eq!(start, h.count(), "preview must reuse the displayed bytes");
@@ -1271,15 +1335,23 @@ fn pointer_sweep(cx: &mut TestAppContext) {
             win.update(|w, _| w.remove_window());
         }
     }
-    for (menu, label) in [(true, "Move down"), (false, "Move Up")] {
+    for (menu, label, row_id, method, endpoint) in [
+        (true, "Move down", 1, "PATCH", "order"),
+        (true, "Move up", 2, "PATCH", "order"),
+        (true, "Allow", 1, "PATCH", "assignee"),
+        (true, "Deny", 1, "POST", "respond"),
+        (false, "Move Up", 2, "PATCH", "order"),
+    ] {
         for state in [Forbidden, Offline, Normal] {
             h.mode(Normal);
             let path = "/tasks/notstarted";
-            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            let mut board = h.board().unwrap();
+            board.tasks[0].proposal = matches!(label, "Allow" | "Deny");
+            let (app, win, rx) = h.open(cx, path, board);
             win.simulate_resize(gpui::size(px(1280.), px(860.)));
             let tree = h.settle(&app, win, &rx);
             let row = win
-                .debug_bounds(if menu { "1 North" } else { "2 North" })
+                .debug_bounds(if row_id == 1 { "1 North" } else { "2 North" })
                 .unwrap_or_else(|| panic!("{label}: {:?}", names(&tree, path)))
                 .center();
             win.simulate_mouse_move(row, None, Default::default());
@@ -1298,14 +1370,17 @@ fn pointer_sweep(cx: &mut TestAppContext) {
             let tree = h.settle(&app, win, &rx);
             let calls = writes(&h, from);
             assert_eq!(calls.len(), 1, "{label}, {state:?}");
-            assert_eq!(calls[0].method, "PATCH");
+            assert_eq!(calls[0].method, method);
             assert_eq!(
                 calls[0].target,
-                format!(
-                    "/api/v1/workspaces/w1/tasks/{}/order",
-                    if menu { "t1" } else { "t2" }
-                )
+                format!("/api/v1/workspaces/w1/tasks/t{row_id}/{endpoint}")
             );
+            let body = serde_json::from_slice::<Value>(&calls[0].body).unwrap();
+            match endpoint {
+                "assignee" => assert_eq!(body["assignee"]["value"], "agent"),
+                "respond" => assert_eq!(body["response"]["action"], "reject"),
+                _ => assert!(body["order"]["value"].is_number()),
+            }
             if state != Normal {
                 assert!(has_message(&tree), "{label} {state:?}");
             }

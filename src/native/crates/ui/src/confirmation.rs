@@ -198,17 +198,22 @@ impl Confirmation {
                     cx.notify()
                 }),
             ))
-            .child(self.variant.action().render(
-                "submit-form",
-                label,
-                self.p,
-                busy,
-                cx.listener(move |t, _, _, cx| {
-                    cx.stop_propagation();
-                    submit(t, cx);
-                    cx.notify()
-                }),
-            ));
+            .child(
+                self.variant
+                    .action()
+                    .render(
+                        "submit-form",
+                        label,
+                        self.p,
+                        busy,
+                        cx.listener(move |t, _, _, cx| {
+                            cx.stop_propagation();
+                            submit(t, cx);
+                            cx.notify()
+                        }),
+                    )
+                    .debug_selector(|| "confirmation-submit".into()),
+            );
         self.render(
             body,
             actions,

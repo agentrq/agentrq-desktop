@@ -243,6 +243,7 @@ impl Render for Frame {
                     cx.stop_propagation();
                 }),
             )
+            .debug_selector(|| format!("image:{}", pic.alt))
             .max_w_full()
             .child(
                 img(photo.pixels.clone())
