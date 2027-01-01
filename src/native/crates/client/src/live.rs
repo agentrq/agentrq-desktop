@@ -30,12 +30,16 @@ pub struct Event {
     pub team: Option<String>,
     pub sequence: Option<u64>,
 }
+type Plan = routes::GetWorkspacesIdTasksTaskIdPlanReplyPlan;
+
 #[derive(Clone, Default)]
 pub struct Thread {
     /// Scalars only. Relations live in separate indexes, so updating one tool
     /// call never copies the message history.
     pub task: Task,
     pub draft: Option<routes::TaskDetailEnvelopeAgentDraft>,
+    pub plan: Option<Plan>,
+    pub pano_docs: Vec<routes::TaskDetailEnvelopePanoDocsItem>,
     pub transitions: Vec<routes::TaskStateTransition>,
     draft_revision: u64,
     pub messages: HashMap<String, Arc<Message>>,
@@ -204,6 +208,7 @@ enum Command {
     Loaded(String, usize, u64, Result<Vec<Task>>),
     Resync,
     Sync(u64, Result<(bool, Vec<Workspace>, Vec<Window>)>),
+    Plan(String, u64, Option<Plan>),
     Detail(String, u64, Result<Box<routes::TaskDetailEnvelope>>),
     Connected,
     Down(Error),
@@ -272,6 +277,7 @@ struct Store {
     opened: HashMap<String, String>,
     workspace_changes: HashMap<String, u64>,
     reads: HashMap<String, u64>,
+    plan_reads: HashMap<String, u64>,
     // The rows loaded for each filter, which a paged client reads again.
     windows: HashMap<String, usize>,
 }
@@ -373,6 +379,7 @@ impl Store {
                     self.state.tasks.remove(id);
                     self.opened.remove(id);
                     self.reads.remove(id);
+                    self.plan_reads.remove(id);
                 }
             }
             "task.created" | "task.updated" | "reply.received" | "respond.ack"
@@ -381,6 +388,13 @@ impl Store {
                     let task = Task::deserialize(p)?;
                     let notify = self.state.tasks.contains_key(id) || e.kind == "reply.received";
                     self.thread(id).merge(task, notify);
+                }
+            }
+            "taskPlan.updated" => {
+                if let Some(id) = p["taskId"].as_str()
+                    && self.opened.contains_key(id)
+                {
+                    self.plan(id, None, Option::<Plan>::deserialize(&p["plan"])?);
                 }
             }
             "agent.draft" => {
@@ -462,6 +476,7 @@ impl Store {
         }
     }
     fn remove(&mut self, id: &str) {
+        self.plan_reads.remove(id);
         self.state.tasks.remove(id);
         self.state.changed.insert(id.into());
     }
@@ -493,7 +508,46 @@ impl Store {
     fn fetch(&mut self, api: &Api, tx: &Sender, w: String, id: String) {
         self.revision += 1;
         self.reads.insert(id.clone(), self.revision);
-        detail(api.clone(), tx.clone(), w, id, self.revision);
+        detail(
+            api.clone(),
+            tx.clone(),
+            w.clone(),
+            id.clone(),
+            self.revision,
+        );
+        let rev = self.revision;
+        self.plan_reads.insert(id.clone(), rev);
+        let (api, tx) = (api.clone(), tx.clone());
+        tokio::spawn(async move {
+            let plan = routes::get_workspaces_id_tasks_task_id_plan(&w, &id)
+                .send(&api)
+                .await
+                .ok()
+                .and_then(|r| r.plan);
+            let _ = tx.send(Command::Plan(id, rev, plan));
+        });
+    }
+    // Plan reads run independently of the history. An event (even a removal)
+    // invalidates an in-flight plan read without marking the history stale.
+    fn plan(&mut self, id: &str, read: Option<u64>, plan: Option<Plan>) {
+        if let Some(rev) = read
+            && self.plan_reads.get(id) != Some(&rev)
+        {
+            return;
+        }
+        if plan.is_none() && !self.state.tasks.contains_key(id) {
+            self.plan_reads.remove(id);
+            return;
+        }
+        let t = Arc::make_mut(self.state.tasks.entry(id.into()).or_default());
+        if let (Some(old), Some(next)) = (&t.plan, &plan)
+            && stamp(&next.updated_at) < stamp(&old.updated_at)
+        {
+            return;
+        }
+        self.plan_reads.remove(id);
+        t.plan = plan;
+        self.state.changed.insert(id.into());
     }
     fn answer(&mut self, id: &str, rev: u64, mut task: Task) {
         if self.reads.get(id) != Some(&rev) {
@@ -776,7 +830,9 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
             Some(Command::Closed(id)) => {
                 store.opened.remove(&id);
                 store.reads.remove(&id);
+                store.plan_reads.remove(&id);
             }
+            Some(Command::Plan(id, rev, plan)) => store.plan(&id, Some(rev), plan),
             Some(Command::Read(id)) => {
                 if let Some(t) = store.state.tasks.get_mut(&id) {
                     Arc::make_mut(t).unread = 0;
@@ -796,6 +852,7 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                             if t.draft_revision <= rev {
                                 t.draft = detail.agent_draft;
                             }
+                            t.pano_docs = detail.pano_docs.unwrap_or_default();
                             t.transitions = detail.state_transitions.unwrap_or_default();
                         }
                     } else {
@@ -1246,6 +1303,43 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+    #[test]
+    fn plan_stream_wins_over_history_and_out_of_order_reads() {
+        let mut s = Store::default();
+        s.opened.insert("t".into(), "w".into());
+        s.plan_reads.insert("t".into(), 1);
+        let change = |id: &str, day: u8| {
+            event(
+                "taskPlan.updated",
+                json!({"taskId":id,"plan":{"content":"one","updatedAt":format!("2026-01-{day:02}T00:00:00Z")}}),
+            )
+        };
+        s.event(&change("other", 3)).unwrap();
+        assert!(s.state.tasks.is_empty());
+        s.event(&change("t", 2)).unwrap();
+        let current = s.state.tasks["t"].plan.clone();
+        assert_eq!(current.as_ref().unwrap().content.as_deref(), Some("one"));
+        s.plan("t", Some(1), None);
+        s.event(&change("t", 1)).unwrap();
+        assert_eq!(s.state.tasks["t"].plan, current);
+        s.plan_reads.insert("t".into(), 3);
+        s.event(&event(
+            "taskPlan.updated",
+            json!({"taskId":"t","plan":null}),
+        ))
+        .unwrap();
+        s.plan("t", Some(3), current.clone());
+        assert!(s.state.tasks["t"].plan.is_none());
+        s.plan_reads.insert("t".into(), 4);
+        s.plan("t", Some(4), current.clone());
+        assert_eq!(s.state.tasks["t"].plan, current);
+        assert!(!s.touched.contains_key("t"));
+        s.plan_reads.insert("t".into(), 5);
+        s.remove("t");
+        s.plan("t", Some(5), current);
+        s.plan("t", None, None);
+        assert!(s.state.tasks.is_empty());
     }
     #[test]
     fn late_history_keeps_live_tool_output_and_cannot_resurrect_a_deleted_task() {
