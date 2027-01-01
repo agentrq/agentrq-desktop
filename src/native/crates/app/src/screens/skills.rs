@@ -80,17 +80,26 @@ async fn read(api: Api, s: Scope) -> ApiResult<Value> {
                     .ok()
             );
         } else {
-            out = json!(
-                r::get_workspaces_id_skills_name(&s.ws, &s.name)
+            out = match r::get_workspaces_id_skills_name(&s.ws, &s.name)
+                .send(&api)
+                .await
+            {
+                Err(client::api::Error::Http(404, _)) => return Ok(out),
+                other => json!(other?),
+            };
+            if list(&out["skill"], "files")
+                .iter()
+                .any(|f| f["path"] == file)
+            {
+                match r::get_workspaces_id_skills_name_files_path(&s.ws, &s.name, file)
                     .send(&api)
-                    .await?
-            );
-            out["file"] = json!(
-                r::get_workspaces_id_skills_name_files_path(&s.ws, &s.name, file)
-                    .send(&api)
-                    .await?
-                    .file
-            )
+                    .await
+                {
+                    Ok(response) => out["file"] = json!(response.file),
+                    Err(client::api::Error::Http(404, _)) => {}
+                    Err(e) => out["fileError"] = json!(failure(e)),
+                }
+            }
         }
     } else {
         let choices = groups(&json!(
@@ -133,6 +142,123 @@ async fn read(api: Api, s: Scope) -> ApiResult<Value> {
     }
     Ok(out)
 }
+fn fullness(bytes: u64) -> u64 {
+    const LIMIT: u64 = 96 * 1024;
+    (bytes.min(LIMIT) * 100 + LIMIT / 2) / LIMIT
+}
+
+fn skill_body(content: &str) -> &str {
+    let Some((first, rest)) = content.split_once('\n') else {
+        return content;
+    };
+    if first.trim_end_matches('\r') != "---" {
+        return content;
+    }
+    let mut rest = rest;
+    for line in rest.split_inclusive('\n') {
+        rest = &rest[line.len()..];
+        if line.trim_end() == "---" {
+            return rest;
+        }
+    }
+    content
+}
+
+#[test]
+fn skill_size_and_front_matter() {
+    for (n, percent) in [
+        (0, 0),
+        (491, 0),
+        (492, 1),
+        (49152, 50),
+        (98304, 100),
+        (u64::MAX, 100),
+    ] {
+        assert_eq!(fullness(n), percent);
+    }
+    assert_eq!(skill_body("---\r\nname: a\r\n---  \r\nBody"), "Body");
+    for raw in ["text", "title\n---", "---\nmissing end"] {
+        assert_eq!(skill_body(raw), raw)
+    }
+}
+
+fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
+    let name = s.name.clone();
+    let back = s.route("", "");
+    let mut body=column().gap(px(12.))
+        .child(hint(string(skill,"description").to_owned(),p))
+        .when(skill["locallyModified"]==true,|d|d.child(caption("Modified locally",p)))
+        .child(warning(t,"delete-skill","Delete",format!("Delete the skill '{name}' and all its files? Every workspace loses it. This cannot be undone."),p,cx,move|t,cx|{
+            let dest=back.clone();
+            let notice=format!("Deleted {name}");
+            t.save(call!(r::delete_skills_name(&name)),move|t,_,_|{t.visit(dest);t.toast=Some(notice)},cx);
+        }));
+    let name = s.name.clone();
+    let on = skill["enabled"] != false;
+    let control = ui::forms::Toggle::Switch.render(
+        "available",
+        "Available to agents",
+        on,
+        p,
+        cx.processor(move |t, next: bool, _, cx| {
+            let notice = if next {
+                format!("{name} is available to agents again")
+            } else {
+                format!("{name} is now hidden from agents")
+            };
+            t.save(
+                call!(r::patch_skills_name(
+                    &name,
+                    &r::PatchSkillsNameBody {
+                        enabled: Some(next),
+                        ..Default::default()
+                    }
+                )),
+                move |t, _, _| t.toast = Some(notice),
+                cx,
+            );
+        }),
+    );
+    body=body.child(control).child(hint(if on{"On: agents find it with searchSkills in the workspaces it is on in, and load it when a task needs it."}else{"Off: kept, but no agent finds or loads it, whichever workspaces it is on in."},p));
+    let mut choices = actions();
+    let mut any = false;
+    for w in t.board.spaces.iter().filter(|w| w.parent.is_empty()) {
+        any = true;
+        let id = w.id.clone();
+        let title = w.name.clone();
+        let name = s.name.clone();
+        let enabled = list(skill, "workspaceIds").iter().any(|v| *v == id);
+        choices = choices.child(
+            ui::forms::Toggle::CheckBox
+                .render(
+                    format!("skill-{id}"),
+                    &w.name,
+                    enabled,
+                    p,
+                    cx.processor(move |t, next: bool, _, cx| {
+                        let notice =
+                            format!("{name} is {} in {title}", if next { "on" } else { "off" });
+                        t.save(
+                            call!(r::patch_workspaces_id_skills_name(
+                                &id,
+                                &name,
+                                &r::PatchWorkspacesIdSkillsNameBody {
+                                    enabled: Some(next),
+                                    ..Default::default()
+                                }
+                            )),
+                            move |t, _, _| t.toast = Some(notice),
+                            cx,
+                        );
+                    }),
+                )
+                .aria_label(format!("Turn on in {}", w.name)),
+        );
+    }
+    body.when(any, |d| d.child(caption("Workspaces", p)).child(choices))
+        .when(t.work.saving, |d| d.opacity(0.5))
+}
+
 fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let mut d = column().gap(px(12.)).child(
         actions()
@@ -141,7 +267,7 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
     );
     let skill = &data["skill"];
     if !skill.is_object() {
-        return d.child(hint("Skill not found.", p));
+        return d.child(hint(format!("There is no skill called {}.", s.name), p));
     }
     let id = string(skill, "id").to_string();
     let file = if s.file.is_empty() {
@@ -149,6 +275,9 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
     } else {
         &s.file
     };
+    if s.team.is_empty() {
+        d = d.child(access(t, s, skill, p, cx));
+    }
     let mut files = actions();
     for f in list(skill, "files") {
         let name = string(f, "path");
@@ -158,12 +287,63 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
         files = files.child(link("New file", s.route(&s.name, "+"), p, cx))
     }
     let content = string(&data["file"], "content");
-    d = d.child(files).child(toggle(t, "Raw", false, p, cx));
-    if file != "+" {
-        d = d.child(document(content, t.work.enabled("Raw", false), p, cx))
+    if t.work.compact && s.team.is_empty() {
+        d = d.child(toggle(t, "Files", false, p, cx));
+    }
+    if !t.work.compact || !s.team.is_empty() || t.work.enabled("Files", false) {
+        d = d.child(files);
     }
     if s.team.is_empty() {
-        return d;
+        if let Some(message) = data["fileError"].as_str() {
+            return d.child(hint(message.to_owned(), p)).child(chip(
+                "Retry",
+                false,
+                p,
+                cx,
+                |t, _, _| t.work.refresh(),
+            ));
+        }
+        if !data["file"].is_object() {
+            return d.child(hint(
+                format!("There is no {file} in the skill {}.", s.name),
+                p,
+            ));
+        }
+        let bytes = list(skill, "files")
+            .iter()
+            .find(|f| f["path"] == file)
+            .and_then(|f| f["sizeBytes"].as_u64())
+            .unwrap_or(content.len() as u64);
+        d = d.child(caption(file.to_owned(), p));
+        if file == "SKILL.md" && bytes > 0 {
+            d = d.child(hint(format!("{}% of the 96 KB limit", fullness(bytes)), p));
+        }
+        let markdown = matches!(
+            file.rsplit('.')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str(),
+            "md" | "markdown"
+        );
+        let raw = !markdown || t.work.enabled("Raw", false);
+        if markdown {
+            d = d.child(toggle(t, "Raw", false, p, cx));
+        }
+        return d.child(document(
+            if !raw && file == "SKILL.md" {
+                skill_body(content)
+            } else {
+                content
+            },
+            raw,
+            p,
+            cx,
+        ));
+    }
+    d = d.child(toggle(t, "Raw", false, p, cx));
+    if file != "+" {
+        d = d.child(document(content, t.work.enabled("Raw", false), p, cx))
     }
     let key = format!("{} / {} / {file}", s.ws, s.name);
     if file == "+" {
