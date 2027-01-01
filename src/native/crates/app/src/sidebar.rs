@@ -906,7 +906,9 @@ impl Desktop {
         let phone = window.viewport_size().width < px(768.);
         let scroll = self.scrolls.entry("navigation".into()).or_default();
         let top = -ui::scale::units(scroll.offset().y);
-        let bottom = top + ui::scale::units(window.viewport_size().height);
+        // Cached lists render during prepaint with the navigation clip in
+        // place. During initial layout the mask defaults to the viewport.
+        let bottom = top + ui::scale::units(window.content_mask().bounds.size.height);
         let pro = pro_projects(self.connection.linked_addons.as_deref());
         // Overview, three links, optional Projects and the workspace heading.
         let start_y = 40. + (if pro { 4. } else { 3. }) * 30. + 36.;

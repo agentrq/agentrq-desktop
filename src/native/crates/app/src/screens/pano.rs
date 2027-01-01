@@ -259,14 +259,18 @@ pub(super) fn chip(
         .border_color(rgb(p.line))
         .child(text(label, 11., 16., p.button).font_weight(FontWeight::SEMIBOLD))
 }
-pub(super) fn matches(doc: &Doc, q: &str, color: &str) -> bool {
-    (color.is_empty() || doc.color.as_deref() == Some(color))
-        && doc
-            .title
-            .as_deref()
-            .unwrap_or_default()
-            .to_lowercase()
-            .contains(&q.trim().to_lowercase())
+fn matching_notes<'a>(query: &str, color: &'a str) -> impl Fn(&Doc) -> bool + 'a {
+    let query = query.trim().to_lowercase();
+    move |doc| {
+        (color.is_empty() || doc.color.as_deref() == Some(color))
+            && (query.is_empty()
+                || doc
+                    .title
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&query))
+    }
 }
 pub(super) fn swatch(color: u32, size: f32) -> Div {
     div().size(px(size)).rounded_full().bg(rgb(color))
@@ -867,7 +871,7 @@ impl Desktop {
     fn note_card(&self, doc: &Doc, p: Palette, cx: &mut Cx) -> Div {
         let id = doc.id.clone().unwrap_or_default();
         let path = format!("/pano/{id}");
-        let edit = format!("{path}?edit=1");
+        let actions = Rc::new(doc.clone());
         let open = self
             .pages
             .notes
@@ -941,15 +945,17 @@ impl Desktop {
             if label == "Make it a task" && doc.created_by_workspace_id.is_some() {
                 continue;
             }
-            let edit = edit.clone();
-            let doc = doc.clone();
+            let doc = Rc::clone(&actions);
             let disabled = label == "Make it a task" && self.pages.notes.making_task;
             let anchor = MenuAnchor::default();
             let hit = anchor.clone();
             let action = paper_card::link(format!("{label}{id}"), label, cx, move |t, w, cx| {
-                let doc = doc.clone();
+                let doc = doc.as_ref().clone();
                 match label {
-                    "Edit" => t.visit(edit.clone()),
+                    "Edit" => t.visit(format!(
+                        "/pano/{}?edit=1",
+                        doc.id.as_deref().unwrap_or_default()
+                    )),
                     "Delete" => t.delete_note(doc, p, w, cx),
                     "Color" => t.color_menu(doc, hit.bounds(), p, w, cx),
                     _ => t.make_task(doc, hit.bounds(), p, w, cx),
@@ -1381,11 +1387,12 @@ impl Desktop {
                 )
                 .child(pills),
             );
+        let matches = matching_notes(&query, &color);
         let shown = n
             .docs
             .iter()
             .enumerate()
-            .filter_map(|(i, d)| matches(d, &query, &color).then_some(i))
+            .filter_map(|(i, d)| matches(d).then_some(i))
             .collect::<Vec<_>>();
         if !n.docs.is_empty() && (!query.trim().is_empty() || !color.is_empty()) {
             grid = grid.child(chip(
@@ -1501,8 +1508,10 @@ mod tests {
     #[test]
     fn filter_and_columns() {
         let docs = demo();
-        assert!(matches(&docs[0], " FIELD ", "yellow"));
-        assert!(!matches(&docs[0], "", "blue"));
+        assert!(matching_notes(" FIELD ", "yellow")(&docs[0]));
+        assert!(matching_notes("  ", "")(&Doc::default()));
+        assert!(!matching_notes("missing", "")(&docs[0]));
+        assert!(!matching_notes("", "blue")(&docs[0]));
         assert_eq!(paper("unknown").name, "yellow");
         assert_eq!(
             [527., 528., 912., 1168., 1424.].map(columns),
