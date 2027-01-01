@@ -616,6 +616,9 @@ impl Desktop {
                 return;
             };
             a.busy = false;
+            if base(&t.path) != key || a.editing != draft {
+                return;
+            }
             let files = match res {
                 Ok(v) => v,
                 Err(e) => {
@@ -642,6 +645,9 @@ impl Desktop {
         let Some(a) = self.pages.articles.get_mut(&key) else {
             return;
         };
+        if a.busy || a.pending.is_empty() {
+            return;
+        }
         let id = key.rsplit('/').next().unwrap().to_owned();
         if self.demo {
             if let Some(d) = &mut a.doc {
@@ -2874,4 +2880,46 @@ async fn failed_conflict_reload_preserves_draft_until_success() {
     );
     assert_eq!(a.doc.unwrap().version, Some(9));
     assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn note_upload_checks_limits_before_sending_and_preserves_the_file_on_refusal() {
+    use crate::shell::actions::test_server::{TestServer, reply};
+    let server = TestServer::start(|req| match (req.method.as_str(), req.target.as_str()) {
+        ("GET", "/api/v1/auth/user") => {
+            reply("200 OK", &[], r#"{"attachmentLimits":{"fileBytes":3}}"#)
+        }
+        ("POST", "/api/v1/pano/d/attachments") => reply("200 OK", &[], r#"{"attachments":[]}"#),
+        _ => reply(
+            "403 Forbidden",
+            &[],
+            r#"{"error":{"message":"Not shared"}}"#,
+        ),
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap();
+    let mut files = [r::PanoUpload {
+        filename: Some("a.txt".into()),
+        mime_type: Some("text/plain".into()),
+        data: Some("YWJjZA==".into()),
+        ..Default::default()
+    }];
+    assert!(matches!(
+        attach(&api, "d", &files).await,
+        Err(Error::TooLarge)
+    ));
+    assert_eq!(server.requests().len(), 1);
+    files[0].data = Some("YWJj".into());
+    assert_eq!(
+        failure(&attach(&api, "private", &files).await.unwrap_err()),
+        "Not shared"
+    );
+    attach(&api, "d", &files).await.unwrap();
+    let seen = server.requests();
+    assert_eq!(seen.len(), 5);
+    assert_eq!(seen[2].body, seen[4].body);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&seen[4].body).unwrap()["files"][0]["data"],
+        "YWJj"
+    );
 }

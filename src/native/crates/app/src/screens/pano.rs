@@ -194,7 +194,7 @@ impl Notes {
                                 prepare_uploads(
                                     t,
                                     cx,
-                                    std::future::ready(files),
+                                    std::future::ready(Ok(files)),
                                     finish_attachments,
                                 )
                             }
@@ -590,14 +590,15 @@ pub(super) fn pick(
         t,
         cx,
         async move {
-            sel.await
-                .ok()
-                .and_then(|v| v.ok())
-                .flatten()
+            let paths = sel
+                .await
+                .map_err(|_| Error::Invalid("File dialog closed unexpectedly."))?
+                .map_err(|_| Error::Invalid("Could not open the file dialog. Try again."))?;
+            Ok(paths
                 .unwrap_or_default()
                 .into_iter()
                 .map(Upload::File)
-                .collect()
+                .collect())
         },
         done,
     )
@@ -612,7 +613,7 @@ fn finish_attachments(t: &mut Desktop, res: Result<Vec<r::PanoUpload>>, _: &mut 
 fn prepare_uploads(
     t: &mut Desktop,
     cx: &mut Cx,
-    source: impl std::future::Future<Output = Vec<Upload>> + 'static,
+    source: impl std::future::Future<Output = Result<Vec<Upload>>> + 'static,
     done: impl FnOnce(&mut Desktop, Result<Vec<r::PanoUpload>>, &mut Cx) + 'static,
 ) {
     let profile = t.profile.clone();
@@ -625,6 +626,7 @@ fn prepare_uploads(
         let res = cx
             .background_executor()
             .spawn(async move {
+                let paths = paths?;
                 let limits = if demo || paths.is_empty() {
                     None
                 } else {
