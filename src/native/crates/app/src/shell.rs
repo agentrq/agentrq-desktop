@@ -122,6 +122,7 @@ pub struct Desktop {
     zoom: system::Zoom,
     menu: bool,
     collapsed: bool,
+    help_scroll: ScrollHandle,
     sidebar_initialized: bool,
     pro_row: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pro_size: gpui::Size<gpui::Pixels>,
@@ -509,6 +510,7 @@ impl Desktop {
             zoom: Default::default(),
             menu: false,
             collapsed: false,
+            help_scroll: Default::default(),
             sidebar_initialized: false,
             pro_row: Default::default(),
             pro_size: Default::default(),
@@ -708,6 +710,28 @@ impl Desktop {
             cx.notify();
             return;
         }
+        if self.popup == Some(Popup::Help) && !cmd && !k.modifiers.alt {
+            let page = _w.viewport_size().height * 0.8;
+            let current = self.help_scroll.offset().y;
+            let y = match k.key.as_str() {
+                "down" => Some(current - px(40.)),
+                "up" => Some(current + px(40.)),
+                "pagedown" | "space" => Some(current - page),
+                "pageup" => Some(current + page),
+                "home" => Some(px(0.)),
+                "end" => Some(-self.help_scroll.max_offset().y),
+                _ => None,
+            };
+            if let Some(y) = y {
+                self.help_scroll.set_offset(gpui::point(
+                    px(0.),
+                    y.clamp(-self.help_scroll.max_offset().y, px(0.)),
+                ));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
         if self.popup.is_some() || self.preview.is_some() {
             match k.key.as_str() {
                 "escape" => {
@@ -835,9 +859,10 @@ impl Desktop {
             {
                 self.trajectory = k.key == "t"
             }
-            "/" => self.popup = Some(Popup::Find),
+            "/" if !k.modifiers.shift => self.popup = Some(Popup::Find),
             "w" => self.popup = Some(Popup::Workspaces),
             "?" | "f1" => self.popup = Some(Popup::Help),
+            "/" if k.modifiers.shift => self.popup = Some(Popup::Help),
             "p" => self.visit("/pano".into()),
             "m" if self.demo => self.visit("/machines".into()),
             "m" => {
@@ -1251,24 +1276,7 @@ impl Desktop {
                 return self.pro_note(popup, scope, p, w, cx);
             }
             Popup::Report => return self.report_dialog(scope, p, w, cx),
-            Popup::Help => {
-                for line in [
-                    shortcut_hint!("", "K", "    Find a task"),
-                    "/    Search",
-                    "W    Workspaces",
-                    "M    Machines",
-                    "N    New task",
-                    "P    Pano",
-                    "C / T    Chat / Trajectory",
-                    shortcut_hint!("", enter, "    Send"),
-                    "Alt + ← / →    Back / Forward",
-                    "F6    Leave terminal or switch page focus",
-                    "Esc    Close",
-                    "Single-key shortcuts pause while you are typing in a field.",
-                ] {
-                    panel = panel.child(text(line, 13., 26., p.button))
-                }
-            }
+            Popup::Help => return self.shortcuts_help(scope, p, w, cx),
         }
         column()
             .absolute()
@@ -1280,10 +1288,7 @@ impl Desktop {
             .bg(rgba(0x00000044))
             .occlude()
             .child(
-                if matches!(
-                    popup,
-                    Popup::Help | Popup::Delete | Popup::Rename | Popup::Move
-                ) {
+                if matches!(popup, Popup::Delete | Popup::Rename | Popup::Move) {
                     ui::overlay::dialog(panel.max_w(px(400.))).into_any_element()
                 } else {
                     ui::overlay::menu(panel, px(400.)).into_any_element()
@@ -1873,6 +1878,9 @@ impl Render for Desktop {
         if let Some(notice) = cx.try_global::<system::updates::Notice>().cloned() {
             frame = frame.child(Self::update_banner(notice, height, p, cx));
         }
+        if self.popup != Some(Popup::Help) {
+            self.help_scroll.set_offset(Default::default());
+        }
         if let Some(popup) = self.popup {
             self.picker(popup, p, w, cx)
         }
@@ -2395,4 +2403,241 @@ fn toast_bursts_expire_independently_and_reconnect_cancels(cx: &mut gpui::TestAp
         .advance_clock(std::time::Duration::from_secs(4));
     cx.run_until_parked();
     app.update(cx, |t, _| assert_eq!(t.toasts.len(), 1));
+}
+
+type Shortcut = (&'static str, &'static str, &'static str);
+const SEARCH_HINT: &str = "Then ↑ ↓ to move through the rows, Enter to open one, Esc to leave";
+const SHORTCUTS: &[(&str, &[Shortcut])] = &[
+    (
+        "Anywhere",
+        &[
+            (
+                shortcut_hint!("", "K", ""),
+                "Find task by ID",
+                "Titles from your recent tasks; a full ID reaches any task you own",
+            ),
+            (
+                "N",
+                "New task",
+                "Opens the task form for the workspace you are in, or asks which",
+            ),
+            (
+                "W",
+                "Switch workspace",
+                "Search your workspaces by name and jump to one",
+            ),
+            (
+                "M",
+                "Switch machine",
+                "Search your machines by name and open one",
+            ),
+            ("P", "Open the Pano", "Your account's shared docs"),
+            ("?", "Show keyboard shortcuts", ""),
+        ],
+    ),
+    (
+        "In a task",
+        &[
+            ("C", "Chat view", "The message thread"),
+            (
+                "T",
+                "Trajectory view",
+                "The agent's reasoning and tool calls",
+            ),
+        ],
+    ),
+    (
+        "On Events, Hooks and Workflows",
+        &[
+            ("/", "Search", SEARCH_HINT),
+            ("C", "New event, registration, workflow or trigger", ""),
+        ],
+    ),
+];
+const PROJECT_SHORTCUTS: &[(&str, &[Shortcut])] = &[
+    (
+        "On a team's Projects",
+        &[("C", "New project", ""), ("/", "Search", SEARCH_HINT)],
+    ),
+    (
+        "In a project's issues",
+        &[("/", "Search issues", ""), ("C", "New issue", "")],
+    ),
+    (
+        "On an issue",
+        &[(
+            "S",
+            "Work on it in my workspace",
+            "Starts a task on it in one of your workspaces",
+        )],
+    ),
+];
+fn shortcut_groups(
+    projects: bool,
+) -> impl Iterator<Item = &'static (&'static str, &'static [Shortcut])> {
+    SHORTCUTS
+        .iter()
+        .chain(if projects { PROJECT_SHORTCUTS } else { &[] })
+}
+#[test]
+fn shortcuts_follow_enabled_projects_and_keyboard() {
+    let keys = |on| {
+        shortcut_groups(on)
+            .flat_map(|(_, items)| items.iter().map(|i| i.0))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        keys(false),
+        [
+            if cfg!(target_os = "macos") {
+                "⌘K"
+            } else {
+                "Ctrl+K"
+            },
+            "N",
+            "W",
+            "M",
+            "P",
+            "?",
+            "C",
+            "T",
+            "/",
+            "C"
+        ]
+    );
+    assert_eq!(&keys(true)[10..], ["C", "/", "/", "C", "S"]);
+}
+impl Desktop {
+    fn shortcuts_help(
+        &self,
+        scope: &FocusHandle,
+        p: Palette,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let ink = if self.dark { p.button } else { p.ink };
+        let line = if self.dark { p.line } else { 0xf3f4f6 };
+        let key_ink = if self.dark { 0xe4e4e7 } else { 0x364153 };
+        let mut sheet = column()
+            .id("shortcuts-sheet")
+            .track_focus(scope)
+            .role(Role::Dialog)
+            .aria_label("Keyboard shortcuts")
+            .flex_none()
+            .rounded(px(4.))
+            .overflow_hidden()
+            .occlude()
+            .border_1()
+            .border_color(rgb(p.line))
+            .bg(rgb(p.stage))
+            .shadow(theme::shadow_2xl())
+            .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                t.popup = None;
+                cx.notify()
+            }))
+            .child(
+                row()
+                    .px(px(20.))
+                    .py(px(16.))
+                    .border_b_1()
+                    .border_color(rgb(line))
+                    .justify_between()
+                    .child(ui::rows::tracked(
+                        "KEYBOARD SHORTCUTS",
+                        11.,
+                        1.1,
+                        ink,
+                        FontWeight::BLACK,
+                    ))
+                    .child(
+                        button("close-help", "Close", p, cx, |t, _, _| t.popup = None)
+                            .debug_selector(|| "close-help".into())
+                            .rounded(px(8.))
+                            .m(px(-6.))
+                            .p(px(6.))
+                            .child(icon(
+                                r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#,
+                                16.,
+                                p.muted,
+                            )),
+                    ),
+            );
+        for &(title, items) in shortcut_groups(self.has_addon("projects")) {
+            let mut section = column()
+                .px(px(20.))
+                .py(px(16.))
+                .border_b_1()
+                .border_color(rgb(line))
+                .gap(px(10.))
+                .child(
+                    ui::rows::tracked(&title.to_uppercase(), 9., 0.9, p.muted, FontWeight::BLACK)
+                        .mb(px(2.)),
+                );
+            for &(combo, label, hint) in items {
+                section = section.child(
+                    row()
+                        .items_start()
+                        .gap(px(16.))
+                        .child(
+                            column()
+                                .min_w_0()
+                                .flex_1()
+                                .whitespace_normal()
+                                .child(text(label, 13., 19.5, ink).font_weight(FontWeight::MEDIUM))
+                                .when(!hint.is_empty(), |d| {
+                                    d.child(text(hint, 11., 16.5, p.muted))
+                                }),
+                        )
+                        .child(
+                            row()
+                                .flex_none()
+                                .justify_center()
+                                .min_w(px(22.))
+                                .h(px(18.))
+                                .px(px(6.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(if self.dark { p.rail } else { p.line }))
+                                .child(text(combo, 10., 10., key_ink).font_family(ui::fonts::MONO)),
+                        ),
+                );
+            }
+            sheet = sheet.child(section);
+        }
+        sheet = sheet.child(
+            text(
+                "Single-key shortcuts pause while you are typing in a field.",
+                11.,
+                16.5,
+                p.muted,
+            )
+            .whitespace_normal()
+            .px(px(20.))
+            .py(px(12.))
+            .bg(rgba(if self.dark { 0x27272a4d } else { 0xf9fafb80 })),
+        );
+        column()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(rgba(0x10182899))
+            .child(
+                column()
+                    .id("help-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.help_scroll)
+                    .items_center()
+                    .px(px(16.))
+                    .pt(w.viewport_size().height * 0.14)
+                    .pb(px(16.))
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(448.))
+                            .flex_none()
+                            .child(ui::overlay::dialog(sheet)),
+                    ),
+            )
+    }
 }
