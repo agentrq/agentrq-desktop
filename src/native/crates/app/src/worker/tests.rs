@@ -84,6 +84,14 @@ async fn signed_in(
     commands: Vec<Command>,
     mut done: impl FnMut(Update) -> bool,
 ) -> Option<Command> {
+    drive(server, commands, |u, _| done(u)).await
+}
+
+async fn drive(
+    server: &TestServer,
+    commands: Vec<Command>,
+    mut done: impl FnMut(Update, &Sender<Command>) -> bool,
+) -> Option<Command> {
     let folder = Folder::new();
     let mut profiles = on(server, &folder).await;
     let session = profiles.active().unwrap();
@@ -94,7 +102,7 @@ async fn signed_in(
     }
     let watch = async {
         while let Ok(update) = updates.recv().await {
-            if done(update) {
+            if done(update, &tx) {
                 break;
             }
         }
@@ -486,4 +494,199 @@ async fn removing_a_profile_during_a_lookup_discards_the_reply() {
     assert!(updates.is_empty());
     assert_eq!(profiles.list().profiles.len(), 1);
     assert_eq!(profiles.list().active_profile_id, active);
+}
+
+fn png(request: u64) -> Command {
+    Command::File(
+        key(),
+        request,
+        Attachment {
+            id: "a".into(),
+            filename: "sample.png".into(),
+            mime: "image/png".into(),
+            ..Default::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn preview_bypasses_independent_server_commands() {
+    let pick = Pick {
+        agent: "agent".into(),
+        model: "model".into(),
+        ..Default::default()
+    };
+    for (slow_path, command) in [
+        ("/session", Command::Terminal(key(), "agent".into(), 0)),
+        ("/status", Command::Status(key(), "ongoing".into())),
+        ("/teams", Command::Teams),
+        ("/teams/group/workspaces", Command::Team("group".into())),
+        ("/teams/group/tasks/t", Command::Open(Some(key()))),
+        ("/machines", Command::Machines),
+        (
+            "/permission",
+            Command::Permission(key(), "m".into(), "r".into(), true),
+        ),
+        (
+            "/permission",
+            Command::AlwaysAllow(key(), "m".into(), "r".into()),
+        ),
+        (
+            "/title",
+            Command::Change(key(), crate::shell::actions::Change::Rename("name".into())),
+        ),
+        (
+            "/tasks/counts",
+            Command::Workspace(1, "w".into(), WorkspaceRequest::Count),
+        ),
+        ("/allow_all", Command::Yolo(key(), true)),
+        ("/agent/model", Command::Configure(key(), pick.clone())),
+        (
+            "/handoff",
+            Command::Handoff(key(), pick, String::new(), false),
+        ),
+        ("/a2ui/actions", Command::Card(key(), serde_json::json!({}))),
+    ] {
+        let server = TestServer::start(move |r| {
+            let mut steps = config();
+            if r.target.ends_with(slow_path) {
+                steps.insert(0, Step::Wait(700));
+            }
+            steps
+        })
+        .await;
+        let mut commands = vec![];
+        if matches!(command, Command::Open(_)) {
+            commands.push(Command::Team("group".into()));
+        }
+        commands.push(command);
+        // Issue the click only once the server has seen the slow request.
+        let clicked = Arc::new(std::sync::OnceLock::new());
+        drive(&server, commands, |u, tx| {
+            if let Update::ShowTools(_) = u {
+                let tx = tx.clone();
+                let log = server.seen.clone();
+                let clicked = clicked.clone();
+                tokio::spawn(async move {
+                    while !log
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r.target.ends_with(slow_path))
+                    {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    clicked.set(std::time::Instant::now()).unwrap();
+                    tx.try_send(png(1)).unwrap();
+                });
+            }
+            matches!(u, Update::Preview(_, 1, _))
+        })
+        .await;
+        let delay = clicked.get().unwrap().elapsed();
+        eprintln!("{slow_path} then preview {delay:?}");
+        assert!(delay < Duration::from_millis(600), "{slow_path}: {delay:?}");
+    }
+}
+
+#[tokio::test]
+async fn preview_from_new_message_and_reconnect() {
+    use crate::shell::actions::test_server::send;
+    let server = TestServer::start(|r| match r.target.as_str() {
+        "/api/v1/events/stream" => vec![
+            send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"),
+            Step::Wait(100),
+            send(concat!(r#"data: {"type":"reply.received","payload":{"id":"t","workspaceId":"w","messages":[{"id":"m","sender":"agent","attachments":[{"id":"a","filename":"a.png"},{"id":"b","filename":"b.png"},{"id":"c","filename":"c.png"}]}]}}"#, "\r\n\r\n")),
+            Step::Wait(300),
+        ],
+        "/api/v1/workspaces" => reply("200 OK", &[], r#"{"workspaces":[{"id":"w"}]}"#),
+        "/api/v1/workspaces/w/tasks/t" => reply("200 OK", &[], r#"{"task":{"id":"t","workspaceId":"w"}}"#),
+        "/api/v1/teams" => {
+            let mut steps = config();
+            steps.insert(0, Step::Wait(700));
+            steps
+        }
+        _ => config(),
+    }).await;
+    let mut count = 0;
+    let mut start = std::time::Instant::now();
+    drive(&server, vec![Command::Open(Some(key()))], |u, tx| {
+        let file = match u {
+            Update::Feed(_, _, rows, _) if count == 0 => {
+                let Some(m) = rows.iter().find(|m| m.files.len() == 3) else {
+                    return false;
+                };
+                m.files[0].clone()
+            }
+            Update::Disconnected if count == 1 => Attachment {
+                id: "b".into(),
+                filename: "b.png".into(),
+                ..Default::default()
+            },
+            Update::Reconnected if count == 2 => Attachment {
+                id: "c".into(),
+                filename: "c.png".into(),
+                ..Default::default()
+            },
+            Update::Preview(_, n, _) => {
+                eprintln!("preview {n} {:?}", start.elapsed());
+                assert!(start.elapsed() < Duration::from_millis(600));
+                return n == 3;
+            }
+            _ => return false,
+        };
+        start = std::time::Instant::now();
+        count += 1;
+        tx.try_send(Command::File(key(), count, file)).unwrap();
+        false
+    })
+    .await;
+    assert_eq!(count, 3);
+}
+
+#[tokio::test]
+async fn other_tasks_can_write_while_messages_and_permission_answers_keep_order() {
+    let server = TestServer::start(|r| {
+        let mut steps = config();
+        if r.target.ends_with("/t/respond") || r.target.ends_with("/permission") {
+            steps.insert(0, Step::Wait(200));
+        }
+        steps
+    })
+    .await;
+    let other = Key {
+        space: "w".into(),
+        id: "other".into(),
+    };
+    let commands = vec![
+        Command::Queued(key(), "first".into(), vec![], "one".into()),
+        Command::Queued(key(), "second".into(), vec![], "two".into()),
+        Command::Permission(key(), "m".into(), "first".into(), false),
+        Command::AlwaysAllow(key(), "m".into(), "second".into()),
+        Command::Queued(other, "independent".into(), vec![], "three".into()),
+        Command::Activate("next".into()),
+    ];
+    let mut sent = Vec::new();
+    let end = signed_in(&server, commands, |update| {
+        if let Update::QueueResult(k, None) = update {
+            sent.push(k.id);
+        }
+        false
+    })
+    .await;
+    assert!(matches!(end, Some(Command::Activate(_))));
+    assert_eq!(sent, ["other", "t", "t"]);
+    let writes: Vec<_> = server
+        .requests()
+        .into_iter()
+        .filter(|r| r.target.contains("/tasks/t/"))
+        .map(|r| String::from_utf8(r.body).unwrap())
+        .collect();
+    assert_eq!(writes.len(), 4);
+    for (body, word) in writes
+        .iter()
+        .zip(["first", "second", "deny", "allow_always"])
+    {
+        assert!(body.contains(word), "{body}");
+    }
 }
