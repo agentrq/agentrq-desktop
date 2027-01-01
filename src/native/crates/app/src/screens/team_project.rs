@@ -103,6 +103,11 @@ pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>)
                 ),
         );
     }
+    if issue && list(&data["links"]).is_empty() {
+        b = b.child(
+            p.help("No links yet: the pull requests, runs and docs its tasks mention show here."),
+        );
+    }
     if p.mode != "link" {
         return b.child(secondary(p, "+ Add a link", "link", cx));
     }
@@ -206,7 +211,7 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         )))
 }
 use gpui::{FontWeight, div, rgb};
-fn project_issues() -> Value {
+pub(super) fn project_issues() -> Value {
     let mut out = vec![];
     for (i, title) in [
         "Review navigation",
