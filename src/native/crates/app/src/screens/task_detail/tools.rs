@@ -10,9 +10,38 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
+// Live output can change without rebuilding the persisted trace. Keep a
+// revision alongside it so a replacement for the same ID also refreshes a turn.
+#[derive(Default)]
+pub struct Activities {
+    revision: u64,
+    entries: HashMap<String, Value>,
+}
+impl Activities {
+    pub fn insert(&mut self, id: String, activity: Value) {
+        self.entries.insert(id, activity);
+        self.revision += 1;
+    }
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.revision += 1;
+    }
+    pub fn get(&self, id: &str) -> Option<&Value> {
+        self.entries.get(id)
+    }
+}
+
+struct Overview {
+    revision: u64,
+    label: String,
+    expanded: bool,
+    running: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Group {
     calls: Vec<usize>,
+    overview: std::cell::RefCell<Option<Overview>>,
     patch: std::cell::RefCell<Option<(String, Patch)>>,
     start: i64,
     end: i64,
@@ -483,6 +512,118 @@ impl ContextRow<'_, '_> {
         d
     }
 }
+fn call_at(trace: &Trace, ix: usize) -> Call<'_> {
+    let e = &trace.rows[ix];
+    Call::new(
+        e,
+        trace
+            .live
+            .get(e.id.trim_start_matches("t-"))
+            .unwrap_or(&Value::Null),
+    )
+}
+
+impl Group {
+    fn overview(&self, trace: &Trace) -> std::cell::Ref<'_, Overview> {
+        let revision = trace.live.revision;
+        if self
+            .overview
+            .borrow()
+            .as_ref()
+            .is_none_or(|o| o.revision != revision)
+        {
+            let calls = self
+                .calls
+                .iter()
+                .map(|&ix| call_at(trace, ix))
+                .collect::<Vec<_>>();
+            let expanded = calls.iter().any(|c| {
+                c.status == "Waiting for you"
+                    || (!self.answered && matches!(c.status, "Denied" | "Stopped" | "Failed"))
+            });
+            let running = calls
+                .iter()
+                .rev()
+                .find(|c| c.status == "Running" && !self.answered)
+                .map(|c| c.label(true));
+            self.overview.replace(Some(Overview {
+                revision,
+                expanded,
+                running,
+                label: summary(&calls),
+            }));
+        }
+        std::cell::Ref::map(self.overview.borrow(), |v| v.as_ref().unwrap())
+    }
+}
+
+impl ContextRow<'_, '_> {
+    fn call_row(&self, c: &Call, trace: &Trace, mid: &str) -> Stateful<Div> {
+        let p = self.p;
+        let dark = self.dark;
+
+        let id = c.e.id.clone();
+        let inspected = trace.inspected.get(mid) == Some(&id);
+        let k = mid.to_owned();
+        let label = c.label(false);
+        let svg = [
+            FILE,
+            r#"<path stroke-width="2" d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/>"#,
+            r#"<path stroke-width="2" d="M4 17l6-6-6-6M12 19h8"/>"#,
+            ui::icons::SEARCH,
+            WRENCH,
+        ][c.kind];
+        self.action(format!("inspect-{id}"), label.clone(), move |t| {
+            if inspected {
+                t.inspected.remove(&k);
+            } else {
+                t.inspected.insert(k.clone(), id.clone());
+            }
+        })
+        .aria_expanded(inspected)
+        .gap(px(8.))
+        .px(px(4.))
+        .py(px(2.))
+        .w_full()
+        .child(icon(svg, 12., p.muted))
+        .when_some(c.files.first(), |d, f| {
+            d.tooltip(ui::tooltip::title(f.clone()))
+        })
+        .child(
+            text(label, 11., 16.5, if dark { 0xd4d4d8 } else { 0x4a5565 })
+                .truncate()
+                .min_w_0()
+                .flex_1()
+                .when(
+                    c.kind == RUN && !matches!(c.status, "Denied" | "Stopped" | "Waiting for you"),
+                    |d| d.font_family(ui::fonts::system_mono()).text_size(px(10.)),
+                ),
+        )
+        .when(c.diff().is_some(), |d| d.child(counts(c, dark)))
+        .when(!c.status.is_empty(), |d| {
+            d.child(
+                text(
+                    c.status,
+                    9.,
+                    13.5,
+                    match c.status {
+                        "Failed" | "Denied" => {
+                            if dark {
+                                0xef4444
+                            } else {
+                                0xdc2626
+                            }
+                        }
+                        "Waiting for you" => p.pending,
+                        _ => p.quiet,
+                    },
+                )
+                .font_weight(FontWeight::SEMIBOLD),
+            )
+        })
+    }
+}
+
 pub fn view(
     t: &Thread,
     key: &Key,
@@ -500,31 +641,10 @@ pub fn view(
         dark,
         cx,
     };
-    let calls = g
-        .calls
-        .iter()
-        .map(|ix| {
-            let e = &trace.rows[*ix];
-            Call::new(
-                e,
-                trace
-                    .live
-                    .get(e.id.trim_start_matches("t-"))
-                    .unwrap_or(&Value::Null),
-            )
-        })
-        .collect::<Vec<_>>();
+    let overview = g.overview(trace);
     let mid = t.messages[i].id.clone();
-    let open = trace.folds.get(&mid).copied().unwrap_or_else(|| {
-        calls.iter().any(|c| {
-            c.status == "Waiting for you"
-                || (!g.answered && matches!(c.status, "Denied" | "Stopped" | "Failed"))
-        })
-    });
-    let current = calls
-        .iter()
-        .rev()
-        .find(|c| c.status == "Running" && !g.answered);
+    let open = trace.folds.get(&mid).copied().unwrap_or(overview.expanded);
+    let current = overview.running.as_ref();
     let end = if current.is_some() {
         chrono::Utc::now().timestamp_millis()
     } else {
@@ -538,7 +658,7 @@ pub fn view(
     } else {
         format!("{s}s")
     };
-    let title = format!("Worked for {elapsed} · {}", summary(&calls));
+    let title = format!("Worked for {elapsed} · {}", overview.label);
     let k = mid.clone();
     let d = column()
         .ml(px(4.))
@@ -576,74 +696,62 @@ pub fn view(
                     .mt(px(6.))
                     .gap(px(8.))
                     .child(div().rounded_full().size(px(6.)).bg(rgb(p.muted)))
-                    .child(text(c.label(true), 11., 16.5, p.button).truncate()),
+                    .child(text(c.clone(), 11., 16.5, p.button).truncate()),
             )
         }));
     }
     let mut list = column().mt(px(6.)).gap(px(2.));
-    for c in calls {
-        let id = c.e.id.clone();
-        let inspected = trace.inspected.get(&mid) == Some(&id);
-        let k = mid.clone();
-        let label = c.label(false);
-        let svg = [
-            FILE,
-            r#"<path stroke-width="2" d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/>"#,
-            r#"<path stroke-width="2" d="M4 17l6-6-6-6M12 19h8"/>"#,
-            ui::icons::SEARCH,
-            WRENCH,
-        ][c.kind];
-        list = list.child(
-            host.action(format!("inspect-{id}"), label.clone(), move |t| {
-                if inspected {
-                    t.inspected.remove(&k);
-                } else {
-                    t.inspected.insert(k.clone(), id.clone());
-                }
-            })
-            .aria_expanded(inspected)
-            .gap(px(8.))
-            .px(px(4.))
-            .py(px(2.))
-            .w_full()
-            .child(icon(svg, 12., p.muted))
-            .when_some(c.files.first(), |d, f| {
-                d.tooltip(ui::tooltip::title(f.clone()))
-            })
-            .child(
-                text(label, 11., 16.5, if dark { 0xd4d4d8 } else { 0x4a5565 })
-                    .truncate()
-                    .min_w_0()
-                    .flex_1()
-                    .when(
-                        c.kind == RUN
-                            && !matches!(c.status, "Denied" | "Stopped" | "Waiting for you"),
-                        |d| d.font_family(ui::fonts::system_mono()).text_size(px(10.)),
-                    ),
-            )
-            .when(c.diff().is_some(), |d| d.child(counts(&c, dark)))
-            .when(!c.status.is_empty(), |d| {
-                d.child(
-                    text(
-                        c.status,
-                        9.,
-                        13.5,
-                        match c.status {
-                            "Failed" | "Denied" => {
-                                if dark {
-                                    0xef4444
-                                } else {
-                                    0xdc2626
-                                }
-                            }
-                            "Waiting for you" => p.pending,
-                            _ => p.quiet,
-                        },
-                    )
-                    .font_weight(FontWeight::SEMIBOLD),
-                )
+    if g.calls.len() > 100 {
+        let key = key.clone();
+        // Keep the variable-height inspector outside the fixed-height rows.
+        // Scrolling either list cannot move the selection to another call.
+        let items = gpui::uniform_list(
+            ("turn-calls", i),
+            g.calls.len(),
+            cx.processor(move |d, range: std::ops::Range<usize>, _, cx| {
+                let Some(thread) = d.threads.get(&key) else {
+                    return vec![];
+                };
+                let trace = &thread.trace;
+                let Some(group) = trace.groups.get(&i) else {
+                    return vec![];
+                };
+                let Some(message) = thread.messages.get(i) else {
+                    return vec![];
+                };
+                let host = ContextRow {
+                    key: &key,
+                    index: i,
+                    p,
+                    dark,
+                    cx,
+                };
+                range
+                    .filter_map(|n| {
+                        let c = call_at(trace, *group.calls.get(n)?);
+                        Some(
+                            div()
+                                .h(px(22.5))
+                                .child(host.call_row(&c, trace, &message.id)),
+                        )
+                    })
+                    .collect::<Vec<_>>()
             }),
-        );
+        )
+        .h(px(360.))
+        .w_full();
+        list = list.child(items);
+        if let Some(id) = trace.inspected.get(&mid)
+            && let Some(&ix) = g.calls.iter().find(|&&ix| trace.rows[ix].id == *id)
+        {
+            list = list.child(host.inspector(&call_at(trace, ix), trace.split.contains(id), g));
+        }
+        return Some(d.child(list));
+    }
+    for &ix in &g.calls {
+        let c = call_at(trace, ix);
+        let inspected = trace.inspected.get(&mid) == Some(&c.e.id);
+        list = list.child(host.call_row(&c, trace, &mid));
         if inspected {
             list = list.child(host.inspector(&c, trace.split.contains(&c.e.id), g))
         }
@@ -707,4 +815,29 @@ fn anchors_ignore_telemetry() {
     assert_eq!(g[&1].calls, [1, 2]);
     assert_eq!(g[&1].end, 30);
     assert!(g[&0].answered && !g[&3].answered);
+}
+
+#[std::prelude::v1::test]
+fn a_long_turn_refreshes_when_live_data_is_replaced_or_cleared() {
+    let mut trace = Trace::default();
+    trace.rows = (0..5000)
+        .map(|n| Entry {
+            id: format!("t-{n}"),
+            label: "Shell".into(),
+            tool: true,
+            ..Default::default()
+        })
+        .collect();
+    let groups = groups(&[Message::default()], &trace.rows);
+    let g = &groups[&0];
+    let initial = g.overview(&trace).label.clone();
+    assert_eq!(g.calls.len(), 5000);
+    let update = serde_json::json!({"kind":"edit","locations":[{"path":"sample.rs"}],"diff":"..."});
+    trace.live.insert("0".into(), update.clone());
+    assert_ne!(g.overview(&trace).label, initial);
+    trace.live.insert("0".into(), Value::Null);
+    assert_eq!(g.overview(&trace).label, initial);
+    trace.live.insert("0".into(), update);
+    trace.live.clear();
+    assert_eq!(g.overview(&trace).label, initial);
 }

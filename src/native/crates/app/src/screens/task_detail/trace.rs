@@ -348,7 +348,7 @@ pub struct Trace {
     pub rows: Vec<Entry>,
     pub shown: Vec<usize>,
     pub counts: [usize; 7],
-    pub live: HashMap<String, Value>,
+    pub live: super::task_detail::tools::Activities,
     pub filter: Option<usize>,
     pub query: String,
     pub selected: Option<usize>,
