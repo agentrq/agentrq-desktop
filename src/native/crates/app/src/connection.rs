@@ -140,6 +140,7 @@ impl Desktop {
         self.cancel_voice();
         self.request += 1;
         self.work.leave();
+        self.blockers = None;
         self.preview = None;
         self.trajectory = false;
         let team = self.team().trim_start_matches("/teams/").to_string();

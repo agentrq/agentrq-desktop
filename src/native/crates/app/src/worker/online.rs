@@ -258,14 +258,13 @@ pub(super) async fn online(
                                         | "messages.given"
                                 )
                         }));
-                // Status events carry a summary. The transition list and the
-                // note sent with the task are only in the detail response.
+                // Account events contain summaries. Only the detail response
+                // has transitions and both directions of the task's links.
                 if state.team.is_empty()
                     && let Some(k) = &state.current
-                    && frame
-                        .events
-                        .iter()
-                        .any(|e| e.kind == "status.updated" && e.payload["id"] == k.id)
+                    && frame.events.iter().any(|e| {
+                        links_changed(e, &k.id, frame.state.tasks.get(&k.id).map(AsRef::as_ref))
+                    })
                 {
                     live.open_task(&k.space, &k.id);
                 }
@@ -1038,4 +1037,56 @@ async fn presence_uses_the_previous_event_within_a_batch() {
         assert!(muted);
     }
     assert!(rx.is_empty());
+}
+
+// An unlinked task in any workspace can start waiting on the open one.
+fn links_changed(
+    event: &client::live::Event,
+    current: &str,
+    thread: Option<&client::live::Thread>,
+) -> bool {
+    if event.team.is_some() {
+        return false;
+    }
+    let Some(id) = event.payload["id"].as_str() else {
+        return false;
+    };
+    let linked = || {
+        thread.is_some_and(|t| {
+            t.blocked_by
+                .iter()
+                .chain(&t.blocks)
+                .any(|other| other.id.as_deref() == Some(id))
+        })
+    };
+    match event.kind.as_str() {
+        "task.deleted" => linked(),
+        "task.created" | "task.updated" | "status.updated" => {
+            id == current || linked() || event.payload["waitingOn"].as_u64().unwrap_or_default() > 0
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn linked_task_events_refresh_detail_across_workspaces() {
+    let mut thread = client::live::Thread::default();
+    thread.blocks.push(r::TaskBlocker {
+        id: Some("other".into()),
+        ..Default::default()
+    });
+    let event = |kind: &str, id: &str, n: u64| client::live::Event {
+        kind: kind.into(),
+        payload: serde_json::json!({"id":id,"waitingOn":n}),
+        sequence: None,
+        team: None,
+    };
+    let refresh = |e| links_changed(&e, "current", Some(&thread));
+    assert!(refresh(event("status.updated", "current", 0)));
+    assert!(refresh(event("task.updated", "other", 0)));
+    assert!(refresh(event("task.deleted", "other", 0)));
+    assert!(refresh(event("task.created", "new", 1)));
+    assert!(!refresh(event("task.deleted", "new", 1)));
+    assert!(!refresh(event("task.updated", "new", 0)));
+    assert!(!refresh(event("reply.received", "other", 1)));
 }
