@@ -654,25 +654,6 @@ fn section(p: Palette) -> Div {
         }))
         .pt(px(32.))
 }
-fn switch_track(on: bool, p: Palette) -> Div {
-    let dark = p.stage == ui::theme::DARK.stage;
-    let (fill, line, knob) = match (dark, on) {
-        (true, true) => (p.accent, p.accent, p.stage),
-        (false, true) => (p.ink, p.ink, p.stage),
-        (true, false) => (p.rail, p.idle, p.quiet),
-        _ => (p.line, p.rail, p.stage),
-    };
-    div()
-        .relative()
-        .flex_none()
-        .w(px(44.))
-        .h(px(24.))
-        .rounded_full()
-        .border_1()
-        .border_color(rgb(line))
-        .bg(rgb(fill))
-        .child(ui::motion::Thumb(on, knob))
-}
 fn delivery_button(
     label: &'static str,
     enabled: bool,
@@ -710,10 +691,11 @@ fn delivery_button(
         .border_1().border_color(rgb(border)).bg(rgb(fill)).shadow(ui::theme::shadow_sm())
         .when(email,|b| b.role(gpui::Role::CheckBox)
             .aria_toggled(if enabled {gpui::Toggled::True} else {gpui::Toggled::False})
-            .child(row().size(px(16.)).justify_center().rounded(px(4.)).border_1()
-                .border_color(rgb(if enabled {0x4f39f6} else {p.rail}))
+            .child(row().size(px(16.)).justify_center().rounded(px(4.))
                 .bg(rgb(if enabled {0x4f39f6} else {p.stage}))
-                .when(enabled,|d|d.child(icon(r#"<path stroke-width="3" d="M5 12l4 4L19 6"/>"#,14.,0xffffff)))))
+                .when_else(enabled,
+                    |d|d.child(icon(r#"<path stroke-width="5" stroke-linecap="butt" stroke-linejoin="miter" d="M6 10l7 7L24 6"/>"#,16.,0xffffff)),
+                    |d|d.border_1().border_color(rgb(p.rail)))))
         .when(desktop,|b| b.child(icon(r#"<path stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>"#,14.,if enabled {ink} else {p.muted})))
         .child(ui::rows::tracked(&if disabled && desktop { "...".to_owned() } else {label.to_uppercase()},10.,1.,ink,FontWeight::BOLD))
 }
@@ -812,7 +794,7 @@ fn preference_row(
                 )),
         )
         .child(words)
-        .child(switch_track(on, p));
+        .child(ui::forms::switch_track(on, p).flex_none());
     if disabled {
         return div().flex().opacity(0.6).child(content);
     }
@@ -1436,7 +1418,7 @@ fn storage(t: &mut Desktop, id: &str, dev: &Value, p: Palette, cx: &mut Cx) -> D
                 t.work.set("cache",(!on).to_string());
                 t.dispatch(Command::Device(json!({(cache.clone()):(!on).to_string()})));
                 t.work.refresh()
-            }).mt(px(4.)).role(gpui::Role::Switch).aria_toggled(if on{gpui::Toggled::True}else{gpui::Toggled::False}).child(switch_track(on,p))));
+            }).mt(px(4.)).role(gpui::Role::Switch).aria_toggled(if on{gpui::Toggled::True}else{gpui::Toggled::False}).child(ui::forms::switch_track(on,p).flex_none())));
     if on {
         let choices = ["Until I clear it", "7 days", "30 days", "90 days"];
         let current = t.work.or("retention", days);

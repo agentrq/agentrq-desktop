@@ -196,12 +196,6 @@ fn switch(
 ) -> View {
     let disabled = key == "news"
         && (p.busy || p.data["settings"].is_null() || p.data["settings"]["waiting"] == true);
-    let (bg, border, knob) = match (p.dark, on) {
-        (true, true) => (p.p.accent, p.p.accent, p.p.stage),
-        (false, true) => (p.p.ink, p.p.ink, p.p.stage),
-        (true, false) => (p.p.rail, p.p.idle, p.p.quiet),
-        _ => (p.p.line, p.p.rail, p.p.stage),
-    };
     col().child(
         div()
             .id(key)
@@ -243,24 +237,7 @@ fn switch(
                     .font_weight(FontWeight::BOLD)
                     .flex_1(),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .w(px(44.))
-                    .h(px(24.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(border))
-                    .bg(rgb(bg))
-                    .child(
-                        div()
-                            .ml(px(if on { 23. } else { 3. }))
-                            .size(px(16.))
-                            .rounded_full()
-                            .bg(rgb(knob)),
-                    ),
-            )
+            .child(ui::forms::switch_track(on, p.p).flex_none())
             .on_click(cx.listener(move |p, _, _, cx| {
                 if disabled {
                     return;

@@ -371,30 +371,9 @@ impl Controls {
 
     fn toggle(&self, cx: &Context<Self>) -> Stateful<Div> {
         let p = self.palette();
-        let (bg, border, knob) = match (self.dark, self.on) {
-            (_, true) => (
-                if self.dark { p.accent } else { p.ink },
-                if self.dark { p.accent } else { p.ink },
-                p.stage,
-            ),
-            (true, false) => (p.rail, p.idle, p.quiet),
-            (false, false) => (p.line, p.rail, p.stage),
-        };
         self.control(Action::Switch, Role::Switch, "Notifications", cx)
             .aria_toggled(toggle(self.on))
-            .relative()
-            .w(px(44.))
-            .h(px(24.))
-            .rounded_full()
-            .border_1()
-            .bg(rgb(bg))
-            .border_color(rgb(border))
-            .child(
-                at(if self.on { 23. } else { 3. }, 3.)
-                    .size(px(16.))
-                    .rounded_full()
-                    .bg(rgb(knob)),
-            )
+            .child(crate::forms::switch_track(self.on, p))
     }
 
     fn segments(&self, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
