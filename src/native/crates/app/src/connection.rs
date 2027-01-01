@@ -134,10 +134,10 @@ impl Desktop {
             }
         }
         let leaving = self.threads.iter().find_map(|(k, t)| {
-            (Some(k) != key.as_ref() && t.chat.delayed_comment.is_some()).then(|| k.clone())
+            (Some(k) != key.as_ref() && t.chat.delayed.is_some()).then(|| k.clone())
         });
         if let Some(old) = leaving {
-            self.flush_comment(&old);
+            self.flush_delayed(&old);
         }
         self.dispatch(Command::Open(key))
     }
@@ -147,35 +147,11 @@ impl Desktop {
         let held: Vec<_> = self
             .threads
             .iter()
-            .filter(|(_, t)| t.chat.delayed_comment.is_some())
+            .filter(|(_, t)| t.chat.delayed.is_some())
             .map(|(k, _)| k.clone())
             .collect();
-        held.iter().for_each(|k| self.flush_comment(k));
+        held.iter().for_each(|k| self.flush_delayed(k));
         self.dispatch(cmd);
-    }
-    /// What is still unsent when the session ends goes into its task's draft.
-    fn keep_unsent(&mut self, cx: &Context<Self>) {
-        for (key, t) in &self.threads {
-            let unsent: Vec<&str> = t
-                .chat
-                .queue
-                .items
-                .iter()
-                .map(|p| p.text.as_str())
-                .chain(t.chat.delayed_comment.iter().map(|c| c.text.as_str()))
-                .collect();
-            if unsent.is_empty() {
-                continue;
-            }
-            let typed = t.editor.as_ref().map(|e| e.read(cx).value().to_owned());
-            let draft: Vec<&str> = typed
-                .as_deref()
-                .into_iter()
-                .chain(unsent)
-                .filter(|s| !s.is_empty())
-                .collect();
-            self.connection.drafts.write(key, &draft.join("\n\n"));
-        }
     }
     /// Tasks with messages queued for an agent that cannot take one.
     fn waiting_replies(&self) -> Vec<Key> {
@@ -355,7 +331,6 @@ impl Desktop {
                 }
                 self.connection.signed = false;
                 system::set_menus(cx, false);
-                self.keep_unsent(cx);
                 self.connection.drafts = Default::default();
                 self.connection.busy = false;
                 self.commands = None;
@@ -531,7 +506,10 @@ impl Desktop {
                         self.dispatch(Command::People(key.clone()));
                     }
                 }
+                let saved = self.connection.drafts.take_queue(&key);
                 let t = self.threads.entry(key.clone()).or_default();
+                let restored = !saved.is_empty();
+                t.chat.queue.restore(saved);
                 let end = t.messages.len();
                 if start <= end {
                     if end != start || !changes.is_empty() {
@@ -599,10 +577,10 @@ impl Desktop {
                         && self.board.space(&key.space).is_some_and(|s| {
                             s.supports_stop && t.turn_active(s.connected, s.ends_turns)
                         });
-                    if was && !t.chat.queue.working {
+                    if !was && t.chat.queue.working {
+                        self.flush_delayed(&key);
+                    } else if !t.chat.queue.working && (was || restored) {
                         self.drain_reply(&key);
-                    } else if !was && t.chat.queue.working {
-                        self.flush_comment(&key);
                     }
                 }
             }
@@ -612,6 +590,7 @@ impl Desktop {
                     if let Some(error) = error {
                         self.toast = Some(error);
                     }
+                    self.keep_queue(&k);
                     if follow {
                         self.drain_reply(&k);
                     }
@@ -846,7 +825,7 @@ fn expired_profiles_resume_their_own_editor(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::TestAppContext) {
-    use crate::{conversation::DelayedComment, drafts::Drafts};
+    use crate::{conversation::Delayed, drafts::Drafts};
     use client::local::Local;
     let root = std::env::temp_dir().join(format!("unsent-{}", getrandom::u64().unwrap()));
     let open = || Local::open(&root, "default", "https://test.invalid", "user", "").unwrap();
@@ -865,11 +844,13 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
                 _ => None,
             };
             let hold = |d: &mut Desktop, text: &str| {
-                d.threads.get_mut(&key).unwrap().chat.delayed_comment = Some(DelayedComment {
+                d.threads.get_mut(&key).unwrap().chat.delayed = Some(Delayed {
                     text: text.into(),
+                    files: vec![],
                     seconds: 9,
                     _timer: gpui::Task::ready(()),
                 });
+                d.keep_queue(&key);
             };
 
             use client::api::Error;
@@ -927,7 +908,7 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
             // A countdown that ends with the agent gone is still delivered.
             d.receive(Update::Board(board(false)), cx);
             hold(d, "held");
-            d.flush_comment(&key);
+            d.flush_delayed(&key);
             assert_eq!(sent().unwrap().0, "held");
             d.receive(Update::QueueResult(key.clone(), None), cx);
             d.receive(Update::Board(board(true)), cx);
@@ -938,18 +919,42 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
             assert_eq!(sent().unwrap().0, "leaving");
             assert!(matches!(rx.try_recv(), Ok(Command::Logout)));
 
-            // What never got there is in the draft after the session ends.
+            // What never got there is still queued after the session ends.
             d.queue_reply(&key, "behind".into(), vec![], cx);
             hold(d, "counting");
-            let editor = d.threads[&key].editor.clone().unwrap();
-            editor.update(cx, |e, cx| e.set_value("typed", cx));
             d.receive(Update::SignedOut(true), cx);
         });
     });
-    assert_eq!(
-        open().settings.drafts["w0:t0"],
-        "typed\n\nleaving\n\nbehind\n\ncounting"
-    );
+    let local = open();
+    // It is queued, not poured back into the composer's draft.
+    assert!(!local.settings.drafts.contains_key("w0:t0"));
+    let queued: Vec<_> = local.settings.queues["w0:t0"]
+        .iter()
+        .map(|item| item["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(queued, ["leaving", "behind", "counting"]);
+    // The next session puts them back and sends the first again under its name.
+    let name = local.settings.queues["w0:t0"][0]["key"].clone();
+    cx.update(|_, cx| {
+        app.update(cx, |d, cx| {
+            let (tx, rx) = async_channel::unbounded();
+            d.connection.tx = Some(tx);
+            d.connection.drafts = Drafts::start(local, async_channel::unbounded().0);
+            d.board = Board::demo();
+            d.receive(
+                Update::Feed(key.clone(), 0, vec![Default::default()], Default::default()),
+                cx,
+            );
+            assert_eq!(d.threads[&key].chat.queue.items.len(), 3);
+            let sent = std::iter::from_fn(|| rx.try_recv().ok())
+                .find_map(|c| match c {
+                    Command::Queued(_, text, _, id) => Some((text, id)),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!((&*sent.0, &*sent.1), ("leaving", name.as_str().unwrap()));
+        });
+    });
     std::fs::remove_dir_all(root).unwrap();
 }
 

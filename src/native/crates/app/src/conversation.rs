@@ -107,7 +107,7 @@ pub struct Chat {
     pub plan: Option<plan::Plan>,
     pub plan_open: bool,
     pub comment: Option<(String, gpui::Entity<ui::editor::Editor>)>,
-    pub delayed_comment: Option<DelayedComment>,
+    pub delayed: Option<Delayed>,
     pub queue: Queue,
     pub pinned: Option<String>,
     pub collapsed: HashSet<String>,
@@ -116,10 +116,11 @@ pub struct Chat {
     pub latest: Option<usize>,
 }
 
-pub struct DelayedComment {
+pub struct Delayed {
     pub text: String,
+    pub files: Vec<Upload>,
     pub seconds: u64,
-    // Taking the comment out of its thread cancels this countdown.
+    // Taking the message out of its thread cancels this countdown.
     pub _timer: gpui::Task<()>,
 }
 
@@ -330,6 +331,21 @@ impl Queue {
         for item in self.items.iter_mut().skip(usize::from(self.sending)) {
             item.held = true;
         }
+    }
+    /// Put back, ahead of anything written since, what was queued when the app
+    /// last ran. One that was on its way keeps its name, so the server does not
+    /// post it twice.
+    pub fn restore(&mut self, saved: Vec<crate::drafts::Saved>) {
+        let items = saved.into_iter().map(|s| {
+            let mut item = Pending::new(s.text, s.files, false);
+            if !s.key.is_empty() {
+                item.key = s.key;
+            }
+            item.held = s.held;
+            item
+        });
+        let at = usize::from(self.sending);
+        self.items.splice(at..at, items);
     }
     /// Make this one the next to go.
     pub fn promote(&mut self, index: usize) {

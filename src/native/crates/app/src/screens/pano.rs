@@ -490,6 +490,16 @@ fn upload_files(paths: Vec<Upload>, max: u64, total: u64) -> Result<Vec<r::PanoU
         let filename = entry.name();
         let path = match entry {
             Upload::File(path) => path,
+            Upload::Stored { mime, data, .. } => {
+                left = left.checked_sub(data.len() as u64).ok_or(Error::TooLarge)?;
+                out.push(r::PanoUpload {
+                    filename: Some(filename),
+                    data: Some(data.to_string()),
+                    mime_type: Some(mime),
+                    ..Default::default()
+                });
+                continue;
+            }
             Upload::Pasted(image) => {
                 if image.bytes.len() as u64 > max.min(left) {
                     return Err(Error::TooLarge);

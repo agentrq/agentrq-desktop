@@ -190,6 +190,13 @@ pub struct Message {
 pub enum Upload {
     File(std::path::PathBuf),
     Pasted(std::sync::Arc<gpui::Image>),
+    /// A file of a message queued before a restart, as it was stored.
+    Stored {
+        name: String,
+        mime: String,
+        /// Base64.
+        data: std::sync::Arc<str>,
+    },
 }
 impl Upload {
     pub fn from_clipboard(entries: &[gpui::ClipboardEntry]) -> Vec<Self> {
@@ -211,6 +218,7 @@ impl Upload {
         match self {
             Self::File(p) => p.file_name().unwrap_or_default().to_string_lossy().into(),
             Self::Pasted(img) => format!("image-{}.{}", img.id, img.format.extension()),
+            Self::Stored { name, .. } => name.clone(),
         }
     }
 }

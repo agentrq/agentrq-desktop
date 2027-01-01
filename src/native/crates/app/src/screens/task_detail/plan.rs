@@ -62,18 +62,30 @@ impl Desktop {
             }
             let message = quote(step, value);
             thread.chat.comment = None;
-            self.send_comment(key, message, cx);
+            self.dispatch_reply(key, message, vec![], cx);
         } else {
             thread.chat.comment = None;
         }
         cx.notify();
     }
 
-    fn send_comment(&mut self, key: &Key, text: String, cx: &mut Context<Self>) {
-        self.flush_comment(key);
+    /// A message on its way out: queued while the agent works, otherwise held
+    /// for the workspace's send delay. Replies, reactions and plan comments
+    /// all go through here.
+    pub(crate) fn dispatch_reply(
+        &mut self,
+        key: &Key,
+        text: String,
+        files: Vec<Upload>,
+        cx: &mut Context<Self>,
+    ) {
+        self.flush_delayed(key);
         let seconds = self.board.space(&key.space).map_or(0, |s| s.send_delay);
-        if seconds == 0 || self.threads[key].chat.queue.working {
-            self.enqueue(key, text, vec![]);
+        let Some(queue) = self.threads.get(key).map(|t| &t.chat.queue) else {
+            return;
+        };
+        if seconds == 0 || queue.working || queue.items.iter().any(|p| !p.held) {
+            self.enqueue(key, text, files);
             return;
         }
         let k = key.clone();
@@ -83,17 +95,14 @@ impl Desktop {
                     .timer(std::time::Duration::from_secs(1))
                     .await;
                 let ticking = app.update(cx, |d, cx| {
-                    let Some(held) = d
-                        .threads
-                        .get_mut(&k)
-                        .and_then(|t| t.chat.delayed_comment.as_mut())
+                    let Some(held) = d.threads.get_mut(&k).and_then(|t| t.chat.delayed.as_mut())
                     else {
                         return false;
                     };
                     held.seconds -= 1;
                     cx.notify();
                     if held.seconds == 0 {
-                        d.flush_comment(&k);
+                        d.flush_delayed(&k);
                         return false;
                     }
                     true
@@ -103,21 +112,22 @@ impl Desktop {
                 }
             }
         });
-        self.threads.get_mut(key).unwrap().chat.delayed_comment =
-            Some(crate::conversation::DelayedComment {
-                text,
-                seconds,
-                _timer: timer,
-            });
+        self.threads.get_mut(key).unwrap().chat.delayed = Some(crate::conversation::Delayed {
+            text,
+            files,
+            seconds,
+            _timer: timer,
+        });
+        self.keep_queue(key);
     }
 
-    pub(crate) fn flush_comment(&mut self, key: &Key) {
+    pub(crate) fn flush_delayed(&mut self, key: &Key) {
         if let Some(held) = self
             .threads
             .get_mut(key)
-            .and_then(|t| t.chat.delayed_comment.take())
+            .and_then(|t| t.chat.delayed.take())
         {
-            self.enqueue(key, held.text, vec![]);
+            self.enqueue(key, held.text, held.files);
             // Asked for while the agent could take it, it goes as the web
             // sends it: the server keeps it for an agent gone since.
             if !self.board.replies(key, false).can_send {
@@ -126,12 +136,12 @@ impl Desktop {
         }
     }
 
-    fn take_back_comment(&mut self, key: &Key, cx: &mut Context<Self>) {
+    fn take_back(&mut self, key: &Key, cx: &mut Context<Self>) {
         let Some(t) = self.threads.get_mut(key) else {
             return;
         };
         if let Some(editor) = &t.editor
-            && let Some(held) = t.chat.delayed_comment.take()
+            && let Some(held) = t.chat.delayed.take()
         {
             let mut text = editor.read(cx).value().to_owned();
             if !text.is_empty() {
@@ -142,13 +152,20 @@ impl Desktop {
             // Setting a value tells nobody, so the draft is written here.
             self.connection.drafts.write(key, &text);
             t.empty = false;
+            t.uploads.extend(held.files);
+            let names = t.uploads.iter().map(Upload::name).collect();
+            editor.update(cx, |e, cx| {
+                e.attachments = names;
+                cx.notify()
+            });
         }
+        self.keep_queue(key);
     }
 
     pub(super) fn countdown(
         &self,
         key: &Key,
-        held: &crate::conversation::DelayedComment,
+        held: &crate::conversation::Delayed,
         p: Palette,
         cx: &Context<Self>,
     ) -> Div {
@@ -172,6 +189,7 @@ impl Desktop {
                         ),
                 )
                 .child(text(held.text.clone(), 13., 21.125, p.button))
+                .children(held.files.iter().map(|f| text(f.name(), 11., 16., p.quiet)))
                 .child(
                     row()
                         .mt(px(6.))
@@ -182,7 +200,7 @@ impl Desktop {
                         .justify_end()
                         .child(
                             button("cancel-delay", "Cancel", p, cx, move |d, _, cx| {
-                                d.take_back_comment(&k, cx)
+                                d.take_back(&k, cx)
                             })
                             .px(px(10.))
                             .py(px(4.))
@@ -199,7 +217,7 @@ impl Desktop {
                         )
                         .child(
                             button("send-delay", "Send Now", p, cx, move |d, _, _| {
-                                d.flush_comment(&send)
+                                d.flush_delayed(&send)
                             })
                             .px(px(10.))
                             .py(px(4.))
@@ -536,11 +554,11 @@ fn plan_countdown_delivers_once_to_its_original_task(cx: &mut gpui::TestAppConte
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
         app.update(cx, |d, cx| {
-            d.send_comment(&key, "immediate".into(), cx);
+            d.dispatch_reply(&key, "immediate".into(), vec![], cx);
             assert_eq!(d.threads[&key].messages.last().unwrap().text, "immediate");
             d.board.spaces[0].send_delay = 2;
-            d.send_comment(&key, "first".into(), cx);
-            d.send_comment(&key, "second".into(), cx);
+            d.dispatch_reply(&key, "first".into(), vec![], cx);
+            d.dispatch_reply(&key, "second".into(), vec![], cx);
             assert_eq!(d.threads[&key].messages.last().unwrap().text, "first");
         });
         w.draw(cx).clear(cx);
@@ -556,7 +574,7 @@ fn plan_countdown_delivers_once_to_its_original_task(cx: &mut gpui::TestAppConte
         assert_eq!(
             app.read(cx).threads[&key]
                 .chat
-                .delayed_comment
+                .delayed
                 .as_ref()
                 .unwrap()
                 .seconds,
@@ -566,21 +584,21 @@ fn plan_countdown_delivers_once_to_its_original_task(cx: &mut gpui::TestAppConte
     tick(cx);
     cx.update(|_, cx| {
         app.update(cx, |d, cx| {
-            assert!(d.threads[&key].chat.delayed_comment.is_none());
+            assert!(d.threads[&key].chat.delayed.is_none());
             assert_eq!(d.threads[&key].messages.last().unwrap().text, "second");
-            d.send_comment(&key, "take back".into(), cx);
-            d.take_back_comment(&key, cx);
+            d.dispatch_reply(&key, "take back".into(), vec![], cx);
+            d.take_back(&key, cx);
             assert_eq!(
                 d.threads[&key].editor.as_ref().unwrap().read(cx).value(),
                 "take back"
             );
-            d.send_comment(&key, "more".into(), cx);
-            d.take_back_comment(&key, cx);
+            d.dispatch_reply(&key, "more".into(), vec![], cx);
+            d.take_back(&key, cx);
             assert_eq!(
                 d.threads[&key].editor.as_ref().unwrap().read(cx).value(),
                 "take back\n\nmore"
             );
-            d.send_comment(&key, "old task".into(), cx);
+            d.dispatch_reply(&key, "old task".into(), vec![], cx);
             d.visit("/tasks/active/w3/t3".into());
             assert_eq!(d.threads[&key].messages.last().unwrap().text, "old task");
         })
@@ -597,13 +615,44 @@ fn plan_countdown_delivers_once_to_its_original_task(cx: &mut gpui::TestAppConte
                     .count(),
                 1
             );
-            assert!(d.threads[&key].chat.delayed_comment.is_none());
+            assert!(d.threads[&key].chat.delayed.is_none());
             d.visit(path.into());
-            d.send_comment(&key, "mid turn".into(), cx);
+            d.dispatch_reply(&key, "mid turn".into(), vec![], cx);
             d.threads.get_mut(&key).unwrap().chat.queue.working = true;
-            d.flush_comment(&key);
+            d.flush_delayed(&key);
             assert_eq!(d.threads[&key].chat.queue.items[0].text, "mid turn");
-            assert!(d.threads[&key].chat.delayed_comment.is_none());
+            assert!(d.threads[&key].chat.delayed.is_none());
         })
+    });
+}
+
+#[gpui::test]
+fn the_composer_and_reactions_wait_out_the_send_delay(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, cx| {
+            d.board.spaces[0].send_delay = 5;
+            let before = d.threads[&key].messages.len();
+            let editor = d.threads[&key].editor.clone().unwrap();
+            editor.update(cx, |e, cx| e.set_value("with a file", cx));
+            d.add_files(&key, vec![Upload::File("/tmp/notes.txt".into())], cx);
+            d.send(&key, cx);
+            let held = d.threads[&key].chat.delayed.as_ref().unwrap();
+            assert_eq!((&*held.text, held.files.len()), ("with a file", 1));
+            assert_eq!(d.threads[&key].messages.len(), before);
+            assert!(editor.read(cx).value().is_empty());
+            assert!(d.threads[&key].uploads.is_empty());
+            d.take_back(&key, cx);
+            assert_eq!(editor.read(cx).value(), "with a file");
+            assert_eq!(editor.read(cx).attachments, ["notes.txt"]);
+            assert_eq!(d.threads[&key].uploads.len(), 1);
+            d.queue_reply(&key, "👍".into(), vec![], cx);
+            assert_eq!(d.threads[&key].chat.delayed.as_ref().unwrap().text, "👍");
+            assert_eq!(d.threads[&key].messages.len(), before);
+        });
+        w.draw(cx).clear(cx);
     });
 }

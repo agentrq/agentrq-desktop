@@ -179,7 +179,7 @@ fn bar_title(
 }
 
 const SMILE: &str = r#"<g stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/></g>"#;
-use crate::conversation::Chat;
+use crate::{conversation::Chat, drafts::Saved};
 use content::{Action, View, activity::Decision, card::Interaction};
 use ui::editor::{Editor, EditorEvent, Mode};
 const CHAT: &str = r#"<path stroke-width="2.2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8-1.06 0-2.077-.163-3.02-.463L3 21l1.51-4.532A7.965 7.965 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/>"#;
@@ -2266,8 +2266,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         if !self.connection.offline && self.board.replies(key, false).can_send {
-            self.flush_comment(key);
-            self.enqueue(key, text, files);
+            self.dispatch_reply(key, text, files, cx);
             cx.notify();
         }
     }
@@ -2293,13 +2292,37 @@ impl Desktop {
             if ahead.iter().all(|p| p.held) {
                 self.drain_reply(key);
             }
+            self.keep_queue(key);
         }
+    }
+    /// Write down what has still to reach the server, so that it outlives the
+    /// app. A message counting down is kept behind the queue.
+    pub(crate) fn keep_queue(&self, key: &Key) {
+        let Some(t) = self.threads.get(key) else {
+            return;
+        };
+        let queued = t.chat.queue.items.iter().map(|p| Saved {
+            key: p.key.clone(),
+            text: p.text.clone(),
+            files: p.files.clone(),
+            held: p.held,
+        });
+        let delayed = t.chat.delayed.iter().map(|d| Saved {
+            key: String::new(),
+            text: d.text.clone(),
+            files: d.files.clone(),
+            held: false,
+        });
+        self.connection
+            .drafts
+            .write_queue(key, queued.chain(delayed).collect());
     }
     /// Stop the agent's turn, keeping back what was queued for it.
     pub(super) fn stop_turn(&mut self, key: &Key) {
         if let Some(t) = self.threads.get_mut(key) {
             t.chat.queue.hold();
         }
+        self.keep_queue(key);
         self.dispatch(Command::Change(key.clone(), Change::Stop))
     }
     pub(super) fn drain_reply(&mut self, key: &Key) {
@@ -2348,7 +2371,7 @@ impl Desktop {
                     ),
             );
         }
-        if let Some(comment) = &self.threads[key].chat.delayed_comment {
+        if let Some(comment) = &self.threads[key].chat.delayed {
             area = area.child(self.countdown(key, comment, p, cx));
         }
         if q.items.is_empty() {
@@ -2450,12 +2473,14 @@ impl Desktop {
                                     _ => {
                                         q.promote(i);
                                         if q.working {
+                                            t.keep_queue(&k);
                                             // Not a Stop: that would hold it back.
                                             t.dispatch(Command::Change(k.clone(), Change::EndTurn));
                                             return;
                                         }
                                     }
                                 }
+                                t.keep_queue(&k);
                                 t.drain_reply(&k);
                             },
                         )
@@ -2496,9 +2521,14 @@ impl Desktop {
         if thread.staged.is_none() && text.trim().is_empty() && thread.uploads.is_empty() {
             return;
         }
+        let delayed = self
+            .board
+            .space(&key.space)
+            .is_some_and(|s| s.send_delay > 0);
         if thread.staged.is_none()
-            && (thread.chat.queue.working
-                || thread.chat.delayed_comment.is_some()
+            && (delayed
+                || thread.chat.queue.working
+                || thread.chat.delayed.is_some()
                 || !thread.chat.queue.items.is_empty())
         {
             let files = std::mem::take(&mut thread.uploads);

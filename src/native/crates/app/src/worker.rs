@@ -1495,7 +1495,7 @@ pub fn preview(name: &str, bytes: &[u8]) -> Preview {
 pub(crate) fn uploads(paths: Vec<PathBuf>) -> Result<Vec<r::Attachment>> {
     encode_files(paths.into_iter().map(Upload::File).collect())
 }
-fn encode_files(paths: Vec<Upload>) -> Result<Vec<r::Attachment>> {
+pub(crate) fn encode_files(paths: Vec<Upload>) -> Result<Vec<r::Attachment>> {
     let mut remaining = 32 * 1024 * 1024_u64;
     paths
         .into_iter()
@@ -1503,6 +1503,21 @@ fn encode_files(paths: Vec<Upload>) -> Result<Vec<r::Attachment>> {
         .map(|(i, path)| {
             let filename = path.name();
             let (bytes, mime, size) = match path {
+                Upload::Stored { mime, data, .. } => {
+                    // Four characters of base64 hold three bytes.
+                    let size = data.len() / 4 * 3;
+                    if size as u64 > remaining {
+                        return Err(Error::TooLarge);
+                    }
+                    return Ok(r::Attachment {
+                        id: Some(format!("file{i}")),
+                        filename: Some(filename),
+                        mime_type: Some(mime),
+                        data: Some(data.to_string()),
+                        ..Default::default()
+                    })
+                    .inspect(|_| remaining -= size as u64);
+                }
                 Upload::Pasted(image) => {
                     if image.bytes.len() as u64 > remaining {
                         return Err(Error::TooLarge);

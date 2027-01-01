@@ -4,14 +4,95 @@
 
 //! The disk writer is independent of the live connection. It drains on profile
 //! changes, so an expired session or a slow upload cannot lose the last edit.
-use crate::{model::Key, worker::Update};
+//! Messages not yet on the server are kept the same way, in the shape the web
+//! app stores them, which is also the one brought over from earlier releases.
+use crate::{
+    model::{Key, Upload},
+    worker::{self, Update},
+};
 use client::{api::Result, local::Local, routes::AuthenticatedUser, session::Session};
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::mpsc, thread};
+
+/// A message still to reach the server, as it is kept across restarts.
+pub struct Saved {
+    /// Names the message to the server; empty for one never queued.
+    pub key: String,
+    pub text: String,
+    pub files: Vec<Upload>,
+    /// Kept back until its own Send Now.
+    pub held: bool,
+}
+
+impl Saved {
+    fn value(self) -> Value {
+        let atts: Vec<Value> = self
+            .files
+            .into_iter()
+            .map(|file| {
+                let name = file.name();
+                let path = match &file {
+                    Upload::File(path) => Some(path.clone()),
+                    _ => None,
+                };
+                match worker::encode_files(vec![file]) {
+                    Ok(mut read) => {
+                        let read = read.remove(0);
+                        json!({"filename": name, "mimeType": read.mime_type, "data": read.data})
+                    }
+                    // One that cannot be read now is looked for again at send.
+                    Err(_) => json!({"filename": name, "path": path}),
+                }
+            })
+            .collect();
+        // Earlier releases know only `refused`, so a held one is both.
+        json!({"key": self.key, "text": self.text, "atts": atts,
+            "held": self.held, "refused": self.held})
+    }
+
+    pub(crate) fn read(value: &Value) -> Option<Self> {
+        let text = value["text"].as_str()?.to_owned();
+        let files = value["atts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|att| {
+                let name = att["filename"].as_str().unwrap_or("file").to_owned();
+                match att["data"].as_str() {
+                    Some(data) => Some(Upload::Stored {
+                        name,
+                        mime: att["mimeType"]
+                            .as_str()
+                            .unwrap_or("application/octet-stream")
+                            .to_owned(),
+                        data: data.into(),
+                    }),
+                    None => att["path"].as_str().map(|path| Upload::File(path.into())),
+                }
+            })
+            .collect();
+        Some(Self {
+            key: value["key"].as_str().unwrap_or_default().to_owned(),
+            text,
+            files,
+            // The web names the Stop that held one, so any text counts.
+            held: value["held"] == true
+                || value["held"].as_str().is_some_and(|s| !s.is_empty())
+                || value["refused"] == true,
+        })
+    }
+}
+
+enum Write {
+    Draft(String, String),
+    Queue(String, Vec<Saved>),
+}
 
 #[derive(Default)]
 pub struct Drafts {
     initial: BTreeMap<String, String>,
-    writer: Option<mpsc::Sender<(String, String)>>,
+    queues: BTreeMap<String, Vec<Value>>,
+    writer: Option<mpsc::Sender<Write>>,
     join: Option<thread::JoinHandle<()>>,
 }
 impl Drop for Drafts {
@@ -50,14 +131,25 @@ impl Drafts {
     }
     pub(crate) fn start(mut local: Local, events: async_channel::Sender<Update>) -> Self {
         let initial = local.settings.drafts.clone();
-        let (writer, rx) = mpsc::channel::<(String, String)>();
+        let queues = local.settings.queues.clone();
+        let (writer, rx) = mpsc::channel::<Write>();
         let join = thread::spawn(move || {
             while let Ok(first) = rx.recv() {
-                for (id, value) in std::iter::once(first).chain(rx.try_iter()) {
-                    if value.is_empty() {
-                        local.settings.drafts.remove(&id);
-                    } else {
-                        local.settings.drafts.insert(id, value);
+                for write in std::iter::once(first).chain(rx.try_iter()) {
+                    match write {
+                        Write::Draft(id, value) if value.is_empty() => {
+                            local.settings.drafts.remove(&id);
+                        }
+                        Write::Draft(id, value) => {
+                            local.settings.drafts.insert(id, value);
+                        }
+                        Write::Queue(id, items) if items.is_empty() => {
+                            local.settings.queues.remove(&id);
+                        }
+                        Write::Queue(id, items) => {
+                            let items = items.into_iter().map(Saved::value).collect();
+                            local.settings.queues.insert(id, items);
+                        }
                     }
                 }
                 if let Err(error) = local.save() {
@@ -68,6 +160,7 @@ impl Drafts {
         });
         Self {
             initial,
+            queues,
             writer: Some(writer),
             join: Some(join),
         }
@@ -77,7 +170,21 @@ impl Drafts {
     }
     pub fn write(&self, k: &Key, value: &str) {
         if let Some(writer) = &self.writer {
-            let _ = writer.send((format!("{}:{}", k.space, k.id), value.into()));
+            let _ = writer.send(Write::Draft(format!("{}:{}", k.space, k.id), value.into()));
+        }
+    }
+    /// What was still queued for a task when the app last ran, once.
+    pub fn take_queue(&mut self, k: &Key) -> Vec<Saved> {
+        self.queues
+            .remove(&format!("{}:{}", k.space, k.id))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Saved::read)
+            .collect()
+    }
+    pub fn write_queue(&self, k: &Key, items: Vec<Saved>) {
+        if let Some(writer) = &self.writer {
+            let _ = writer.send(Write::Queue(format!("{}:{}", k.space, k.id), items));
         }
     }
 }
@@ -113,5 +220,59 @@ fn restart_isolates_drafts_and_clears_only_acknowledged_task() {
     assert!(drafts.take(&a).is_none());
     assert_eq!(drafts.take(&b).as_deref(), Some("keep"));
     drop(drafts);
+    std::fs::remove_dir_all(root).unwrap();
+}
+#[test]
+fn queued_messages_outlive_the_app_with_their_files() {
+    let root = std::env::temp_dir().join(format!("queues-{}", getrandom::u64().unwrap()));
+    let (tx, _rx) = async_channel::unbounded();
+    let local = || Local::open(&root, "p", "https://test.invalid", "user", "").unwrap();
+    let open = || Drafts::start(local(), tx.clone());
+    let key = Key {
+        space: "w".into(),
+        id: "task".into(),
+    };
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("notes.txt");
+    std::fs::write(&file, "abc").unwrap();
+    let saved = |text: &str, files, held| Saved {
+        key: format!("key-{text}"),
+        text: text.into(),
+        files,
+        held,
+    };
+    open().write_queue(
+        &key,
+        vec![
+            saved("one", vec![Upload::File(file.clone())], false),
+            saved("two", vec![Upload::File(root.join("gone"))], true),
+        ],
+    );
+    std::fs::remove_file(&file).unwrap();
+    let mut drafts = open();
+    let items = drafts.take_queue(&key);
+    assert!(drafts.take_queue(&key).is_empty());
+    assert_eq!(
+        items.iter().map(|i| (&*i.text, i.held)).collect::<Vec<_>>(),
+        [("one", false), ("two", true)]
+    );
+    assert_eq!(items[0].key, "key-one");
+    // The bytes were kept, so the file may move meanwhile.
+    let sent = worker::encode_files(items[0].files.clone()).unwrap();
+    assert_eq!(sent[0].filename.as_deref(), Some("notes.txt"));
+    assert_eq!(sent[0].mime_type.as_deref(), Some("text/plain"));
+    assert_eq!(sent[0].data.as_deref(), Some("YWJj"));
+    assert!(matches!(&items[1].files[..], [Upload::File(_)]));
+    drafts.write_queue(&key, vec![]);
+    drop(drafts);
+    assert!(local().settings.queues.is_empty());
+    // One held by a Stop of the web's, and one it was refused.
+    for value in [
+        json!({"text": "a", "held": "token"}),
+        json!({"text": "a", "refused": true}),
+    ] {
+        assert!(Saved::read(&value).unwrap().held);
+    }
+    assert!(Saved::read(&json!({"id": 1})).is_none());
     std::fs::remove_dir_all(root).unwrap();
 }
