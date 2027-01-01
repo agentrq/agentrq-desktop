@@ -260,7 +260,10 @@ fn board_expand_keeps_the_conversation(cx: &mut TestAppContext) {
         w.draw(cx).clear(cx);
         app.read(cx).threads[&k].editor.clone().unwrap()
     });
-    cx.simulate_click(gpui::point(px(634.), px(50.)), Default::default());
+    let expand = cx.debug_bounds("Open full task").unwrap();
+    let panel = cx.debug_bounds("Side panel").unwrap();
+    assert!(expand.right() <= panel.left());
+    cx.simulate_click(expand.center(), Default::default());
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
         let d = app.read(cx);

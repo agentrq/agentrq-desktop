@@ -1613,7 +1613,11 @@ fn code_and_table_headers_follow_the_paper_surface() {
     for paper in PAPERS {
         let colors = paper.markdown_palette(dark);
         assert_eq!(colors.ink, paper.body);
-        assert_eq!(colors.hover, light.hover);
+        assert_eq!(colors.hover, paper.bg);
+        assert_eq!(colors.line, paper.bg);
+        let day = paper.markdown_palette(light);
+        assert_eq!(day.hover, ui::motion::tint(paper.bg, 0x18181b, 0.03));
+        assert_eq!(day.line, ui::motion::tint(paper.bg, 0x18181b, 0.08));
         assert_eq!(colors.quiet, light.quiet);
     }
     let comment = Paper {
@@ -1621,5 +1625,5 @@ fn code_and_table_headers_follow_the_paper_surface() {
         body: dark.button,
         ..PAPERS[0]
     };
-    assert_eq!(comment.markdown_palette(dark).hover, dark.hover);
+    assert_eq!(comment.markdown_palette(dark).hover, dark.stage);
 }
