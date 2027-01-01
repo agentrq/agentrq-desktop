@@ -5,6 +5,9 @@
 //! Actions are bound to the workspace that opened the menu, even when the
 //! row's ordinary link points at a task or at another workspace.
 use super::*;
+#[path = "workspace_menu/batch.rs"]
+mod batch;
+pub(super) use batch::Batch;
 use client::{
     api::{Api, Error, Result},
     routes as r,
@@ -196,6 +199,7 @@ enum Action {
     Terminal,
     Start,
     Merge,
+    MergeForks,
 }
 
 struct Item {
@@ -232,6 +236,7 @@ pub(super) struct State {
     count: Option<i64>,
     delete: bool,
     busy: bool,
+    forks: Vec<batch::Fork>,
     field: Option<Entity<Editor>>,
 }
 
@@ -251,7 +256,16 @@ impl State {
             return vec![];
         };
         if space.parent.is_empty() {
-            return vec![Item::new(Fork, "Fork workspace")];
+            let mut items = vec![Item::new(Fork, "Fork workspace")];
+            if board.spaces.iter().any(|s| s.parent == space.id) {
+                let mut merge = Item::new(MergeForks, "Merge forks");
+                if !board.spaces.iter().any(|s| batch::inactive(s, &space.id)) {
+                    merge.disabled = true;
+                    merge.detail = "Every fork is online or has unfinished tasks".into();
+                }
+                items.push(merge);
+            }
+            return items;
         }
         let agent = if self.session.is_some() || space.connected {
             let mut item = Item::new(Terminal, "Open terminal");
@@ -445,6 +459,11 @@ impl Desktop {
                 menu.field = Some(field);
                 self.popup = Some(Popup::Fork);
             }
+            Action::MergeForks => {
+                menu.forks = batch::candidates(&self.board, space);
+                menu.name = space.name.clone();
+                self.popup = Some(Popup::Merge);
+            }
             Action::Merge => {
                 menu.parent_name = parent_name(space, &self.board);
                 menu.directory = space.directory.clone();
@@ -457,7 +476,12 @@ impl Desktop {
 
     fn confirm_workspace(&mut self, cx: &mut Context<Self>) {
         let m = &mut self.workspace_menu;
-        if m.busy || m.loading {
+        if m.busy || m.loading || self.merge_batch.is_some() {
+            return;
+        }
+        if self.demo && matches!(self.popup, Some(Popup::Fork | Popup::Merge)) {
+            self.popup = None;
+            self.toast = Some("Sign in to change workspaces.".into());
             return;
         }
         let request = match self.popup {
@@ -469,14 +493,10 @@ impl Desktop {
                 }
                 Request::Fork(name)
             }
+            Some(Popup::Merge) if !m.forks.is_empty() => return self.start_batch(cx),
             Some(Popup::Merge) => Request::Merge(m.delete && !m.directory.is_empty()),
             _ => return,
         };
-        if self.demo {
-            self.popup = None;
-            self.toast = Some("Sign in to change workspaces.".into());
-            return;
-        }
         m.busy = true;
         self.request_workspace(request)
     }
@@ -657,7 +677,14 @@ impl Desktop {
         let state = &self.workspace_menu;
         let items = state.items(&self.board);
         let viewport = w.viewport_size();
-        let width = px(if items.len() > 1 { 280. } else { 160. }).min(viewport.width - px(16.));
+        let width = px(if items.len() > 2 {
+            280.
+        } else if items.iter().any(|i| !i.detail.is_empty()) {
+            244.
+        } else {
+            160.
+        })
+        .min(viewport.width - px(16.));
         let height = px(10.
             + items
                 .iter()
@@ -677,7 +704,7 @@ impl Desktop {
             .border_color(rgb(line))
             .rounded(px(8.))
             .pt(px(4.))
-            .pb(px(5.))
+            .pb(px(4.))
             .w(width)
             .max_h(viewport.height - px(16.))
             .overflow_y_scroll()
@@ -690,7 +717,7 @@ impl Desktop {
             let action = item.action;
             let label = item.label;
             let detail = item.detail.clone();
-            let mut entry = column()
+            let entry = column()
                 .id(format!("workspace-{action:?}"))
                 .role(Role::MenuItem)
                 .aria_label(label.clone())
@@ -701,7 +728,10 @@ impl Desktop {
                 .text_size(px(11.))
                 .line_height(px(16.5))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(label);
+                .child(label.clone());
+            #[cfg(test)]
+            let entry = ui::rows::watch_target(entry, label);
+            let mut entry = entry;
             if !detail.is_empty() {
                 entry = entry.aria_description(detail.clone()).child(
                     text(detail, 10., 15., p.quiet)
@@ -760,7 +790,10 @@ impl Desktop {
         let m = &self.workspace_menu;
         let narrow = w.viewport_size().width < px(640.);
         let fork = self.popup == Some(Popup::Fork);
-        let title = if fork {
+        let batch = !m.forks.is_empty();
+        let title = if batch {
+            format!("Merge forks into {}", m.name)
+        } else if fork {
             "Fork workspace".to_owned()
         } else {
             format!("Merge into {}", m.parent_name)
@@ -779,7 +812,8 @@ impl Desktop {
         )
         .icon(icon(&mark, 20., color));
         let mut body = column().min_w_0();
-        let mut disabled = m.busy || m.loading;
+        let busy = m.busy || self.merge_batch.is_some();
+        let mut disabled = busy || m.loading;
         if let Some(field) = &m.field {
             disabled |= sidebar::sidebar_name(field.read(cx).value()).is_empty();
             let intro = "A workspace of its own, with its own queue and agent. Settings, memory and skills stay ";
@@ -806,17 +840,59 @@ impl Desktop {
                 )
                 .child(field.clone());
         } else {
-            body = body.child(m.message());
-            if !m.directory.is_empty() {
-                let label = "Delete the fork's folder on the machine";
+            let folder = if batch {
+                let mut list = column()
+                    .id("merge-forks-list")
+                    .max_h(px(160.))
+                    .overflow_y_scroll()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(if self.dark { 0x3f3f46 } else { 0xe5e7eb }))
+                    .mt(px(16.));
+                for (i, fork) in m.forks.iter().enumerate() {
+                    list = list.child(
+                        text(fork.label.clone(), 13., 19.5, color)
+                            .id(("merge-fork", i))
+                            .flex_none()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .px(px(12.))
+                            .py(px(6.))
+                            .when(i > 0, |d| {
+                                d.border_t_1().border_color(rgb(if self.dark {
+                                    0x27272a
+                                } else {
+                                    0xf3f4f6
+                                }))
+                            })
+                            .tooltip(ui::tooltip::title(fork.name.clone())),
+                    );
+                }
+                body = body.child(div().child(m.batch_message())).child(list);
+                m.forks.iter().any(|f| f.folder)
+            } else {
+                body = body.child(m.message());
+                !m.directory.is_empty()
+            };
+            if folder {
+                let label = if batch {
+                    "Delete the forks' folders on the machine"
+                } else {
+                    "Delete the fork's folder on the machine"
+                };
                 body = body.child(
                     button("delete-folder", label, p, cx, |this, _, _| {
                         let m = &mut this.workspace_menu;
-                        if !m.busy {
+                        if !m.busy && this.merge_batch.is_none() {
                             m.delete = !m.delete
                         }
                     })
                     .role(Role::CheckBox)
+                    .when(busy, |d| {
+                        d.tab_stop(false)
+                            .a11y_synthetic_children(ui::rows::disabled)
+                            .cursor_default()
+                    })
                     .aria_toggled(if m.delete {
                         gpui::Toggled::True
                     } else {
@@ -841,11 +917,16 @@ impl Desktop {
                                 ))
                             }),
                     )
-                    .child(text(label, 13., 18., color).font_weight(FontWeight::SEMIBOLD)),
+                    .child(
+                        text(label, 13., 17.875, color)
+                            .min_w_0()
+                            .whitespace_normal()
+                            .font_weight(FontWeight::SEMIBOLD),
+                    ),
                 );
             }
         }
-        let confirm = match (fork, m.busy) {
+        let confirm = match (fork, busy) {
             (true, false) => "Fork",
             (true, true) => "Forking…",
             (false, false) => "Merge",
@@ -923,7 +1004,7 @@ mod tests {
         let mut m = State::default();
         assert!(m.items(&board).is_empty());
         m.id = "w0".into();
-        assert_eq!(m.items(&board).len(), 1);
+        assert_eq!(m.items(&board).len(), 2);
         assert_eq!(m.items(&board)[0].label, "Fork workspace");
         m.id = "w2".into();
         m.loading = true;

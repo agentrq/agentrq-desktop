@@ -239,7 +239,7 @@ impl Desktop {
             card = card.child(self.profile_list(p, cx))
         }
         card=card.child(text("Point this at the AgentRQ server you run — on this machine, your network, or a hosted instance. If it has regions, you choose yours when you sign in.",12.,19.5,p.quiet).mt(px(24.)).text_center())
-      .child(row().justify_between().border_t_1().border_color(rgb(p.line)).pt(px(24.)).mt(px(32.)).child(text("Desktop",11.,16.,p.quiet)).child(text("© 2026 AgentRQ",11.,16.,p.muted)));
+      .child(row().justify_between().border_t_1().border_color(rgb(p.line)).pt(px(24.)).mt(px(32.)).child(text("Desktop",11.,16.,p.quiet)).child(text("© 2027 AgentRQ",11.,16.,p.muted)));
         column().size_full().child(
             ui::scale::scroll(
                 column().id("connect-scroll"),

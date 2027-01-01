@@ -4,6 +4,8 @@
 
 use super::*;
 
+#[path = "choices/merge_forks.rs"]
+mod merge_forks;
 #[path = "choices/settings.rs"]
 mod settings;
 #[path = "choices/tasks.rs"]

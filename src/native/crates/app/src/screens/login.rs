@@ -947,7 +947,7 @@ impl Desktop {
                 .child(Style::Footer.text("Change server", p)),
             );
         }
-        form = form.child(footer.child(div().opacity(0.4).child("© 2026 AgentRQ")));
+        form = form.child(footer.child(div().opacity(0.4).child("© 2027 AgentRQ")));
         let background = if dark {
             0x09090b
         } else if wide {

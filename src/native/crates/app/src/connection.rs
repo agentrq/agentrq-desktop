@@ -251,7 +251,7 @@ impl Desktop {
                 }
             }
             Update::Banners(banners) => self.banners = banners,
-            Update::Workspace(serial, reply) => self.workspace_reply(serial, reply),
+            Update::Workspace(serial, reply) => self.receive_workspace(serial, reply, cx),
             Update::Profiles(url, profiles, locked) => {
                 if self
                     .connection
@@ -473,6 +473,7 @@ impl Desktop {
                 self.list_rows.clear();
                 self.archive = Default::default();
                 self.workspace_writes.clear();
+                self.merge_batch = None;
                 self.history = History::default();
                 if self.connection.invitation_origin.is_none()
                     || router::resolve(&self.path).main != "AV001"

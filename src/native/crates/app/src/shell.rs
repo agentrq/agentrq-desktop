@@ -129,6 +129,7 @@ pub struct Desktop {
     lists: HashMap<String, gpui::ListState>,
     list_rows: HashMap<String, ListRows>,
     /// Fork and merge requests not yet answered, with the name to tell of.
+    merge_batch: Option<workspace_menu::Batch>,
     workspace_writes: HashMap<u64, String>,
     sections: ui::virtual_list::Sections,
     dark: bool,
@@ -525,6 +526,7 @@ impl Desktop {
             scrolls: HashMap::new(),
             lists: HashMap::new(),
             list_rows: HashMap::new(),
+            merge_batch: None,
             workspace_writes: HashMap::new(),
             sections: Default::default(),
             dark,

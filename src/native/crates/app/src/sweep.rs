@@ -124,6 +124,25 @@ impl Data {
                 json!({"models":[{"id":"fast","name":"Swift"},{"id":"deep","name":"Thorough"}],
                        "modes":[{"id":"read","name":"Inspect"},{"id":"write","name":"Implement"}]})
             }
+            "workspaces/f2/merge" if state == Choices => {
+                return reply(
+                    "422 Unprocessable Entity",
+                    &[],
+                    r#"{"error":{"message":"Still working"}}"#,
+                );
+            }
+            "workspaces/f1/merge" | "workspaces/f10/merge" if state == Choices => {
+                if path == "workspaces/f1/merge"
+                    && serde_json::from_slice::<Value>(&req.body).unwrap()["deleteFolder"] == true
+                {
+                    return reply(
+                        "409 Conflict",
+                        &[],
+                        r#"{"error":{"message":"Folder busy"}}"#,
+                    );
+                }
+                json!({"parentId":"w1","movedTasks":1})
+            }
             "workspaces/w1/forks" if state == Choices && req.method == "POST" => {
                 json!({"workspace":{"id":"branch","name":"Review","forkOfId":"w1"}})
             }
@@ -719,6 +738,10 @@ type Commands = async_channel::Receiver<Command>;
 impl Harness {
     fn pump(&self, app: &Entity<Desktop>, cx: &mut VisualTestContext, rx: &Commands) {
         while let Ok(cmd) = rx.try_recv() {
+            if matches!(cmd, Command::ReloadWorkspaces) {
+                deliver(app, cx, Update::Board(self.board().unwrap()));
+                continue;
+            }
             let api = &self.api;
             let mut detail_read = None;
             let update = self.rt.block_on(async {

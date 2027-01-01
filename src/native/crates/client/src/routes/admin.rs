@@ -161,6 +161,8 @@ record!(AdminMailing {
     unsure: i64,
 });
 record!(AdminMailingPreview {
+    name: String,
+    without_name: Box<AdminMailingPreview>,
     subject: String,
     text: String,
     html: String,
@@ -171,6 +173,7 @@ record!(AdminMailingText {
     body: String,
 });
 record!(AdminMailingTested {
+    without_name: i64,
     id: String,
     sent_to: String,
     recipients: i64,
@@ -381,4 +384,23 @@ pub fn get_admin_v1_license() -> Request<LicenseStatus> {
 pub fn post_admin_v1_login_icons(bytes: Vec<u8>) -> Request<UploadLoginIconResponse> {
     Request::new(Method::POST, "/admin/v1/login-icons", &[])
         .upload(bytes, "application/octet-stream")
+}
+
+#[test]
+fn mailing_personalization_is_optional() {
+    use serde_json::{from_value, json};
+    let preview: AdminMailingPreview = from_value(json!({
+        "name":"Sam","subject":"Hi Sam","withoutName":{"subject":"Hi"}
+    }))
+    .unwrap();
+    assert_eq!(preview.name.as_deref(), Some("Sam"));
+    let fallback = preview.without_name.unwrap();
+    assert_eq!(fallback.subject.as_deref(), Some("Hi"));
+    assert!(fallback.without_name.is_none());
+    for count in [None, Some(0), Some(3)] {
+        let data = count.map_or(json!({}), |n| json!({"withoutName": n}));
+        let tested: AdminMailingTested = from_value(data.clone()).unwrap();
+        assert_eq!(tested.without_name, count);
+        assert_eq!(serde_json::to_value(tested).unwrap(), data);
+    }
 }
