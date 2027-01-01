@@ -205,7 +205,7 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
                 .map(agent_picker::reported)
                 .unwrap_or_default();
             let picker = cx.new(|cx| {
-                Picker::new(
+                let mut picker = Picker::new(
                     ws.clone(),
                     String::new(),
                     Purpose::Task,
@@ -215,7 +215,9 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
                     live,
                     p.p,
                     cx,
-                )
+                );
+                picker.lookup(w["agentConnected"] == true, cx);
+                picker
             });
             p.agent_panel = Some(picker);
         }

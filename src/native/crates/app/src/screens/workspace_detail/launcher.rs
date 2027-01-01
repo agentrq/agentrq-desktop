@@ -310,7 +310,7 @@ pub(super) fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: 
                 })
                 .unwrap_or_default();
             let launch = cx.new(|cx| {
-                let mut picker = Picker::new(
+                Picker::new(
                     id.to_owned(),
                     machine.clone(),
                     Purpose::Launch,
@@ -320,9 +320,7 @@ pub(super) fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: 
                     Pick::default(),
                     p,
                     cx,
-                );
-                picker.workspace_form = true;
-                picker
+                )
             });
             cx.observe(&launch, |_, _, cx| cx.notify()).detach();
             cx.subscribe(&launch, |t, source, event, cx| {

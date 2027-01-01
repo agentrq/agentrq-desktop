@@ -768,8 +768,16 @@ impl Desktop {
         tools::prepare(thread, busy, resuming, asking);
         thread.trace.working.listen(cx);
         self.watch_terminal(&key.space, true, asking, false, cx);
-        let connected = self.board.space(&key.space).is_some_and(|s| s.connected);
-        self.offer_terminal(&key.space, connected, cx);
+        let show_picker = !archived
+            && !self.trajectory
+            && self.team().is_empty()
+            && !self.board.task(&key).is_some_and(|t| t.human);
+        self.offer_terminal(
+            &key.space,
+            crate::agent_picker::Purpose::Reply,
+            show_picker,
+            cx,
+        );
         let thread = self
             .threads
             .get_mut(&key)
