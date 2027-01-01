@@ -1131,7 +1131,7 @@ mod view_tests {
         }
         for conversation in [true, false] {
             for (code, numbered) in [("one", false), ("one\ntwo", true)] {
-                let (_, cx) = cx.add_window_view(|_, cx| {
+                let (page, cx) = cx.add_window_view(|_, cx| {
                     let mut view = View::new(ui::theme::DARK, Rc::new(|_, _, _| {}), cx);
                     view.conversation = conversation;
                     One(view, Document::parse(&format!("```text\n{code}\n```")))
@@ -1150,6 +1150,13 @@ mod view_tests {
                         assert_eq!(copied.trim_end(), code);
                     }
                 }
+                // A narrow chat beside a board still hides the label.
+                page.update(cx, |v, cx| {
+                    v.0.container_width = Some(460.);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("copy-button").unwrap().size.width < px(32.));
                 let numbers = cx.debug_bounds("code-numbers-0");
                 assert_eq!(numbers.is_some(), numbered, "{conversation} {code}");
                 let at = point(px(60.), px(65.));

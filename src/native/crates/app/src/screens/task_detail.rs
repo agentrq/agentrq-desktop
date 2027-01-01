@@ -1009,6 +1009,13 @@ impl Desktop {
             )
             .child(
                 if let Some(edit) = self.title_edit.as_ref().filter(|edit| edit.key == key) {
+                    // The task pane can cross the title breakpoint while typing.
+                    if edit.field.read(cx).inline != Some(title_style) {
+                        edit.field.update(cx, |field, _| {
+                            field.inline = Some(title_style);
+                            field.letter_spacing = spacing;
+                        });
+                    }
                     div()
                         .flex_1()
                         .min_w_0()
@@ -1059,7 +1066,7 @@ impl Desktop {
                                     .focus_visible(ui::rows::focus_ring)
                                     .cursor_text()
                                     .on_click(cx.listener(move |t, _, w, cx| {
-                                        t.edit_title(rename_key.clone(), narrow, p, w, cx)
+                                        t.edit_title(rename_key.clone(), p, w, cx)
                                     }))
                                     .on_mouse_down(
                                         gpui::MouseButton::Right,

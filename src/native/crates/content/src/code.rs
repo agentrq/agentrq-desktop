@@ -282,15 +282,18 @@ impl Page<'_> {
                 },
             ))
         }
+        let copy_ink = if dark && !v.pano { 0xa1a1aa } else { 0x71717a };
         actions = actions.child(CodeCopy(
             ui::copy::button(("copy", i), "Copy code", copy, p)
+                .markdown()
                 .icon_size(14.)
+                .ink(copy_ink)
                 .px(px(7.2))
                 .h(px(26.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_size(px(12.))
                 .line_height(px(16.))
-                .text_color(rgb(p.quiet)),
+                .text_color(rgb(copy_ink)),
             v.container_width,
         ));
         let actions = actions.children(expand);

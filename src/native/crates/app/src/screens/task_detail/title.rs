@@ -45,7 +45,6 @@ impl Desktop {
     pub(super) fn edit_title(
         &mut self,
         key: Key,
-        narrow: bool,
         p: Palette,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -55,9 +54,6 @@ impl Desktop {
         };
         let field = cx.new(|cx| {
             let mut editor = ui::editor::Editor::new(ui::editor::Mode::Field, "Task title", p, cx);
-            let (style, spacing) = metrics(narrow);
-            editor.inline = Some(style);
-            editor.letter_spacing = spacing;
             editor.unframed();
             editor.set_value(&task.title, cx);
             editor.select_all(cx);
@@ -125,6 +121,29 @@ fn rename_window_and_input_limit_match_the_title_field() {
 }
 
 #[gpui::test]
+fn editing_title_follows_the_task_pane_across_resizes(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w3/t3";
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, cx| {
+            d.edit_title(Key::from_path(path).unwrap(), theme::LIGHT, w, cx)
+        });
+    });
+    for width in [1280., 420., 1280.] {
+        cx.simulate_resize(gpui::size(px(width), px(860.)));
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let field = app.read(cx).title_edit.as_ref().unwrap().field.read(cx);
+            let (style, spacing) = metrics(width == 420.);
+            assert!(field.inline == Some(style));
+            assert_eq!(field.letter_spacing, spacing);
+        });
+    }
+}
+
+#[gpui::test]
 fn title_edits_cancel_commit_and_save_on_blur(cx: &mut gpui::TestAppContext) {
     let path = "/tasks/active/w3/t3";
     let key = Key::from_path(path).unwrap();
@@ -140,9 +159,7 @@ fn title_edits_cancel_commit_and_save_on_blur(cx: &mut gpui::TestAppContext) {
     ] {
         cx.update(|w, cx| {
             w.draw(cx).clear(cx);
-            app.update(cx, |t, cx| {
-                t.edit_title(key.clone(), false, theme::LIGHT, w, cx)
-            });
+            app.update(cx, |t, cx| t.edit_title(key.clone(), theme::LIGHT, w, cx));
             w.draw(cx).clear(cx);
         });
         cx.simulate_keystrokes(keys);

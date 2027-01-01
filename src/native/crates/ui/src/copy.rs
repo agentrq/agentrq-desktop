@@ -31,6 +31,7 @@ pub struct CopyButton {
     form: Option<Palette>,
     color: u32,
     inline: Option<f32>,
+    markdown: bool,
     hover: u32,
     glyph: Option<f32>,
     then: Option<Box<dyn Fn(&mut App)>>,
@@ -70,6 +71,7 @@ pub fn button(
         form: None,
         color: p.quiet,
         inline: None,
+        markdown: false,
         hover: p.hover,
         glyph: None,
         then: None,
@@ -106,11 +108,16 @@ impl CopyButton {
         self.then = Some(Box::new(then));
         self
     }
+    /// Match the clipboard inside Markdown links and fenced code blocks.
+    pub fn markdown(mut self) -> Self {
+        self.markdown = true;
+        self
+    }
     /// Fit the copy control into a line of text.
     pub fn inline(mut self, em: f32, dark: bool) -> Self {
         self.inline = Some(if dark { 0.12 } else { 0.06 });
         self.hover = if dark { 0xffffff } else { 0 };
-        self.icon_size(0.95 * em).size(px(1.15 * em))
+        self.markdown().icon_size(0.95 * em).size(px(1.15 * em))
     }
 }
 
@@ -174,7 +181,7 @@ impl RenderOnce for CopyButton {
             })
             .when(self.form.is_none() || copied, |b| {
                 b.child(icon(
-                    match (self.inline.is_some(), copied) {
+                    match (self.markdown, copied) {
                         (true, true) => INLINE_COPIED,
                         (true, false) => INLINE_COPY,
                         (false, true) => COPIED,
