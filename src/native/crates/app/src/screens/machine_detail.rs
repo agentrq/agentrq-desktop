@@ -1047,6 +1047,14 @@ fn choose_way(o: &mut Ops, v: Value, cx: &mut Cx) {
         begin_login(o, cx)
     }
 }
+async fn sign_in_methods(api: Api, machine: String, agent: String) -> Result<Value> {
+    let methods = get_machines_id_agent_sign_in(&machine)
+        .query("agent", &agent)
+        .send(&api)
+        .await?;
+    Ok(json!(methods))
+}
+
 pub(super) fn sign_in(o: &mut Ops, cx: &mut Cx) {
     let agent = s(&o.item["agent"]).to_owned();
     if agent.is_empty() {
@@ -1056,15 +1064,15 @@ pub(super) fn sign_in(o: &mut Ops, cx: &mut Cx) {
     o.panel = "Sign in".into();
     o.data["signIn"] = Value::Null;
     o.item["done"] = json!(false);
-    save!(
-        o,
+    let machine = machine_key(o);
+    o.request(
         cx,
-        get_machines_id_agent_sign_in(&machine_key(o)).query("agent", &agent),
+        move |api| sign_in_methods(api, machine, agent),
         |o, d, cx| {
             let first = d["ways"][0].clone();
             o.data["signIn"] = d;
             choose_way(o, first, cx)
-        }
+        },
     )
 }
 fn save_key(o: &mut Ops, remove: bool, cx: &mut Cx) {
@@ -2967,6 +2975,38 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
 mod tests {
     use super::{can_restart, command_line, live, valid_id, words};
     use serde_json::json;
+    #[tokio::test]
+    async fn sign_in_method_lookup_is_a_single_read_even_when_refused() {
+        use crate::shell::actions::test_server::{TestServer, reply};
+        for denied in [false, true] {
+            let server = TestServer::start(move |req| {
+                assert_eq!(req.method, "GET");
+                assert_eq!(req.target, "/api/v1/machines/m/agent-sign-in?agent=qa");
+                if denied {
+                    reply("403 Forbidden", &[], r#"{"error":"Not allowed"}"#)
+                } else {
+                    reply(
+                        "200 OK",
+                        &[],
+                        r#"{"agent":"qa","ways":[{"kind":"link","id":"browser"}]}"#,
+                    )
+                }
+            })
+            .await;
+            let methods = super::sign_in_methods(
+                super::Api::new(&server.url).unwrap(),
+                "m".into(),
+                "qa".into(),
+            )
+            .await;
+            if denied {
+                assert!(matches!(methods, Err(client::api::Error::Http(403, _))));
+            } else {
+                assert_eq!(methods.unwrap()["ways"][0]["kind"], "link");
+            }
+            assert_eq!(server.seen.lock().unwrap().len(), 1);
+        }
+    }
     #[tokio::test]
     async fn short_lived_login_uses_its_own_exit_even_before_start_returns() {
         use super::{Api, LoginEvent, run_login};

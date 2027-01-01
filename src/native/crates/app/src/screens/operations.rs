@@ -495,6 +495,21 @@ fn one_time_url_belongs_only_to_the_created_registration() {
     assert!(hook_url(None, "V011", "one").is_none());
 }
 
+// Launch dialogs use a synthetic machine route while the window stays on
+// the workspace or board. Their callbacks belong to the active dialog.
+fn report_after_navigation(write: bool, item: &Value) -> bool {
+    write && item["workspaceLaunch"] != true && item["spin"] != true
+}
+
+#[std::prelude::v1::test]
+fn embedded_launch_keeps_its_completion_callback() {
+    assert!(report_after_navigation(true, &Value::Null));
+    assert!(!report_after_navigation(false, &Value::Null));
+    for key in ["spin", "workspaceLaunch"] {
+        assert!(!report_after_navigation(true, &json!({(key):true})));
+    }
+}
+
 struct Ops {
     profile: String,
     route: String,
@@ -692,7 +707,8 @@ impl Ops {
                 .build()?
                 .block_on(run(api))
         });
-        let receipt = write.then(|| (self.owner.clone(), self.profile.clone(), self.route.clone()));
+        let receipt = report_after_navigation(write, &self.item)
+            .then(|| (self.owner.clone(), self.profile.clone(), self.route.clone()));
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             if let Some((owner, profile, route)) = receipt
