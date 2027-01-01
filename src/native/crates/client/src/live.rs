@@ -39,6 +39,8 @@ pub struct Thread {
     pub task: Task,
     pub draft: Option<routes::TaskDetailEnvelopeAgentDraft>,
     pub plan: Option<Plan>,
+    pub blocked_by: Vec<routes::TaskBlocker>,
+    pub blocks: Vec<routes::TaskBlocker>,
     pub pano_docs: Vec<routes::TaskDetailEnvelopePanoDocsItem>,
     pub transitions: Vec<routes::TaskStateTransition>,
     draft_revision: u64,
@@ -852,6 +854,8 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                             if t.draft_revision <= rev {
                                 t.draft = detail.agent_draft;
                             }
+                            t.blocked_by=detail.blocked_by.unwrap_or_default();
+                            t.blocks=detail.blocks.unwrap_or_default();
                             t.pano_docs = detail.pano_docs.unwrap_or_default();
                             t.transitions = detail.state_transitions.unwrap_or_default();
                         }

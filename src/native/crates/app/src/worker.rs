@@ -553,6 +553,7 @@ impl Stream {
             attachments: thread.task.attachments.clone(),
             metadata: Some(serde_json::json!({
                 "transitions":thread.transitions,
+                "blockedBy":thread.blocked_by, "blocks":thread.blocks, "waitingOn":thread.task.waiting_on, "cronSchedule":thread.task.cron_schedule,
                 "agentNote":learning_note(&thread.task, frame.state.workspaces.get(&key.space).map(Arc::as_ref)),
                 "sent":thread.task.agent_note.is_some()
             })),

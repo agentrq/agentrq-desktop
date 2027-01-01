@@ -23,6 +23,8 @@ macro_rules! call {
 }
 #[path = "analytics.rs"]
 mod analytics;
+#[path = "task_detail/blockers.rs"]
+mod blockers;
 #[path = "memories.rs"]
 mod memories;
 #[path = "paused_work.rs"]

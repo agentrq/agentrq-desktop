@@ -570,6 +570,7 @@ impl Desktop {
         let map = self
             .minimap(&key, pos, small, p, w, cx)
             .map(|d| d.mr(px(inset)));
+        let blockers=self.task_blockers(&key,p,cx);
         let links = self.links_panel(&key, p, wide, pos.shown, w, cx);
         let (inline, overlay) = if wide { (None, links) } else { (links, None) };
         let plan = self.plan_panel(&key, p, w, cx).map(|d| {
@@ -657,6 +658,7 @@ impl Desktop {
             .size_full()
             .min_w_0()
             .child(header)
+            .children(blockers)
             .children(pinned)
             .children(plan)
             .children(inline)

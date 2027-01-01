@@ -178,6 +178,7 @@ impl Upload {
     }
 }
 pub struct Thread {
+    pub saving_blockers: bool,
     pub chat: crate::conversation::Chat,
     pub views: std::collections::HashMap<usize, content::View>,
     pub activity: Option<content::activity::Activity>,
@@ -201,6 +202,7 @@ impl Default for Thread {
         list.set_follow_mode(FollowMode::Tail);
         Self {
             list,
+            saving_blockers: false,
             chat: Default::default(),
             views: Default::default(),
             activity: None,
