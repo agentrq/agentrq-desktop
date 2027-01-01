@@ -110,13 +110,13 @@ fn preserve_other_edits_and_allow_clearing_start() {
     );
 }
 pub(super) fn remove(o: &Ops, cx: &Cx) -> Div {
-    o.form(
+    o.confirm(
         if o.key == "V029" {
             "Delete Workflow"
         } else {
             "Delete workflow"
         },
-        o.note(if o.key == "V029" {
+        if o.key == "V029" {
             delete_detail(s(&o.item["name"]))
         } else {
             format!(
@@ -124,7 +124,7 @@ pub(super) fn remove(o: &Ops, cx: &Cx) -> Div {
                 name(&o.item),
                 dependent_deletion(count(&o.item["stepCount"]), "step")
             )
-        }),
+        },
         "Delete",
         cx,
         |o, cx| {

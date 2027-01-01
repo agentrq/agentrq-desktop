@@ -1016,17 +1016,17 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if matches!(o.panel.as_str(), "Delete" | "Delete trigger") {
         // Losing access to a trigger's destination must never turn its delete into an event delete.
         let trigger = o.panel == "Delete trigger";
-        return page.child(o.form(
+        return page.child(o.confirm(
             if trigger {
                 "Delete trigger"
             } else {
                 "Delete Event"
             },
-            o.note(if trigger {
+            if trigger {
                 trigger_delete_message(&o.data, &o.item)
             } else {
                 delete_detail(s(&event["name"]))
-            }),
+            },
             "Delete",
             cx,
             move |o, cx| {

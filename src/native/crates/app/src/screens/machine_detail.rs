@@ -74,9 +74,9 @@ pub(super) fn session_icon(action: &str, color: u32) -> Svg {
 pub(super) fn confirm_session(o: &Ops, cx: &Cx) -> Div {
     let restart = o.panel == "Restart";
     let action = if restart { "Restart" } else { "Stop" };
-    o.form(
+    o.confirm(
         format!("{action} this session"),
-        o.note(format!(
+        format!(
             "{} stops now{}. Whatever it is doing is cut off, and its terminal is not kept.",
             session_label(&o.item),
             if restart {
@@ -84,7 +84,7 @@ pub(super) fn confirm_session(o: &Ops, cx: &Cx) -> Div {
             } else {
                 ""
             }
-        )),
+        ),
         action,
         cx,
         move |o, cx| {
@@ -573,9 +573,9 @@ fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
     let data = o.data.clone();
     if let Some(key) = o.item["removing"].as_str() {
         let key = key.to_owned();
-        o.form(
+        o.confirm(
             "Remove custom agent",
-            o.note(format!("Remove {key} from this machine? Sessions running it now keep running until they end.")),
+            format!("Remove {key} from this machine? Sessions running it now keep running until they end."),
             "Remove",
             cx,
             move |o, cx| {
@@ -2783,9 +2783,9 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
             confirm_session(o, cx);
         }
         "Daemon" => {
-            o.form(
+            o.confirm(
                 daemon_title(&o.item),
-                o.note(update_text(running(o))),
+                update_text(running(o)),
                 if s(&o.item["availableVersion"]).is_empty() {
                     "Restart"
                 } else {
@@ -2818,9 +2818,9 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
             );
         }
         "Remove machine" => {
-            o.form(
+            o.confirm(
                 "Delete machine",
-                o.note(delete_text(&machine, running(o))),
+                delete_text(&machine, running(o)),
                 "Delete",
                 cx,
                 |o, cx| {

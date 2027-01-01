@@ -1278,6 +1278,76 @@ impl Ops {
         .w(px(32.))
         .child(icon(BIN, 14., self.p.muted))
     }
+    fn confirm(
+        &self,
+        title: impl Into<SharedString>,
+        message: impl Into<SharedString>,
+        submit: &str,
+        cx: &Cx,
+        run: impl Fn(&mut Self, &mut Cx) + 'static,
+    ) -> Div {
+        use ui::confirmation::{Confirmation, Variant};
+        let variant = match submit {
+            "Restart" | "Update" | "Rotate" => Variant::Warning,
+            "Confirm" => Variant::Neutral,
+            _ => Variant::Danger,
+        };
+        let p = self.p;
+        let title = title.into();
+        let mut prompt = Confirmation::new(variant, title.clone(), p, self.narrow);
+        if matches!(self.panel.as_str(), "Stop" | "Restart") {
+            prompt = prompt.icon(machine_detail::session_icon(
+                submit,
+                if submit == "Stop" { 0xe7000b } else { p.ink },
+            ));
+        }
+        let message: SharedString = message.into();
+        let body = col().child(message).when(!self.error.is_empty(), |d| {
+            d.child(
+                text(self.error.clone(), 13., 20., 0xef4444)
+                    .id("error")
+                    .role(Role::Alert),
+            )
+        });
+        let content = prompt.prompt(
+            body,
+            submit,
+            self.busy,
+            cx,
+            |o, _| o.close(),
+            move |o, cx| {
+                if !o.busy {
+                    run(o, cx)
+                }
+            },
+        );
+        let card = col()
+            .id("modal-body")
+            .role(Role::Dialog)
+            .aria_label(title)
+            .map(|d| ui::scale::scroll(d, &self.dialog_scroll))
+            .occlude()
+            .max_w(px(448.))
+            .max_h_full()
+            .overflow_y_scroll()
+            .bg(rgb(p.stage))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(p.line))
+            .shadow(ui::theme::shadow_2xl())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(content);
+        self.modal.replace(Some(
+            div()
+                .flex()
+                .justify_center()
+                .w_full()
+                .max_h_full()
+                .child(ui::overlay::dialog(card)),
+        ));
+        div()
+    }
+
     fn form(
         &self,
         title: impl Into<SharedString>,
@@ -1288,8 +1358,6 @@ impl Ops {
     ) -> Div {
         let p = self.p;
         let title = title.into();
-        let danger = matches!(submit, "Stop" | "Delete" | "Remove" | "Clear" | "Rotate");
-        let session = matches!(self.panel.as_str(), "Stop" | "Restart");
         let dark = p.stage == ui::theme::DARK.stage;
         let event = self.panel == "New event";
         let inset = if !self.narrow { 32. } else { 24. };
@@ -1325,20 +1393,6 @@ impl Ops {
                     .px(px(inset))
                     .pt(px(if self.narrow { 28. } else { 32. }))
                     .gap(px(16.))
-                    .when(session, |d| {
-                        d.child(
-                            line()
-                                .size(px(40.))
-                                .justify_center()
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(rgb(p.line))
-                                .child(machine_detail::session_icon(
-                                    submit,
-                                    if danger { 0xe7000b } else { p.ink },
-                                )),
-                        )
-                    })
                     .child(ui::typography::Style::Dialog.text(title, p).flex_1())
                     .child(
                         self.action("dismiss-form", "", cx, |o, _| o.close())
@@ -1418,26 +1472,19 @@ impl Ops {
                                     cx.notify()
                                 }),
                             ))
-                            .child(
-                                (if danger {
-                                    ui::forms::Action::Danger
-                                } else {
-                                    ui::forms::Action::Primary
-                                })
-                                .render(
-                                    "submit-form",
-                                    submit,
-                                    p,
-                                    self.busy,
-                                    cx.listener(move |o, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if !o.busy {
-                                            f(o, cx);
-                                            cx.notify()
-                                        }
-                                    }),
-                                ),
-                            ),
+                            .child(ui::forms::Action::Primary.render(
+                                "submit-form",
+                                submit,
+                                p,
+                                self.busy,
+                                cx.listener(move |o, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if !o.busy {
+                                        f(o, cx);
+                                        cx.notify()
+                                    }
+                                }),
+                            )),
                     );
                     if self.demo && self.item["showPicker"] == true {
                         card.into_any_element()

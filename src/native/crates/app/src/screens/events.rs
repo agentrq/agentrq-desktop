@@ -118,9 +118,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(hint("Agents read this before they fire the event, so the payload carries what its tasks need.").mt(px(6.)));
         page = page.child(o.form("New event", body, "Create event", cx, create))
     } else if o.panel == "Delete" {
-        page = page.child(o.form(
+        page = page.child(o.confirm(
             "Delete event",
-            o.note(delete_message(&o.item)),
+            delete_message(&o.item),
             "Delete",
             cx,
             |o, cx| {

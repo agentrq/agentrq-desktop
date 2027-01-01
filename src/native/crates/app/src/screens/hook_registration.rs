@@ -182,12 +182,12 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     match o.panel.as_str() {
         "Edit" => return page.child(o.registration(true, cx)),
         "Delete" => {
-            return page.child(o.form(
+            return page.child(o.confirm(
                 "Delete registration",
-                o.note(format!(
+                format!(
                     "Delete {}? Its URL stops working and the requests it got are deleted.",
                     name(&reg)
-                )),
+                ),
                 "Delete",
                 cx,
                 |o, cx| {
@@ -197,9 +197,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             ));
         }
         "Rotate" => {
-            return page.child(o.form(
+            return page.child(o.confirm(
                 "Rotate the hook token?",
-                o.note("The current URL stops working at once. Until you give the provider the new URL, its requests get 404 and are not saved."),
+                "The current URL stops working at once. Until you give the provider the new URL, its requests get 404 and are not saved.",
                 "Rotate",
                 cx,
                 |o, cx| {

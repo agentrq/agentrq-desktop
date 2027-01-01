@@ -706,13 +706,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         "Step" => return page.child(step_form(o, cx)),
         "Remove" | "Clear" => {
             let remove = o.panel == "Remove";
-            return page.child(o.form(
+            return page.child(o.confirm(
                 if remove {
                     "Remove Step"
                 } else {
                     "Stop firing this event?"
                 },
-                o.note(if remove {
+                if remove {
                     let workspace = list(&o.data["workspaces"])
                         .iter()
                         .find(|w| w["id"] == o.item["workspaceId"]);
@@ -723,7 +723,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     )
                 } else {
                     s(&o.item["title"]).to_owned()
-                }),
+                },
                 if remove { "Delete" } else { "Confirm" },
                 cx,
                 move |o, cx| {
