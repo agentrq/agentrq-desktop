@@ -189,7 +189,7 @@ pub(crate) fn field_clash(
                             .child(
                                 text(clash_value(v), 12., 16., p.ink)
                                     .font_weight(FontWeight::MEDIUM)
-                                    .when(key == "text", |d| d.font_family("monospace")),
+                                    .when(key == "text", |d| d.font_family(ui::fonts::system_mono())),
                             ),
                     )
             }),

@@ -616,11 +616,13 @@ impl Ops {
                             text(if made { "Issues" } else { "Runs" }, 14., 20., self.p.ink)
                                 .font_weight(FontWeight::BOLD),
                         )
-                        .child(self.note(if self.key == "V029" {
-                            "The tasks this workflow’s steps made, newest first."
-                        } else {
-                            "The tasks this event’s triggers made, newest first."
-                        })),
+                        .when(!made, |d| {
+                            d.child(self.note(if self.key == "V029" {
+                                "The tasks this workflow's steps made, newest first."
+                            } else {
+                                "What this event's triggers made each time it fired, newest first."
+                            }))
+                        }),
                 )
                 .when(
                     !list(&self.data["tasks"]).is_empty()
@@ -640,6 +642,18 @@ impl Ops {
                 &self.data["tasks"]
             }
             .clone();
+            if !self.narrow && !list(&items).is_empty() {
+                rows = rows.child(
+                    line()
+                        .pl(px(28.))
+                        .child(self.note(if issues { "Issue" } else { "Task" }).flex_1())
+                        .child(
+                            self.note(if issues { "Project" } else { "Workspace" })
+                                .w(px(160.)),
+                        )
+                        .child(self.note("Created")),
+                );
+            }
             let spaces = self.data["workspaces"].clone();
             let place = |task: &Value| {
                 if issues {
@@ -716,15 +730,12 @@ impl Ops {
             }
         }
         if !found {
-            return rows.child(
-                self.note(if q.is_empty() {
-                    "No runs yet."
-                } else {
-                    "No matching runs."
-                })
-                .py(px(32.))
-                .text_center(),
-            );
+            if !q.is_empty() {
+                return rows.child(self.note("No matching runs.").py(px(32.)).text_center());
+            }
+            return rows.child(col().items_center().py(px(32.)).gap(px(4.))
+                .child(text("No runs yet",14.,20.,self.p.ink).font_weight(FontWeight::SEMIBOLD))
+                .child(self.note(if self.key=="V029"{"A run begins when the start event fires; the task each step makes is listed here."}else{"Each time this event fires, what its triggers make is listed here. A hook fires it when its service calls; an agent fires it with workspace publishEvent."}).text_center().max_w(px(448.))));
         }
         rows
     }

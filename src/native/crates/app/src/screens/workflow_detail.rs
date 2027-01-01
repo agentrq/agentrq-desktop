@@ -464,6 +464,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
     let mut panel = col().gap(px(12.));
     if o.panel == "Conflict" {
         panel = panel
+            .when(o.item["text"]==o.data["text"],|d|d.child(o.note("The text reads the same: a step's title or instructions changed, and saving text writes over them.")))
             .child(crate::screens::field_clash(
                 "text",
                 &o.item["text"],
