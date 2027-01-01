@@ -319,5 +319,7 @@ async fn pinned_guest_transfer() {
     reopened.sign_out().await.unwrap();
 }
 
+#[macro_use]
 mod account_and_machines;
 mod automation;
+mod tasks;
