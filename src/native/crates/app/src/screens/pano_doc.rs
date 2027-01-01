@@ -1273,6 +1273,7 @@ impl Desktop {
         }
         self.load_doc(id, p, cx);
         let width_for_page = width(self, w);
+        let split = self.path.contains("/chat/");
         let a = self.article();
         let mut bar = row()
             .w_full()
@@ -1294,7 +1295,8 @@ impl Desktop {
         let mut page = column()
             .flex_none()
             .gap(px(24.))
-            .p(px(if width_for_page >= 768. { 16. } else { 24. }));
+            .p(px(if width_for_page >= 768. { 16. } else { 24. }))
+            .when(split, |d| d.pt(px(16.)).pl(px(16.)).pr(px(22.)));
         let editing = a.editing;
         let busy = a.busy;
         let conflict = a.conflict;

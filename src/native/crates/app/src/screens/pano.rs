@@ -1536,14 +1536,17 @@ impl Desktop {
                     .map(|&index| self.note_card(&self.pages.notes.docs[index], p, cx)),
             }));
         }
-        let list=column().flex_1().min_h_0().id("pano").track_scroll(self.scrolls.entry("/pano".into()).or_default()).overflow_y_scroll()
+        let list=column().flex_1().min_h_0().id("pano").when(self.path.contains("/chat/"), |d| d.pr(px(6.))).track_scroll(self.scrolls.entry("/pano".into()).or_default()).overflow_y_scroll()
  .child(heading(size,"Docs every workspace's agents share. An agent posts one and passes its id to the agents that need it.",p)).child(grid);
         column()
             .min_w_0()
             .flex_1()
             .h_full()
             .when(w.viewport_size().width < px(1024.), |d| d.p(px(8.)))
-            .when(w.viewport_size().width >= px(1024.), |d| d.pt(px(8.)))
+            .when(
+                w.viewport_size().width >= px(1024.) && !self.path.contains("/chat/"),
+                |d| d.pt(px(8.)),
+            )
             .child(list)
             .when(
                 w.viewport_size().width >= px(1024.) && !self.path.contains("/chat/"),

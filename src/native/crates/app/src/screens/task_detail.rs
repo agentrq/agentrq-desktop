@@ -69,6 +69,8 @@ fn card_and_window_breakpoints_are_independent() {
         TaskLayout::new(1680., 446., true).composer_bottom() + 8.,
         24.
     );
+    assert!(TaskLayout::new(1280., 446., true).small);
+    assert!(!TaskLayout::new(1280., 656., true).small);
     assert_eq!(TaskLayout::new(1280., 640., false).composer_bottom(), 32.);
     assert_eq!(TaskLayout::new(1280., 768., false).composer_bottom(), 16.);
     assert_eq!(TaskLayout::new(420., 420., false).composer_bottom(), 32.);
@@ -1564,7 +1566,8 @@ impl Desktop {
             .entry(m.id.clone())
             .or_insert_with(|| cx.focus_handle())
             .clone();
-        let keep = toolbar.contains_focused(w, cx)
+        let keep = layout.small
+            || toolbar.contains_focused(w, cx)
             || (matches!(self.popup, Some(Popup::React(_)))
                 && thread.chat.reaction_for.as_ref() == Some(&m.id));
         let actions = || {
@@ -1679,6 +1682,7 @@ impl Desktop {
             let reaction_key = key.clone();
             let reaction_id = m.id.clone();
             tools=Some(actions().h(px(36.)).gap(px(8.))
+                    .when(layout.split && layout.small, |d| d.h(px(24.)).mb(px(20.)).gap(px(4.)))
                     .when(
                         thread.chat.latest == Some(i)
                             && self.connection.team_id.is_empty()
