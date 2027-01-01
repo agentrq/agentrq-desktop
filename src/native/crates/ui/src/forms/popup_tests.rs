@@ -109,3 +109,59 @@ fn nested_list_scrolls_to_the_last_choice_at_the_bottom_edge(cx: &mut TestAppCon
         }
     }
 }
+
+#[gpui::test]
+fn nested_calendar_and_clock_emit_the_chosen_day_and_time(cx: &mut TestAppContext) {
+    use super::{ClockInput, Clocked, DateInput, Dated};
+    use chrono::{NaiveDate, NaiveTime};
+    use std::{cell::Cell, rc::Rc};
+
+    let start = NaiveDate::from_ymd_opt(2027, 1, 10).unwrap();
+    let date = cx.new(|cx| DateInput::new(Some(start), 14., LIGHT, cx));
+    let selected = Rc::new(Cell::new(start));
+    let output = selected.clone();
+    let (_, win) = cx.add_window_view(|_, cx| {
+        cx.subscribe(&date, move |_, _, picked: &Dated, _| output.set(picked.0))
+            .detach();
+        Dialog(date.clone().into())
+    });
+    win.simulate_resize(size(px(320.), px(340.)));
+    for label in ["2027-01-01", "2027-01-16", "2027-01-31"] {
+        draw(win);
+        click_option(win, "Choose date");
+        draw(win);
+        click_option(win, label);
+        assert_eq!(selected.get().to_string(), label);
+    }
+    draw(win);
+    win.simulate_keystrokes("enter");
+    win.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    draw(win);
+    win.simulate_keystrokes("left enter");
+    assert_eq!(selected.get().to_string(), "2027-01-30");
+    win.update(|w, _| w.remove_window());
+
+    let clock = cx.new(|cx| ClockInput::new(None, false, 14., LIGHT, cx));
+    let selected = Rc::new(Cell::new(NaiveTime::default()));
+    let output = selected.clone();
+    let (_, win) = cx.add_window_view(|_, cx| {
+        cx.subscribe(&clock, move |_, _, picked: &Clocked, _| {
+            output.set(picked.0)
+        })
+        .detach();
+        Dialog(clock.clone().into())
+    });
+    win.simulate_resize(size(px(320.), px(340.)));
+    for (part, choice) in [("Hour", "03"), ("Minute", "04"), ("AM or PM", "PM")] {
+        draw(win);
+        click_option(win, part);
+        draw(win);
+        click_option(win, choice);
+    }
+    assert_eq!(selected.get(), NaiveTime::from_hms_opt(15, 4, 0).unwrap());
+    draw(win);
+    win.simulate_keystrokes("down up enter");
+    assert_eq!(selected.get(), NaiveTime::from_hms_opt(3, 4, 0).unwrap());
+}
