@@ -355,7 +355,7 @@ pub fn listen<T: 'static>(
             true
         }
     });
-    cx.spawn_in(window, async move |weak, cx| {
+    let listener = cx.spawn_in(window, async move |weak, cx| {
         let _shortcut = shortcut;
         while let Ok(item) = inbox.receiver.recv().await {
             if let Some(event) = inbox.accept(item) {
@@ -471,9 +471,38 @@ pub fn listen<T: 'static>(
                 break;
             }
         }
-    })
-    .detach();
+    });
+    // The listener owns an Events sender itself, so an idle receive cannot
+    // observe shutdown. Cancel it with the view to release the tray and hotkey.
+    // Hiding a window leaves its root entity alive.
+    cx.on_release(move |_, _| drop(listener)).detach();
 }
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn closing_an_idle_window_releases_its_inbox(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (events, inbox) = channel();
+    let window = cx.add_window(|w, cx| {
+        listen(
+            w,
+            cx,
+            events.clone(),
+            inbox,
+            dir.path().into(),
+            vec![],
+            |_| {},
+            |_, _, _| {},
+        );
+        gpui::Empty
+    });
+    cx.run_until_parked();
+    assert!(!events.0.is_closed());
+    window.update(cx, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+    assert!(events.0.is_closed());
+}
+
 impl Events {
     pub fn task_event(
         &self,
