@@ -2964,6 +2964,27 @@ fn a_live_card_does_not_replace_a_save_error(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn wheel_over_shortcuts_scrolls_the_sheet(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    cx.simulate_resize(gpui::size(px(420.), px(530.)));
+    cx.update(|w, cx| {
+        app.update(cx, |d, _| d.popup = Some(Popup::Help));
+        w.draw(cx).clear(cx);
+    });
+    cx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(210.), px(280.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-120.))),
+        modifiers: Default::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        assert!(app.read(cx).help_scroll.offset().y < px(0.));
+    });
+}
+
+#[gpui::test]
 fn maintenance_keeps_the_open_sheet_and_its_scroll_position(cx: &mut gpui::TestAppContext) {
     let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
     cx.simulate_resize(gpui::size(px(420.), px(530.)));
@@ -3122,7 +3143,7 @@ impl Desktop {
             .flex_none()
             .rounded(px(4.))
             .overflow_hidden()
-            .occlude()
+            .block_mouse_except_scroll()
             .border_1()
             .border_color(rgb(p.line))
             .bg(rgb(p.stage))
