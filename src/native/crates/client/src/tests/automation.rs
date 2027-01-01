@@ -92,13 +92,26 @@ async fn events_and_trigger_edits() {
     )
     .await;
     assert_eq!(body(edit), json!({"payloadGuidelines":""}));
-    action(
+    let (runs, _) = action(
         "GET",
         "events/e/tasks",
         || get_events_id_tasks("e"),
-        r#"{"tasks":[]}"#,
+        r#"{"tasks":[{"id":"t","workspaceId":"w"}],"made":{"issues":[{"id":"i","projectId":"p","teamId":"team","identifier":"QA-2"}]}}"#,
     )
     .await;
+    let runs = json!(runs);
+    assert_eq!(runs["tasks"][0]["workspaceId"], "w");
+    assert_eq!(runs["made"]["issues"][0]["projectId"], "p");
+    let project =
+        json!({"targetKind":"project","targetId":"p","title":"Review","body":"{{EVENT_PAYLOAD}}"});
+    let (_, request) = action(
+        "POST",
+        "events/e/triggers",
+        || post_events_id_triggers("e", &Default::default()).json(&project),
+        r#"{"eventTrigger":{"id":"p1","targetKind":"project","targetId":"p"}}"#,
+    )
+    .await;
+    assert_eq!(body(request), project);
     let (_, create) = action(
         "POST",
         "events/e/triggers",
@@ -216,7 +229,7 @@ async fn hook_upload_registration_and_delivery() {
     )
     .await;
     assert_eq!(rotated.url_with_token.as_deref(), Some("new"));
-    action(
+    let (history, _) = action(
         "GET",
         "hooks/registrations/r/deliveries?limit=50&before=d",
         || {
@@ -224,9 +237,15 @@ async fn hook_upload_registration_and_delivery() {
                 .query("limit", 50)
                 .query("before", "d")
         },
-        r#"{"deliveries":[]}"#,
+        r#"{"deliveries":[{"id":"a","eventNames":["request.received"],"replayable":false,"status":"published"}]}"#,
     )
     .await;
+    let history = json!(history);
+    assert_eq!(
+        history["deliveries"][0]["eventNames"][0],
+        "request.received"
+    );
+    assert_eq!(history["deliveries"][0]["replayable"], false);
     action(
         "POST",
         "hooks/registrations/r/deliveries/d/replay",
@@ -285,13 +304,24 @@ async fn workflow_steps_layout_and_versioned_replacement() {
     )
     .await;
     assert_eq!(body(moved), json!({"layout":layout}));
-    action(
+    let (runs, _) = action(
         "GET",
         "workflows/f/tasks",
         || get_workflows_id_tasks("f"),
-        r#"{"tasks":[]}"#,
+        r#"{"tasks":[{"id":"n","status":"notstarted"},{"id":"o","status":"ongoing"},{"id":"b","status":"blocked"},{"id":"r","status":"rejected"},{"id":"d","status":"completed"}]}"#,
     )
     .await;
+    let runs = json!(runs);
+    let states: Vec<_> = runs["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        states,
+        ["notstarted", "ongoing", "blocked", "rejected", "completed"]
+    );
     action(
         "GET",
         "workflows/f/steps",
@@ -519,13 +549,16 @@ async fn scheduled_runs_and_paused_work() {
         r#"{"tasks":[]}"#,
     )
     .await;
-    action(
+    let (paused, _) = action(
         "GET",
         "account/paused-work",
         get_account_paused_work,
-        r#"{"total":0}"#,
+        r#"{"total":2,"paused":[{"id":"t","kind":"trigger","eventName":"release"},{"id":"s","kind":"step","workflowName":"ship"}]}"#,
     )
     .await;
+    let paused = json!(paused);
+    assert_eq!(paused["paused"][0]["eventName"], "release");
+    assert_eq!(paused["paused"][1]["workflowName"], "ship");
     for selection in [json!({"taskIds":["p"]}), json!({"all":true})] {
         let (_, start) = action(
             "POST",
@@ -625,13 +658,16 @@ async fn webhook_subscriptions_secrets_and_deliveries() {
         "{}",
     )
     .await;
-    action(
+    let (history, _) = action(
         "GET",
         "workspaces/w/webhooks/h/deliveries",
         || get_workspaces_id_webhooks_hook_deliveries("w", "h"),
-        r#"{"deliveries":[]}"#,
+        r#"{"deliveries":[{"id":"d","messageId":"msg_d","eventType":"task.created","status":200}]}"#,
     )
     .await;
+    let history = json!(history);
+    assert_eq!(history["deliveries"][0]["messageId"], "msg_d");
+    assert_eq!(history["deliveries"][0]["status"], 200);
     action(
         "DELETE",
         "workspaces/w/webhooks/h",
