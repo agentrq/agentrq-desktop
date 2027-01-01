@@ -420,6 +420,46 @@ impl Desktop {
         let id = self.team().trim_start_matches("/teams/").to_owned();
         self.connection.last_pages.insert(id, self.path.clone());
     }
+    pub(super) fn choose_team(&mut self, id: String, cx: &mut Context<Self>) {
+        self.dismiss();
+        if self.team().strip_prefix("/teams/") == Some(id.as_str()) {
+            return;
+        }
+        let on_workspace = self.path.starts_with("/workspaces/")
+            || !screens::account::query(&self.path, "workspace").is_empty();
+        if !on_workspace
+            || self.demo
+            || self.connection.shares.contains_key(&id)
+            || !self.connection.signed
+        {
+            self.visit(self.switch_target(&id));
+            return;
+        }
+        self.request += 1;
+        let request = self.request;
+        let team = id.clone();
+        boards::run(
+            self.profile.clone(),
+            cx,
+            move |api| async move {
+                client::routes::get_teams_team_id_workspaces(&team)
+                    .send(&api)
+                    .await
+            },
+            move |t, result, cx| {
+                if request != t.request {
+                    return;
+                }
+                if let Ok(answer) = result {
+                    t.connection
+                        .shares
+                        .insert(id.clone(), answer.workspaces.unwrap_or_default());
+                }
+                t.visit(t.switch_target(&id));
+                cx.notify()
+            },
+        );
+    }
     pub(super) fn switch_target(&self, id: &str) -> String {
         let team = self.team();
         let path = self.path[team.len()..]
@@ -939,22 +979,26 @@ impl Desktop {
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(11.))
             .child(
-                button("me", "Me", p, cx, |t, _, _| t.visit(t.switch_target("")))
-                    .px(px(12.))
-                    .h_full()
-                    .when(self.team().is_empty(), |d| {
-                        d.bg(rgb(selected))
-                            .text_color(rgb(p.accent))
-                            .shadow(ui::theme::shadow_sm())
-                    })
-                    .child("Me"),
+                button("me", "Me", p, cx, |t, _, _| {
+                    if !t.team().is_empty() {
+                        t.visit(t.switch_target(""))
+                    }
+                })
+                .px(px(12.))
+                .h_full()
+                .when(self.team().is_empty(), |d| {
+                    d.bg(rgb(selected))
+                        .text_color(rgb(p.accent))
+                        .shadow(ui::theme::shadow_sm())
+                })
+                .child("Me"),
             )
             .child(
-                button("team", "Team", p, cx, |t, _, _| {
+                button("team", "Team", p, cx, |t, _, cx| {
                     if !t.team().is_empty() {
                         t.popup = Some(Popup::More);
                     } else if let Some((id, _)) = t.next_team() {
-                        t.visit(t.switch_target(id))
+                        t.choose_team(id.clone(), cx)
                     } else {
                         t.visit("/team/new".into())
                     }

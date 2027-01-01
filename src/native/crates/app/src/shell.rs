@@ -628,7 +628,6 @@ impl Desktop {
             .iter()
             .find(|(key, _)| key == id)
             .map(|(_, name)| name.as_str())
-            .or(self.client.team.as_deref())
             .unwrap_or(id);
         let settings = format!("{team}/settings");
         let path = &self.path[team.len()..];
@@ -1454,12 +1453,22 @@ impl Desktop {
                     panel = panel.child(link("Me".into(), self.switch_target("")));
                 }
                 for (id, name) in &self.connection.teams {
-                    let target = if self.team() == format!("/teams/{id}") {
-                        self.path.clone()
-                    } else {
-                        self.switch_target(id)
-                    };
-                    panel = panel.child(link(name.clone(), target));
+                    let selected = self.team().strip_prefix("/teams/") == Some(id.as_str());
+                    let key = id.clone();
+                    panel = panel.child(
+                        button(
+                            format!("switch-team-{id}"),
+                            name.clone(),
+                            p,
+                            cx,
+                            move |t, _, cx| t.choose_team(key.clone(), cx),
+                        )
+                        .aria_selected(selected)
+                        .px(px(8.))
+                        .min_h(px(32.))
+                        .when(selected, |d| d.bg(rgb(p.hover)))
+                        .child(text(name.clone(), 13., 18., p.button).truncate()),
+                    );
                 }
                 panel = panel
                     .child(link("Create team".into(), "/team/new".into()))

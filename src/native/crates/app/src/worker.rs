@@ -97,6 +97,7 @@ pub enum Update {
     Refresh,
     Team(String, Vec<Task>),
     TeamError(String, String),
+    TeamLost(String),
     TeamSpaces(String, Vec<Space>, Vec<r::TeamWorkspace>),
     Teams(Vec<(String, String)>),
     Links(Key, Vec<Link>),
@@ -797,6 +798,22 @@ fn team_pages_keep_owners_and_stop_on_a_repeated_page() {
     assert_eq!(tasks.len(), 99);
     assert_eq!(tasks[98].owner, "Ola");
 }
+fn team_error(id: String, error: Error) -> Update {
+    match error {
+        Error::Http(403 | 404, _) => Update::TeamLost(id),
+        e => Update::TeamError(id, e.to_string()),
+    }
+}
+#[test]
+fn only_revoked_team_reads_leave_the_team() {
+    for code in [403, 404] {
+        assert!(
+            matches!(team_error("a".into(),Error::Http(code,serde_json::Value::Null)),Update::TeamLost(id) if id=="a")
+        );
+    }
+    assert!(matches!(team_error("b".into(),Error::Timeout),Update::TeamError(id,_) if id=="b"));
+}
+
 async fn team_tasks(api: Api, team: String) -> (String, Result<Vec<Task>>) {
     let result = async {
         let mut tasks = vec![];
@@ -1052,7 +1069,7 @@ async fn online(
             }
             Some(result)=team_reads.join_next(),if !team_reads.is_empty()=>{
                 if let Ok((id,result))=result && id==state.team{
-                    let update=match result{Ok(tasks)=>Update::Team(id,tasks),Err(e)=>Update::TeamError(id,format!("{e}"))};
+                    let update=match result{Ok(tasks)=>Update::Team(id,tasks),Err(e)=>team_error(id,e)};
                     let _=out.send(update).await;
                 }
                 continue;
@@ -1489,35 +1506,40 @@ async fn online(
                     team_reads.abort_all();
                     state.team = id.clone();
                     if !id.is_empty() {
-                        if let Ok(reply) = r::get_teams_team_id_workspaces(&id).send(api).await {
-                            let shares = reply.workspaces.unwrap_or_default();
-                            let spaces = shares
-                                .iter()
-                                .cloned()
-                                .filter_map(|w| {
-                                    Some(Space {
-                                        id: w.id?,
-                                        name: w.name?,
-                                        parent: w.fork_of_id.unwrap_or_default(),
-                                        connected: w
-                                            .additional
-                                            .get("agentConnected")
-                                            .and_then(|v| v.as_bool())
-                                            .unwrap_or(false),
-                                        asking: w
-                                            .additional
-                                            .get("agentAsking")
-                                            .and_then(|v| v.as_bool())
-                                            .unwrap_or(false),
-                                        ..Default::default()
+                        match r::get_teams_team_id_workspaces(&id).send(api).await {
+                            Err(error) => {
+                                let _ = out.send(team_error(id, error)).await;
+                            }
+                            Ok(reply) => {
+                                let shares = reply.workspaces.unwrap_or_default();
+                                let spaces = shares
+                                    .iter()
+                                    .cloned()
+                                    .filter_map(|w| {
+                                        Some(Space {
+                                            id: w.id?,
+                                            name: w.name?,
+                                            parent: w.fork_of_id.unwrap_or_default(),
+                                            connected: w
+                                                .additional
+                                                .get("agentConnected")
+                                                .and_then(|v| v.as_bool())
+                                                .unwrap_or(false),
+                                            asking: w
+                                                .additional
+                                                .get("agentAsking")
+                                                .and_then(|v| v.as_bool())
+                                                .unwrap_or(false),
+                                            ..Default::default()
+                                        })
                                     })
-                                })
-                                .collect();
-                            let _ = out
-                                .send(Update::TeamSpaces(id.clone(), spaces, shares))
-                                .await;
+                                    .collect();
+                                let _ = out
+                                    .send(Update::TeamSpaces(id.clone(), spaces, shares))
+                                    .await;
+                                team_reads.spawn(team_tasks(api.clone(), id));
+                            }
                         }
-                        team_reads.spawn(team_tasks(api.clone(), id));
                     }
                 }
                 Command::Page(filter, offset) => live.page(filter, offset),

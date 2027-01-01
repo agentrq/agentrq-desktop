@@ -491,6 +491,28 @@ impl Desktop {
                     self.connection.team_tasks = tasks
                 }
             }
+            Update::TeamLost(id) => {
+                let notice = self
+                    .connection
+                    .teams
+                    .iter()
+                    .find(|(key, _)| key == &id)
+                    .map(|(_, name)| format!("You're no longer in {name}"))
+                    .unwrap_or_else(|| "You're no longer in that team".into());
+                self.connection.shares.remove(&id);
+                self.connection.last_pages.remove(&id);
+                self.connection.teams.retain(|(key, _)| key != &id);
+                if self.connection.last_team == id {
+                    self.connection.last_team.clear()
+                }
+                if self.connection.team_id == id {
+                    // Avoid putting a revoked route back into the tab's history.
+                    self.path = "/tasks/active".into();
+                    self.dismiss();
+                    self.route_changed();
+                    self.toast = Some(notice);
+                }
+            }
             Update::TeamError(id, error) => {
                 if self.connection.team_id == id {
                     self.connection.team_error = error;
@@ -812,6 +834,27 @@ impl Desktop {
         self.dispatch(Command::CancelAdd);
         true
     }
+}
+
+#[gpui::test]
+fn losing_team_access_drops_only_that_teams_pages(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let app = cx.new(|_| Desktop::new("/settings".into(), true, false));
+    app.update(cx, |t, cx| {
+        t.visit("/teams/red/projects".into());
+        t.visit("/teams/blue/tasks/active".into());
+        t.receive(Update::TeamLost("red".into()), cx);
+        assert_eq!(t.team(), "/teams/blue");
+        assert!(!t.connection.shares.contains_key("red"));
+        assert!(!t.connection.last_pages.contains_key("red"));
+        assert_eq!(t.next_team().unwrap().0, "blue");
+        t.receive(Update::TeamLost("blue".into()), cx);
+        assert_eq!(t.path, "/tasks/active");
+        assert!(t.connection.team_id.is_empty());
+        assert!(t.connection.last_team.is_empty());
+        assert_eq!(t.toast.as_deref(), Some("You're no longer in Observatory"));
+        assert!(t.connection.teams.is_empty());
+    })
 }
 
 #[gpui::test]
