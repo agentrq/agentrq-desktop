@@ -20,16 +20,21 @@ type Result<T> = std::result::Result<T, String>;
 const CONFIG: &str = include_str!("../../../bundle/tauri.conf.json");
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
 
+/// Update policy for this installation.
 #[derive(Clone, Copy, Default)]
 pub struct Settings {
+    /// Whether the installed package can replace itself.
     pub enabled: bool,
 }
 impl gpui::Global for Settings {}
+/// Feed entry for a newer version on this platform.
 pub struct Available {
+    /// Version expected in the signed package metadata.
     pub version: Version,
     url: String,
     signature: String,
 }
+/// Temporary download whose signature and version were checked.
 pub struct Verified(NamedTempFile);
 
 fn text(v: &Value) -> Result<&str> {
@@ -124,6 +129,7 @@ fn packaged() -> bool {
     true
 }
 impl Settings {
+    /// Determine whether to enable updates outside demo and preview builds.
     pub fn installed(demo: bool) -> Self {
         Self {
             enabled: cfg!(feature = "distribution")
@@ -133,6 +139,10 @@ impl Settings {
         }
     }
 
+    /// Check the configured feeds for a newer compatible release.
+    ///
+    /// # Errors
+    /// Fails when disabled or when no feed returns usable metadata.
     pub fn check(self, current: &Version) -> Result<Option<Available>> {
         if !self.enabled {
             return Err("Updates disabled".into());
@@ -165,6 +175,10 @@ impl Settings {
     }
 }
 impl Available {
+    /// Stream the package to a private file and report progress.
+    ///
+    /// # Errors
+    /// Fails on network or file errors, excessive size, or invalid signatures or versions.
     pub fn download(self, mut report: impl FnMut(UpdaterEvent)) -> Result<Verified> {
         let key = PublicKey::decode(&decode(text(&config()["plugins"]["updater"]["pubkey"])?)?)
             .map_err(err)?;
@@ -210,6 +224,10 @@ impl Available {
     }
 }
 impl Verified {
+    /// Install the verified package and request a relaunch.
+    ///
+    /// # Errors
+    /// Fails if the target is unavailable or replacement, installation or restart fails.
     pub fn install(self) -> Result<()> {
         #[cfg(target_os = "linux")]
         {
@@ -287,25 +305,27 @@ fn bundle_error(error: std::io::Error) -> String {
 /// installer on the updater task while the user decides in the window.
 #[derive(Clone)]
 pub enum Notice {
+    /// Send the user’s decision to the waiting update task.
     Offer(async_channel::Sender<bool>),
+    /// Status text and optional download percentage for the window.
     Progress { label: String, percent: Option<u8> },
 }
 impl gpui::Global for Notice {}
 
 fn progress(event: UpdaterEvent) -> Notice {
-    let percent = match &event {
-        UpdaterEvent::DownloadProgress { percent, .. } => percent.map(|n| n.clamp(0., 100.) as u8),
-        _ => None,
-    };
-    let label = match event {
+    let (label, percent) = match event {
         UpdaterEvent::DownloadProgress {
             percent: Some(p), ..
-        } => format!("Downloading update {}%", p.clamp(0., 100.) as u8),
-        UpdaterEvent::DownloadProgress { bytes, .. } => {
-            format!("Downloading update {:.1} MiB", bytes as f64 / 1048576.)
+        } => {
+            let percent = p.clamp(0., 100.) as u8;
+            (format!("Downloading update {percent}%"), Some(percent))
         }
-        UpdaterEvent::Downloaded { .. } => "Installing update…".into(),
-        _ => "Downloading update…".into(),
+        UpdaterEvent::DownloadProgress { bytes, .. } => (
+            format!("Downloading update {:.1} MiB", bytes as f64 / 1048576.),
+            None,
+        ),
+        UpdaterEvent::Downloaded { .. } => ("Installing update…".into(), None),
+        _ => ("Downloading update…".into(), None),
     };
     Notice::Progress { label, percent }
 }
@@ -336,6 +356,16 @@ fn update_feedback() {
     }
     assert!(progress_title(UpdaterEvent::Downloaded { version: None }).contains("Installing"));
     assert!(progress_title(UpdaterEvent::Checking).contains("Downloading"));
+    assert!(matches!(
+        progress(UpdaterEvent::DownloadProgress {
+            bytes: 1,
+            percent: Some(110.)
+        }),
+        Notice::Progress {
+            percent: Some(100),
+            ..
+        }
+    ));
 }
 
 fn relaunching() -> Result<()> {
@@ -347,7 +377,8 @@ fn replace(file: NamedTempFile, target: &std::path::Path) -> Result<()> {
     if !target.is_absolute() || target.is_symlink() || !target.is_file() {
         return Err("Invalid AppImage path".into());
     }
-    let mut staged = NamedTempFile::new_in(target.parent().unwrap()).map_err(err)?;
+    let parent = target.parent().ok_or("Invalid AppImage path")?;
+    let mut staged = NamedTempFile::new_in(parent).map_err(err)?;
     std::io::copy(
         &mut std::fs::File::open(file.path()).map_err(err)?,
         &mut staged,
@@ -388,9 +419,11 @@ static ASKED: Mutex<Option<Version>> = Mutex::new(None);
 /// A timer asks once about each version, so Cancel is not undone a quarter of
 /// an hour later. Check for Updates always asks.
 fn ask(asked: &mut Option<Version>, version: &Version, automatic: bool) -> bool {
-    let repeated = asked.as_ref() == Some(version);
+    if asked.as_ref() == Some(version) {
+        return !automatic;
+    }
     *asked = Some(version.clone());
-    !(automatic && repeated)
+    true
 }
 struct Check;
 impl Drop for Check {
@@ -419,11 +452,11 @@ fn check(window: &mut gpui::Window, cx: &mut gpui::App, automatic: bool) {
                 let Some(package) = package else {
                     return Ok::<_, String>("AgentRQ is up to date");
                 };
-                if !ask(
-                    &mut ASKED.lock().unwrap_or_else(|e| e.into_inner()),
-                    &package.version,
-                    automatic,
-                ) {
+                let offer = {
+                    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+                    ask(&mut asked, &package.version, automatic)
+                };
+                if !offer {
                     return Ok("");
                 }
                 quiet = false;
@@ -433,6 +466,8 @@ fn check(window: &mut gpui::Window, cx: &mut gpui::App, automatic: bool) {
                     w.refresh();
                 })
                 .map_err(err)?;
+                // A closed window cancels the offer. After acceptance the installer
+                // runs to completion even if the window stops receiving progress.
                 if !answer.recv().await.unwrap_or(false) {
                     let _ = cx.update(|w, cx| {
                         cx.remove_global::<Notice>();
@@ -448,6 +483,7 @@ fn check(window: &mut gpui::Window, cx: &mut gpui::App, automatic: bool) {
                 });
                 let install = cx.background_executor().spawn(async move {
                     let verified = package.download(|event| {
+                        // Only the latest progress matters while a receiver exists.
                         let _ = tx.force_send(event);
                     })?;
                     drop(tx);
