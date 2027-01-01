@@ -82,6 +82,18 @@ pub fn summary(t: api::Task) -> Option<Task> {
             .map(|stamp| relative(chrono::Utc::now().timestamp() - stamp.timestamp()))
             .unwrap_or_default(),
         waiting_on: t.waiting_on.unwrap_or_default(),
+        owner_picture: t
+            .additional
+            .get("owner")
+            .and_then(|v| v["picture"].as_str())
+            .unwrap_or_default()
+            .into(),
+        owner_id: t
+            .additional
+            .get("owner")
+            .and_then(|v| v["userId"].as_str())
+            .unwrap_or_default()
+            .into(),
         owner: t
             .additional
             .get("owner")
@@ -480,6 +492,7 @@ pub fn message(m: api::Message) -> Message {
     let surface = surface(&meta).or_else(|| crate::questions::form(&meta));
     let card = surface.as_ref().map(Surface::compile);
     Message {
+        user_id: m.by_user_id.unwrap_or_default(),
         agent: m.agent,
         id,
         created: m
@@ -577,9 +590,11 @@ mod tests {
     }
     #[test]
     fn wire_records() {
-        let t=summary(serde_json::from_value(json!({"id":"a","workspaceId":"w","owner":{"name":"Me"},"status":"notstarted","assignee":"human"})).unwrap()).unwrap();
+        let t=summary(serde_json::from_value(json!({"id":"a","workspaceId":"w","owner":{"name":"Me","userId":"a1","picture":"/photo"},"status":"notstarted","assignee":"human"})).unwrap()).unwrap();
         assert!(t.pending);
         assert_eq!(t.owner, "Me");
+        assert_eq!(t.owner_id, "a1");
+        assert_eq!(t.owner_picture, "/photo");
         let w=workspace(serde_json::from_value(json!({"id":"w","name":"Work","agentCommands":{"commands":[{"name":"start"},"/end"]}})).unwrap()).unwrap();
         assert_eq!(w.commands, ["/start", "/end"]);
     }

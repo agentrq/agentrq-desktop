@@ -9,6 +9,8 @@ use ui::editor::{Editor, Mode};
 
 #[path = "screens/login.rs"]
 mod login;
+#[path = "pictures.rs"]
+mod pictures;
 #[path = "profiles.rs"]
 mod profiles;
 #[path = "screens/connection.rs"]
@@ -16,6 +18,10 @@ mod server;
 
 #[derive(Default)]
 pub(super) struct Connection {
+    pictures: pictures::Pictures,
+    pub(super) user: String,
+    pub(super) people: HashMap<String, (String, String)>,
+    requested: HashSet<String>,
     tx: Option<async_channel::Sender<Command>>,
     pump: Option<gpui::Task<()>>,
     address: Option<Entity<Editor>>,
@@ -209,6 +215,7 @@ impl Desktop {
                     self.connection.cancelling = false;
                 }
             }
+            Update::Picture(key, image) => self.connection.pictures.ready(key, image, cx),
             Update::Identity(id, account) => {
                 if let Some(row) = self.connection.profiles.iter_mut().find(|p| p.id == id) {
                     row.account = Some(account);
@@ -230,7 +237,8 @@ impl Desktop {
                 self.connection.busy = false;
                 self.toast = message;
             }
-            Update::Signed(name, api, id, drafts, landing, addons, linked) => {
+            Update::Signed(user, name, api, id, drafts, landing, addons, linked) => {
+                self.connection.user = user;
                 self.connection.offline = false;
                 self.connection.secret = None;
                 self.connection.signup = false;
@@ -315,6 +323,10 @@ impl Desktop {
                 }
             }
             Update::SignedOut(expired) => {
+                self.connection.pictures.clear(cx);
+                self.connection.user.clear();
+                self.connection.people.clear();
+                self.connection.requested.clear();
                 self.connection.resuming.clear();
                 if cx.has_global::<AccountClock>() {
                     cx.remove_global::<AccountClock>();
@@ -464,7 +476,41 @@ impl Desktop {
                     t.trace.live.insert(id.to_owned(), activity);
                 }
             }
+            Update::People(people) => {
+                for person in people {
+                    if let Some(id) = person.id {
+                        let name = if person.former == Some(true) {
+                            "Former member".into()
+                        } else {
+                            person
+                                .name
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| "Member".into())
+                        };
+                        self.connection
+                            .people
+                            .insert(id, (name, person.picture.unwrap_or_default()));
+                    }
+                }
+            }
             Update::Feed(key, start, changes, activity) => {
+                if self.connection.team_id.is_empty() && !self.connection.user.is_empty() {
+                    let mut fetch = false;
+                    if start == 0 {
+                        self.connection.requested.clear();
+                    }
+                    for m in &changes {
+                        if !m.user_id.is_empty()
+                            && m.user_id != self.connection.user
+                            && !self.connection.people.contains_key(&m.user_id)
+                        {
+                            fetch |= self.connection.requested.insert(m.user_id.clone());
+                        }
+                    }
+                    if fetch {
+                        self.dispatch(Command::People(key.clone()));
+                    }
+                }
                 let t = self.threads.entry(key.clone()).or_default();
                 let end = t.messages.len();
                 if start <= end {
@@ -714,6 +760,7 @@ fn expired_profiles_resume_their_own_editor(cx: &mut gpui::TestAppContext) {
         let server = "https://test.invalid";
         let local = Local::open(&root, id, server, "user", "").unwrap();
         Update::Signed(
+            "me".into(),
             "User".into(),
             Api::new(server).unwrap(),
             id.into(),

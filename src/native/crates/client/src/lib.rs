@@ -68,6 +68,7 @@ fn demo_is_isolated() {
 }
 
 pub mod api;
+mod picture;
 pub mod routes;
 pub use agentrq_desktop_core::{identity, server_config};
 

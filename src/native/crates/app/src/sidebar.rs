@@ -488,7 +488,15 @@ impl Desktop {
                     && owners.insert(&o.user_id)
                     && owners.len() <= 3
                 {
-                    avatars = avatars.child(ui::rows::avatar(label, p, 16., None).ml(px(-4.)));
+                    avatars = avatars.child(
+                        ui::rows::avatar(
+                            label,
+                            p,
+                            16.,
+                            o.picture.as_deref().and_then(|url| self.picture(url)),
+                        )
+                        .ml(px(-4.)),
+                    );
                 }
                 if let Some(task) = self
                     .search_tasks()
@@ -595,7 +603,7 @@ impl Desktop {
                     .render(
                         path.clone(),
                         p,
-                        ui::rows::avatar(owner, p, 14., None),
+                        ui::rows::avatar(owner, p, 16., self.picture(&task.owner_picture)),
                         icons::mark(task.tone(), p, 0, false),
                         cx.listener(move |t, _, _, cx| {
                             t.visit(path.clone());
@@ -732,7 +740,7 @@ impl Desktop {
                     })
                     .justify_center()
                     .h(px(28.))
-                    .child(ui::rows::avatar(&self.account, p, 16., None)),
+                    .child(self.account_avatar(16., p)),
                 );
         }
         let group = |s| {
@@ -1155,7 +1163,7 @@ impl Desktop {
                         .gap(px(10.))
                         .h(px(28.))
                         .child(
-                            ui::rows::avatar(&self.account, p, 16., None)
+                            self.account_avatar(16.,p)
                                 .bg(rgb(p.stage))
                                 .shadow(ui::theme::shadow_sm()),
                         )

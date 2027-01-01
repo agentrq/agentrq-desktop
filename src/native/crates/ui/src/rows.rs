@@ -358,7 +358,12 @@ pub fn avatar(name: &str, p: Palette, size: f32, picture: Option<ImageSource>) -
         .text_size(px(size / 2.))
         .line_height(px(size));
     match picture {
-        Some(src) => base.child(img(src).size_full().object_fit(ObjectFit::Cover)),
+        Some(src) => base.child(
+            img(src)
+                .size_full()
+                .rounded_full()
+                .object_fit(ObjectFit::Cover),
+        ),
         None => base.child(initial),
     }
 }
@@ -813,4 +818,70 @@ mod tests {
         }
         assert_eq!(count.get(), 1);
     }
+}
+
+/// Bound the decoded dimensions as well as the transfer. Pre-crop the first
+/// frame once at twice the largest native avatar size, in GPUI's BGRA order.
+pub fn picture(bytes: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    if !matches!(
+        reader.format()?,
+        image::ImageFormat::Jpeg
+            | image::ImageFormat::Png
+            | image::ImageFormat::WebP
+            | image::ImageFormat::Gif
+    ) {
+        return None;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
+    let side = image.width().min(image.height());
+    if side == 0 {
+        return None;
+    }
+    let mut pixels = image
+        .crop_imm(
+            (image.width() - side) / 2,
+            (image.height() - side) / 2,
+            side,
+            side,
+        )
+        .resize_exact(112, 112, image::imageops::FilterType::Lanczos3)
+        .to_rgba8();
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(std::sync::Arc::new(gpui::RenderImage::new(vec![
+        image::Frame::new(pixels),
+    ])))
+}
+
+#[std::prelude::v1::test]
+fn avatar_decoding_is_bounded_and_cropped() {
+    use image::{ImageFormat::*, Rgb, RgbImage};
+    for format in [Jpeg, Png, WebP, Gif] {
+        let mut out = std::io::Cursor::new(Vec::new());
+        let sample = RgbImage::from_fn(192, 96, |x, _| {
+            if (48..144).contains(&x) {
+                Rgb([250, 0, 0])
+            } else {
+                Rgb([0, 0, 250])
+            }
+        });
+        sample.write_to(&mut out, format).unwrap();
+        let img = picture(out.get_ref()).unwrap();
+        let bytes = img.as_bytes(0).unwrap();
+        assert_eq!(bytes.len(), 112 * 112 * 4);
+        assert!(bytes[2] > 220 && bytes[0] < 25);
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    RgbImage::new(4097, 1).write_to(&mut out, Png).unwrap();
+    assert!(picture(out.get_ref()).is_none());
+    assert!(picture(b"not a photo").is_none());
 }

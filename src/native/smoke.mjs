@@ -108,12 +108,21 @@ const server = createServer(async (req, res) => {
   if (path === '/api/v1/auth/config') {
     return res.end('{"rootLoginEnabled":true,"oauth2Providers":[{"id":"local","name":"Local"}]}')
   }
+  if (path === '/photo' || path === '/photo.png') {
+    assert.match(req.headers.cookie || '', /\bat=(provider|password)\b/)
+    if (path === '/photo') {
+      res.writeHead(302, { location: '/photo.png' })
+      return res.end()
+    }
+    res.setHeader('Content-Type', 'image/png')
+    return res.end(readFileSync('sample.png'))
+  }
   if (path === '/api/v1/auth/user') {
     const method = req.headers.cookie?.match(/\bat=(provider|password)\b/)?.[1]
     if (!method) res.statusCode = 401
     else {
       verified.add(method)
-      return res.end('{"id":"demo","name":"Preview"}')
+      return res.end('{"id":"demo","name":"Preview","picture":"/photo"}')
     }
   }
   if (path === '/api/v1/auth/refresh') res.statusCode = 401

@@ -1647,19 +1647,15 @@ impl Desktop {
             .child(if team {
                 row()
                     .gap(px(6.))
-                    .child(
-                        row()
-                            .size(px(24.))
-                            .rounded_full()
-                            .justify_center()
-                            .bg(rgb(p.line))
-                            .child(text(
-                                author.chars().next().unwrap_or('?').to_string(),
-                                10.,
-                                15.,
-                                p.button,
-                            )),
-                    )
+                    .child(ui::rows::avatar(
+                        &author,
+                        p,
+                        24.,
+                        d.additional
+                            .get("ownerPicture")
+                            .and_then(|v| v.as_str())
+                            .and_then(|url| self.connection.picture(&self.profile, url)),
+                    ))
                     .child(text(author, 11., 16., color.ink).font_weight(FontWeight::BOLD))
                     .child(text(format!("· updated {updated}"), 11., 16., color.ink))
             } else {

@@ -119,19 +119,15 @@ impl Desktop {
                         .border_t_1()
                         .border_color(rgba(0x00000019))
                         .px(px(20.))
-                        .child(
-                            row()
-                                .size(px(24.))
-                                .rounded_full()
-                                .justify_center()
-                                .bg(rgb(p.rail))
-                                .child(text(
-                                    name.chars().next().unwrap_or('?').to_string(),
-                                    10.,
-                                    15.,
-                                    p.button,
-                                )),
-                        )
+                        .child(ui::rows::avatar(
+                            &name,
+                            p,
+                            24.,
+                            d.additional
+                                .get("ownerPicture")
+                                .and_then(|v| v.as_str())
+                                .and_then(|url| self.connection.picture(&self.profile, url)),
+                        ))
                         .child(
                             text(format!("{name} · {}", stamp(d)), 11., 16.5, color.muted())
                                 .truncate(),

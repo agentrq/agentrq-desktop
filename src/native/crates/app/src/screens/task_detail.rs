@@ -544,6 +544,24 @@ impl Desktop {
                     })
                     .child(title),
             )
+            .when_some(
+                task.filter(|t| !self.team().is_empty() && !t.owner.is_empty()),
+                |d, t| {
+                    d.child(ui::rows::avatar(
+                        &t.owner,
+                        p,
+                        16.,
+                        self.picture(&t.owner_picture),
+                    ))
+                    .when(!narrow, |d| {
+                        d.child(
+                            text(t.owner.clone(), 10., 15., p.quiet)
+                                .max_w(px(96.))
+                                .truncate(),
+                        )
+                    })
+                },
+            )
             .child(tabs)
             .when_some(
                 self.work
@@ -1000,8 +1018,28 @@ impl Desktop {
                     .child(rule()),
             );
         }
+        let other = !m.user_id.is_empty()
+            && !self.connection.user.is_empty()
+            && m.user_id != self.connection.user;
+        let person = other.then(|| {
+            if self.connection.team_id.is_empty() {
+                self.connection
+                    .people
+                    .get(&m.user_id)
+                    .map(|(name, url)| (name.as_str(), url.as_str()))
+            } else {
+                self.connection
+                    .team_tasks
+                    .iter()
+                    .find(|t| &t.key == key && t.owner_id == m.user_id)
+                    .map(|t| (t.owner.as_str(), t.owner_picture.as_str()))
+            }
+            .unwrap_or(("Member", ""))
+        });
         let sender = if i == 0 {
             "Task".into()
+        } else if let Some((name, _)) = person {
+            name.to_owned()
         } else if m.mine {
             "You".into()
         } else if m.metadata["type"] == "draft" {
@@ -1059,6 +1097,14 @@ impl Desktop {
                 row()
                     .gap(px(6.))
                     .mb(px(5.))
+                    .when_some(person, |d, (name, url)| {
+                        d.child(ui::rows::avatar(
+                            name,
+                            p,
+                            14.,
+                            self.connection.picture(&self.profile, url),
+                        ))
+                    })
                     .when(!m.mine, |d| d.child(icon(ui::icons::AGENT, 12., p.quiet)))
                     .child(text(label, 9., 14., p.quiet).font_weight(FontWeight::SEMIBOLD))
                     .when_some(
@@ -1080,6 +1126,21 @@ impl Desktop {
                             )
                         },
                     ),
+            );
+        }
+        if i == 0
+            && let Some((name, url)) = person
+        {
+            block = block.child(
+                row()
+                    .gap(px(6.))
+                    .child(ui::rows::avatar(
+                        name,
+                        p,
+                        14.,
+                        self.connection.picture(&self.profile, url),
+                    ))
+                    .child(text(format!("Created by {name}"), 10., 15., p.quiet)),
             );
         }
         let raw = thread.raw.contains(&m.id);

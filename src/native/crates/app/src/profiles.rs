@@ -60,20 +60,20 @@ fn duplicate(profile: &Profile, all: &[Profile]) -> Option<String> {
         .map(|other| format!("Same account as {}", title(other)))
 }
 
-fn avatar(person: &Profile, size: f32, p: Palette) -> Stateful<Div> {
-    let photo = person
-        .account
-        .as_ref()
-        .map(|a| a.picture.as_str())
-        .filter(|s| s.starts_with("https://"))
-        .map(gpui::ImageSource::from);
-    ui::rows::avatar(title(person), p, size, photo).bg(rgb(if p.stage == theme::DARK.stage {
-        0x27272a
-    } else {
-        0xf3f4f6
-    }))
+impl Desktop {
+    fn avatar(&self, person: &Profile, size: f32, p: Palette) -> Stateful<Div> {
+        let photo = person
+            .account
+            .as_ref()
+            .map(|a| a.picture.as_str())
+            .and_then(|url| self.connection.picture(&person.id, url));
+        ui::rows::avatar(title(person), p, size, photo).bg(rgb(if p.stage == theme::DARK.stage {
+            0x27272a
+        } else {
+            0xf3f4f6
+        }))
+    }
 }
-
 impl Connection {
     pub(in crate::shell) fn demo() -> Self {
         let list = client::server_config::migrate_config(&serde_json::json!({
@@ -134,12 +134,19 @@ impl Desktop {
         self.active_profile().map_or("", |r| &r.server_url)
     }
 
+    pub(in crate::shell) fn account_picture(&self) -> Option<gpui::ImageSource> {
+        self.active_profile()?
+            .account
+            .as_ref()
+            .and_then(|a| self.picture(&a.picture))
+    }
+
+    pub(in crate::shell) fn account_avatar(&self, size: f32, p: Palette) -> Stateful<Div> {
+        ui::rows::avatar(&self.account, p, size, self.account_picture())
+    }
+
     pub(in crate::shell) fn title_avatar(&self, size: f32, p: Palette) -> Stateful<Div> {
-        self.active_profile()
-            .map_or_else(
-                || ui::rows::avatar(&self.account, p, size, None),
-                |r| avatar(r, size, p),
-            )
+        self.account_avatar(size, p)
             .bg(rgb(p.stage))
             .font_weight(FontWeight::BOLD)
             .text_size(px(if size == 28. { 11. } else { 18. }))
@@ -258,7 +265,7 @@ impl Desktop {
                     .pt(px(6.))
                     .pb(px(11.))
                     .gap(px(10.))
-                    .child(avatar(active, 32., p).text_size(px(12.)))
+                    .child(self.avatar(active, 32., p).text_size(px(12.)))
                     .child(labels),
             );
         } else {
@@ -360,7 +367,7 @@ impl Desktop {
             .rounded(px(4.))
             .tooltip(move |_, cx| cx.new(|_| Tooltip(sub.clone(), p)).into())
             .child(
-                avatar(person, 24., p)
+                self.avatar(person, 24., p)
                     .border_1()
                     .border_color(rgb(if self.dark { 0x3f3f46 } else { p.line }))
                     .text_size(px(10.))

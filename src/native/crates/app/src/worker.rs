@@ -22,6 +22,8 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use crate::shell::workspace_menu::{Reply as WorkspaceReply, Request as WorkspaceRequest};
 
 pub enum Command {
+    People(Key),
+    Picture((String, String)),
     Workspace(u64, String, WorkspaceRequest),
     Change(Key, crate::shell::actions::Change),
     Device(serde_json::Value),
@@ -52,6 +54,8 @@ pub enum Command {
     Terminal(Key, String, u64),
 }
 pub enum Update {
+    People(Vec<r::GetWorkspacesIdTasksTaskIdPeopleReplyPeopleItem>),
+    Picture((String, String), Option<Arc<gpui::RenderImage>>),
     Workspace(u64, Result<WorkspaceReply>),
     #[cfg(feature = "voice")]
     VoiceLanguages(HashMap<String, String>),
@@ -64,6 +68,7 @@ pub enum Update {
     Browser(guest::SignIn),
     LoginEnded(Option<String>),
     Signed(
+        String,
         String,
         Api,
         String,
@@ -317,6 +322,7 @@ async fn run(
             .is_some_and(|a| a.iter().any(|s| s == "projects"));
         let _ = out
             .send(Update::Signed(
+                user.id.unwrap_or_default(),
                 user.name.or(user.email).unwrap_or_else(|| "Account".into()),
                 session.api.clone(),
                 session.id.clone(),
@@ -554,6 +560,7 @@ impl Stream {
             return None;
         }
         let mut next = vec![Arc::new(r::Message {
+            by_user_id: thread.task.created_by_user_id.clone(),
             text: thread.task.body.clone(),
             attachments: thread.task.attachments.clone(),
             metadata: Some(serde_json::json!({
@@ -566,6 +573,7 @@ impl Stream {
         })];
         if let Some(first) = self.previous.first()
             && first.text == next[0].text
+            && first.by_user_id == next[0].by_user_id
             && first.attachments == next[0].attachments
             && first.metadata == next[0].metadata
         {
@@ -699,7 +707,9 @@ async fn online(
     let mut reading_registry = true;
     let mut agent_names = Vec::new();
     let mut identities = tokio::task::JoinSet::new();
+    let mut photos = HashMap::from([(session.id.clone(), api.clone())]);
     for other in profiles_store.other_sessions() {
+        photos.insert(other.id.clone(), other.api.clone());
         identities.spawn(async move {
             let user = r::get_auth_user()
                 .timeout(std::time::Duration::from_millis(
@@ -972,6 +982,32 @@ async fn online(
                 }
             }
             Input::Request(cmd) => match cmd {
+                Command::People(key) => {
+                    if state.team.is_empty() {
+                        let api = api.clone();
+                        identities.spawn(async move {
+                            let reply =
+                                r::get_workspaces_id_tasks_task_id_people(&key.space, &key.id)
+                                    .send(&api)
+                                    .await
+                                    .ok()?;
+                            Some(Update::People(reply.people?))
+                        });
+                    }
+                }
+                Command::Picture(key) => {
+                    let source = photos.get(&key.0).cloned();
+                    identities.spawn(async move {
+                        let image = async {
+                            let bytes = source?.picture(&key.1).await?;
+                            tokio::task::spawn_blocking(move || ui::rows::picture(&bytes))
+                                .await
+                                .ok()?
+                        }
+                        .await;
+                        Some(Update::Picture(key, image))
+                    });
+                }
                 Command::FindCached(reply) => {
                     let tasks = local
                         .as_ref()
@@ -1162,6 +1198,7 @@ async fn online(
                             });
                             let _ = out.send(Update::Plan(k.clone(), plan)).await;
                             let mut messages = vec![records::message(r::Message {
+                                by_user_id: t.created_by_user_id,
                                 text: t.body,
                                 attachments: t.attachments,
                                 ..Default::default()

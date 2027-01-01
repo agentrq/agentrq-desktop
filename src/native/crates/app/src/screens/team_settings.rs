@@ -4,7 +4,7 @@
 
 //! AV016 · Team membership and versioned sharing controls.
 use super::account::*;
-use gpui::{Focusable, FontWeight, Role, Toggled, div, rgb};
+use gpui::{Focusable, Role, Toggled, div, rgb};
 const TABS: &[(&str, &str)] = &[
     ("members", "Members"),
     ("invitations", "Invitations"),
@@ -258,12 +258,6 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         "members" => {
             for person in members {
                 let label = person_name(person);
-                let initial = label
-                    .chars()
-                    .next()
-                    .unwrap_or('?')
-                    .to_uppercase()
-                    .to_string();
                 let id = s(&person["userId"]).to_owned();
                 b = b.child(
                     row()
@@ -271,17 +265,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         .py(px(10.))
                         .border_b_1()
                         .border_color(rgb(p.p.line))
-                        .child(
-                            row()
-                                .size(px(24.))
-                                .rounded_full()
-                                .bg(rgb(p.p.line))
-                                .justify_center()
-                                .child(
-                                    line(initial, 10., 15., p.p.quiet)
-                                        .font_weight(FontWeight::BOLD),
-                                ),
-                        )
+                        .child(p.avatar(person, 24., cx))
                         .child(
                             col()
                                 .flex_1()
@@ -437,13 +421,18 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 b = b.child(p.help("Nothing yet."))
             }
             for i in items {
-                b = b.child(p.help(format!(
-                    "{} · {} · {} {}",
-                    s(&i["createdAt"]),
-                    s(&i["actor"]["name"]),
-                    s(&i["action"]),
-                    s(&i["targetEmail"])
-                )))
+                b = b.child(
+                    row()
+                        .gap(px(6.))
+                        .child(p.avatar(&i["actor"], 16., cx))
+                        .child(p.help(format!(
+                            "{} · {} · {} {}",
+                            s(&i["createdAt"]),
+                            s(&i["actor"]["name"]),
+                            s(&i["action"]),
+                            s(&i["targetEmail"])
+                        ))),
+                )
             }
             if items.len() >= 20 && m["end"] != true {
                 let cursor = s(&items.last().unwrap()["id"]).to_owned();

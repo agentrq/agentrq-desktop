@@ -922,13 +922,12 @@ impl Desktop {
             });
             identity = identity
                 .child(if !scope.team.is_empty() {
-                    text(
-                        t.owner.chars().next().unwrap_or('?').to_string(),
-                        10.,
-                        15.,
-                        p.quiet,
-                    )
-                    .flex_none()
+                    div().flex_none().child(ui::rows::avatar(
+                        &t.owner,
+                        p,
+                        14.,
+                        self.connection.picture(&self.profile, &t.owner_picture),
+                    ))
                 } else if !scope.workspace.is_empty() {
                     div().flex_none().child(icon(icons::FORK, 12., p.quiet))
                 } else {

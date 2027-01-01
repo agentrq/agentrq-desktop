@@ -138,6 +138,8 @@ pub struct Task {
     pub status: String,
     pub waiting_on: i64,
     pub owner: String,
+    pub owner_picture: String,
+    pub owner_id: String,
     pub age: String,
     pub pending: bool,
     pub human: bool,
@@ -167,6 +169,7 @@ pub struct Attachment {
 
 #[derive(Default)]
 pub struct Message {
+    pub user_id: String,
     pub agent: Option<String>,
     pub created: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub id: String,

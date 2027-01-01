@@ -603,7 +603,12 @@ impl Desktop {
                                     })
                                     .flex_none()
                                     .gap(px(4.))
-                                    .child(ui::rows::avatar(&task.owner, p, 16., None))
+                                    .child(ui::rows::avatar(
+                                        &task.owner,
+                                        p,
+                                        16.,
+                                        this.connection.picture(&this.profile, &task.owner_picture),
+                                    ))
                                     .when(!narrow, |d| {
                                         d.max_w(px(96.)).child(
                                             text(task.owner.clone(), 10., 15., p.quiet).truncate(),

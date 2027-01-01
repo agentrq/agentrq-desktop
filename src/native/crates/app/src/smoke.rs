@@ -111,6 +111,14 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
             }) {
                 frame(cx).await;
             }
+            let deadline = std::time::Instant::now() + Duration::from_secs(12);
+            while !view!(|d, _, _| d.account_picture().is_some()) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "profile picture missing after sign-in"
+                );
+                frame(cx).await;
+            }
             if phase == "provider" {
                 released(cx).await;
             }

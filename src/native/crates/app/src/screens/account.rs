@@ -87,6 +87,23 @@ pub(crate) fn mount(
     div().size_full().child(view)
 }
 impl Page {
+    pub(super) fn avatar(
+        &self,
+        person: &serde_json::Value,
+        size: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let name = person["name"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .or_else(|| person["email"].as_str())
+            .unwrap_or("?");
+        let picture = person["picture"]
+            .as_str()
+            .and_then(|url| self.desktop.upgrade()?.read(cx).picture(url));
+        ui::rows::avatar(name, self.p, size, picture)
+    }
+
     fn new(
         desktop: WeakEntity<Desktop>,
         draw: Draw,
