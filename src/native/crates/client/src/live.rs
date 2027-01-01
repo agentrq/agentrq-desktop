@@ -1003,6 +1003,7 @@ async fn connect(api: &Api, tx: &Sender, delay: &mut u64) -> Result<std::convert
         if let Some(id) = &api.page_account {
             stream = stream.header("x-agentrq-page-account", id);
         }
+        api.wait_for_limit().await;
         let r = timeout(Duration::from_secs(30), stream.send())
             .await
             .map_err(|_| Error::Timeout)?
@@ -1015,6 +1016,11 @@ async fn connect(api: &Api, tx: &Sender, delay: &mut u64) -> Result<std::convert
         );
         match r.status().as_u16() {
             200 => break r,
+            429 => {
+                return Err(api
+                    .limited(r.headers().get("retry-after").and_then(|v| v.to_str().ok()))
+                    .await);
+            }
             401 if !retried => {
                 api.renew(generation).await?;
                 retried = true;

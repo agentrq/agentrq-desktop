@@ -26,6 +26,8 @@ pub enum Error {
     Maintenance(Value),
     #[error("HTTP {0}: {1}")]
     Http(u16, Value),
+    #[error("Too many requests. Try again in {0} second{suffix}.", suffix = if *.0 == 1 { "" } else { "s" })]
+    RateLimited(u64),
     #[error("request timed out")]
     Timeout,
     #[error("transfer exceeds size limit")]
@@ -78,6 +80,7 @@ pub enum AccountRefusal {
 /// Server-wide notices must reach the shell even when a page made the call.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageNotice {
+    RateLimited(String),
     Maintenance(Value),
     Closed { page: String, message: String },
 }
@@ -88,6 +91,7 @@ pub struct Api {
     pub(crate) base: String,
     pub(crate) http: reqwest::Client,
     generation: Arc<Mutex<u64>>,
+    resume: Arc<Mutex<Option<tokio::time::Instant>>>,
     notices: tokio::sync::watch::Sender<Option<PageNotice>>,
     refusal: Arc<std::sync::OnceLock<AccountRefusal>>,
     pub(crate) page_account: Option<String>,
@@ -114,6 +118,7 @@ impl Api {
             http,
             base,
             generation: Default::default(),
+            resume: Default::default(),
             notices: tokio::sync::watch::channel(None).0,
             refusal: Default::default(),
             page_account: None,
@@ -200,12 +205,45 @@ impl Api {
         ))
     }
 
+    // Session cookies put these requests in the browser bucket. A refusal
+    // delays subsequent calls across all clones, without replaying a write.
+    pub(crate) async fn wait_for_limit(&self) {
+        loop {
+            let until = *self.resume.lock().await;
+            match until {
+                Some(at) if at > tokio::time::Instant::now() => tokio::time::sleep_until(at).await,
+                _ => return,
+            }
+        }
+    }
+
+    pub(crate) async fn limited(&self, header: Option<&str>) -> Error {
+        let seconds = header
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(60)
+            .max(1);
+        let now = tokio::time::Instant::now();
+        let until = now + Duration::from_secs(seconds.into());
+        let mut resume = self.resume.lock().await;
+        let deadline = resume.unwrap_or(now).max(until);
+        *resume = Some(deadline);
+        let error = Error::RateLimited((deadline - now).as_secs_f64().ceil() as u64);
+        let _ = self
+            .notices
+            .send(Some(PageNotice::RateLimited(error.to_string())));
+        error
+    }
+
     async fn once<T>(
         &self,
         req: &Request<T>,
         request: reqwest::RequestBuilder,
     ) -> Result<Response<Vec<u8>>> {
+        self.wait_for_limit().await;
         let reply = upstream::send_prepared(request, req.timeout_ms, req.limits).await?;
+        if reply.status == 429 {
+            return Err(self.limited(reply.header("retry-after")).await);
+        }
         self.note_refusal(reply.status, reply.header("x-agentrq-refusal"));
         let content_type = reply.header("content-type").map(str::to_owned);
         let disposition = reply.header("content-disposition").map(str::to_owned);

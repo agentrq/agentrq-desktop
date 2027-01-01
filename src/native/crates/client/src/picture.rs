@@ -40,6 +40,9 @@ impl Api {
             {
                 return None;
             }
+            if signed {
+                self.wait_for_limit().await;
+            }
             let http = if signed { &self.http } else { &public };
             let mut response = http
                 .get(url.clone())
@@ -47,6 +50,16 @@ impl Api {
                 .send()
                 .await
                 .ok()?;
+            if signed && response.status().as_u16() == 429 {
+                self.limited(
+                    response
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok()),
+                )
+                .await;
+                return None;
+            }
             if response.status().is_redirection() {
                 url = url
                     .join(response.headers().get(LOCATION)?.to_str().ok()?)

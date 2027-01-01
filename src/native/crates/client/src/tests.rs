@@ -377,3 +377,33 @@ mod automation;
 mod tasks;
 mod teams;
 mod workspaces;
+
+#[tokio::test]
+async fn a_rate_limit_delays_the_next_call_across_clones_without_replaying() {
+    let server =
+        TestServer::start(|_| reply("429 Too Many Requests", &["Retry-After: 1"], "")).await;
+    let api = Api::new(&server.url).unwrap();
+    let notices = api.page_notices();
+    let error = get_auth_user().send(&api).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Too many requests. Try again in 1 second."
+    );
+    assert_eq!(
+        *notices.borrow(),
+        Some(crate::api::PageNotice::RateLimited(error.to_string()))
+    );
+    let start = tokio::time::Instant::now();
+    let other = api.clone();
+    assert!(matches!(
+        get_auth_config().send(&other).await,
+        Err(Error::RateLimited(1))
+    ));
+    assert!(start.elapsed() >= std::time::Duration::from_millis(950));
+    assert_eq!(server.requests().len(), 2);
+    assert!(matches!(api.limited(None).await, Error::RateLimited(60)));
+    assert_eq!(
+        api.limited(Some("0")).await.to_string(),
+        "Too many requests. Try again in 60 seconds."
+    );
+}

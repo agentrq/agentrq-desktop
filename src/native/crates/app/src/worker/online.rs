@@ -96,6 +96,9 @@ pub(super) async fn online(
             Ok(()) = notices.changed() => {
                 let notice = notices.borrow_and_update().clone();
                 match notice {
+                    Some(client::api::PageNotice::RateLimited(message)) => {
+                        let _ = out.send(Update::Failed(None, message)).await;
+                    }
                     Some(client::api::PageNotice::Maintenance(value)) => {
                         let _ = out.send(Update::Maintenance(Some(maintenance_notice(value)))).await;
                         maintenance = true;
