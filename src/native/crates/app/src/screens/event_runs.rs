@@ -18,16 +18,12 @@ impl Ops {
         let made = !list(&self.data["made"]["issues"]).is_empty();
         let has_tasks = !list(&self.data["tasks"]).is_empty();
         let mut rows = col().gap(px(8.));
+        let mut links = std::mem::take(&mut self.links);
         for issues in [true, false] {
             if (issues && !made) || (!issues && made && !has_tasks) {
                 continue;
             }
-            let items = if issues {
-                &self.data["made"]["issues"]
-            } else {
-                &self.data["tasks"]
-            }
-            .clone();
+            let has_items = if issues { made } else { has_tasks };
             let search_key = run_search_key(issues, has_tasks);
             let query = self.val(search_key, cx);
             let q = query.to_lowercase();
@@ -56,7 +52,7 @@ impl Ops {
                     },12.,16.,self.p.quiet))
                             }),
                     )
-                    .when(!list(&items).is_empty(), |d| {
+                    .when(has_items, |d| {
                         d.child(self.search_field(
                             search_key,
                             if issues { "issues" } else { "tasks" },
@@ -64,7 +60,7 @@ impl Ops {
                         ))
                     }),
             );
-            if !self.narrow && !list(&items).is_empty() {
+            if !self.narrow && has_items {
                 rows = rows.child(
                     line()
                         .pl(px(28.))
@@ -76,18 +72,23 @@ impl Ops {
                         .child(self.note("Created")),
                 );
             }
-            let spaces = self.data["workspaces"].clone();
+            let items = if issues {
+                &self.data["made"]["issues"]
+            } else {
+                &self.data["tasks"]
+            };
+            let spaces = &self.data["workspaces"];
             let place = |task: &Value| {
                 if issues {
                     return s(&task["projectName"]).to_owned();
                 }
-                list(&spaces)
+                list(spaces)
                     .iter()
                     .find(|w| w["id"] == task["workspaceId"])
                     .map(name)
                     .unwrap_or_default()
             };
-            let filtered = list(&items)
+            let filtered = list(items)
                 .iter()
                 .filter(|item| q.is_empty() || run_matches(item, &place(item), issues, &q));
             let groups = run_groups(filtered, issues, false);
@@ -148,17 +149,17 @@ impl Ops {
                     if issues {
                         content.into_any_element()
                     } else {
-                        self.entry(
-                            format!("/workspaces/{}/tasks/{}", s(&task["workspaceId"]), id(task)),
-                            task,
-                            cx,
-                        )
-                        .child(content)
-                        .into_any_element()
+                        let path =
+                            format!("/workspaces/{}/tasks/{}", s(&task["workspaceId"]), id(task));
+
+                        self.entry(&mut links, path, task, cx)
+                            .child(content)
+                            .into_any_element()
                     }
                 }));
             }
         }
+        self.links = links;
         if !made && !has_tasks {
             let message = if self.key == "V029" {
                 self.note("A run begins when the start event fires; the task each step makes is listed here.")

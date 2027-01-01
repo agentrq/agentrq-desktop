@@ -182,7 +182,6 @@ fn request_outcomes_distinguish_failure_from_rejection() {
 }
 
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
-    let data = o.data.clone();
     let p = o.p;
     let new = |o: &mut Ops, cx: &mut Cx| o.go("/events/hooks/new".into(), cx);
     let mut page = col()
@@ -213,6 +212,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .to_lowercase()
             .contains(&query)
     };
+    let data = &o.data;
     let regs = list(&data["registrations"]);
     if regs.is_empty() {
         page = page.child(
@@ -243,6 +243,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .child(div().w(px(144.)).pl(px(12.)).child("Last request")),
         );
     }
+    let mut links = std::mem::take(&mut o.links);
     for (on, label, hint) in [
         (true, "On", ""),
         (false, "Off", "Requests to their URL are refused"),
@@ -254,19 +255,21 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         if group.is_empty() {
             continue;
         }
-        group.sort_by_key(|r| name(r));
+        group.sort_by_key(|r| s(&r["name"]));
         rows = rows.child(o.group(label, group.len(), hint, cx));
         if o.folded.contains(label) {
             continue;
         }
         for v in group {
+            let path = format!("/events/hooks/{}", id(v));
+
             let last = &v["lastDelivery"];
             let hook = list(&data["hooks"])
                 .iter()
                 .find(|h| h["id"] == v["hookId"])
                 .unwrap_or(&Value::Null);
             rows = rows.child(
-                o.entry(format!("/events/hooks/{}", id(v)), v, cx)
+                o.entry(&mut links, path, v, cx)
                     .child(tile(hook, s(&v["hookName"]), true, p))
                     .child(
                         grow()
@@ -332,6 +335,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             )
         }
     }
+    o.links = links;
     if data["allowUserHooks"] == true {
         let mut own: Vec<_> = list(&data["hooks"])
             .iter()

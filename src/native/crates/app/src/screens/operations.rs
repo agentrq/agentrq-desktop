@@ -1450,16 +1450,16 @@ impl Ops {
                 .child(icon(shape, 14., self.p.muted))
         })
     }
-    fn list_delete(&self, v: &Value, cx: &Cx) -> Row {
-        self.delete(v, cx)
-            .when(self.links.len() != self.selected, |d| {
-                d.opacity(0.)
-                    .group_hover("ops-row", |d| d.opacity(1.))
-                    .focus_visible(|d| d.opacity(1.))
-            })
+    fn list_delete(&self, index: usize, v: &Value, cx: &Cx) -> Row {
+        self.delete(v, cx).when(index != self.selected, |d| {
+            d.opacity(0.)
+                .group_hover("ops-row", |d| d.opacity(1.))
+                .focus_visible(|d| d.opacity(1.))
+        })
     }
-    fn entry(&mut self, path: String, record: &Value, cx: &Cx) -> Row {
-        self.links.push(path.clone());
+    // Keep keyboard order in a separate buffer so rows can borrow their records.
+    fn entry(&self, links: &mut Vec<String>, path: String, record: &Value, cx: &Cx) -> Row {
+        links.push(path.clone());
         self.link("", path, cx)
             .aria_label(
                 record["name"]
@@ -1474,9 +1474,7 @@ impl Ops {
             .font_weight(FontWeight::NORMAL)
             .w_full()
             .h(px(40.))
-            .when(self.links.len() == self.selected, |d| {
-                d.bg(rgb(self.p.hover))
-            })
+            .when(links.len() == self.selected, |d| d.bg(rgb(self.p.hover)))
     }
     fn delete(&self, v: &Value, cx: &Cx) -> Row {
         self.delete_button(v, "Delete", cx)

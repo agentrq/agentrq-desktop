@@ -150,13 +150,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         ))
     }
     let q = o.val("search", cx).to_lowercase();
-    let data = o.data.clone();
+    let data = &o.data;
     let regs = list(&data["registrations"]);
     let mut events: Vec<_> = list(&data["events"])
         .iter()
         .filter(|v| name(v).contains(&q) || s(&v["payloadGuidelines"]).to_lowercase().contains(&q))
         .collect();
-    events.sort_by_key(|v| name(v));
+    events.sort_by_key(|v| s(&v["name"]));
     if list(&data["events"]).is_empty() {
         return page.child(col().id("empty-actions").items_center().mt(px(80.)).gap(px(12.)).child(text("No events yet",14.,20.,p.button).font_weight(FontWeight::SEMIBOLD)).child(o.note("An event is a named signal. A hook fires it when an outside service calls, an agent with workspace publishEvent, and each of its triggers turns it into a task.").text_center().max_w(px(448.))).child(o.primary("+  New event",cx,new)));
     }
@@ -197,6 +197,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .text_color(rgb(p.muted)),
         )
     }
+    let mut links = std::mem::take(&mut o.links);
     for (used, label, hint) in [
         (true, "In use", ""),
         (
@@ -224,7 +225,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         let section = o.sections.rows(label, group.len(), 40., 0.);
         rows = rows.child(section.render(|index| {
             let v = group[index];
-            let mut row = o.entry(format!("/events/{}", id(v)), v, cx).child(
+            let path = format!("/events/{}", id(v));
+
+            let mut row = o.entry(&mut links, path, v, cx).child(
                 line()
                     .flex_1()
                     .gap(px(10.))
@@ -312,9 +315,11 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         updated(&v["updatedAt"]),
                     ))
             }
-            row.child(o.list_delete(v, cx)).into_any_element()
+            row.child(o.list_delete(links.len(), v, cx))
+                .into_any_element()
         }));
     }
+    o.links = links;
     page.child(rows)
 }
 #[cfg(test)]

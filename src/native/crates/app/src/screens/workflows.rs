@@ -19,8 +19,9 @@ pub(super) fn lookup(data: &Value, source: &str, key: &str) -> String {
         .unwrap_or_else(|| key.to_owned())
 }
 pub(super) fn editor(o: &mut Ops, cx: &mut Cx) -> Div {
-    let w = o.item.clone();
-    let edit = !id(&w).is_empty();
+    let edit = !s(&o.item["id"]).is_empty();
+    let name = s(&o.item["name"]).to_owned();
+    let description = s(&o.item["description"]).to_owned();
     let p = o.p;
     let help = |msg| text(msg, 11., 17.875, p.quiet).font_weight(FontWeight::MEDIUM);
     let label = |msg| text(msg, 12., 16., p.button).font_weight(FontWeight::BOLD);
@@ -28,11 +29,11 @@ pub(super) fn editor(o: &mut Ops, cx: &mut Cx) -> Div {
         .when(!edit, |d| d.child(text("A task set to run it fires its start event on completion. From there, each step turns an event into a task in a workspace.",12.,16.,p.quiet)))
         .child(col().gap(px(6.))
             .child(line().gap(px(3.)).child(label("Name")).child(text("*",12.,16.,0xfb2c36)))
-            .child(o.field("name","Name",s(&w["name"]),1,cx)).children(o.name_error())
+            .child(o.field("name","Name",&name,1,cx)).children(o.name_error())
             .child(help("Lowercase letters, digits and underscores.")))
         .child(col().gap(px(6.))
             .child(line().justify_between().child(label("Description")).child(text("Optional",11.,16.,p.muted)))
-            .child(o.field("description","Description",s(&w["description"]),3,cx)).mb(px(12.)))
+            .child(o.field("description","Description",&description,3,cx)).mb(px(12.)))
         .child(o.options("startEventId","Start event","events",true,cx)
             .child(help(if edit {"The event that starts a run. Each step stays with the event it reacts to."}else{"The event that starts a run. It can wait, but no task can run the workflow until it has one."})));
     o.form(
@@ -158,7 +159,6 @@ fn configured(w: &Value) -> bool {
 }
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let p = o.p;
-    let data = o.data.clone();
     let new = |o: &mut Ops, _: &mut Cx| o.open("New workflow", json!({}));
     let mut page = col()
         .flex_none()
@@ -186,6 +186,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         page = page.child(remove(o, cx))
     }
     let q = o.val("search", cx).to_lowercase();
+    let data = &o.data;
     let all = list(&data["workflows"]);
     if all.is_empty() {
         return page.child(
@@ -227,6 +228,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .text_color(rgb(p.muted)),
         )
     }
+    let mut links = std::mem::take(&mut o.links);
     for (ready, label, hint) in [
         (true, "Set up", ""),
         (false, "Not set up yet", "Needs a start event and a step"),
@@ -243,14 +245,16 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         if group.is_empty() {
             continue;
         }
-        group.sort_by_key(|v| name(v));
+        group.sort_by_key(|v| s(&v["name"]));
         rows = rows.child(o.group(label, group.len(), hint, cx));
         if o.folded.contains(label) {
             continue;
         }
         for v in group {
-            let start = lookup(&data, "events", s(&v["startEventId"]));
-            let mut row = o.entry(format!("/workflows/{}", id(v)), v, cx).child(
+            let start = lookup(data, "events", s(&v["startEventId"]));
+            let path = format!("/workflows/{}", id(v));
+
+            let mut row = o.entry(&mut links, path, v, cx).child(
                 line()
                     .flex_1()
                     .child(icon(ui::icons::WORKFLOW, 16., p.muted))
@@ -311,9 +315,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     .child(o.compact_count(count(&v["stepCount"]), ui::icons::STEP))
                     .child(o.compact_count(count(&v["workspaceCount"]), ui::icons::WORKSPACE_ICON))
             }
-            rows = rows.child(row.child(o.list_delete(v, cx)))
+            rows = rows.child(row.child(o.list_delete(links.len(), v, cx)))
         }
     }
+    o.links = links;
     if o.links.is_empty() && o.folded.is_empty() {
         rows = rows.child(o.note(format!("No workflow matches “{q}”.")))
     }
