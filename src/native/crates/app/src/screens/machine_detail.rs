@@ -184,7 +184,7 @@ fn sections(o: &Ops, cx: &mut Cx) -> Div {
         let color = if active { p.stage } else { p.quiet };
 
         nav = nav.child(
-            o.action(label, "", cx, move |o, _| {
+            o.labelled_action(label, label, cx, move |o, _| {
                 if !active {
                     o.close();
                     o.tab = label.into()
@@ -193,7 +193,6 @@ fn sections(o: &Ops, cx: &mut Cx) -> Div {
             .tab_stop(true)
             .role(Role::Tab)
             .aria_selected(active)
-            .aria_label(label)
             .on_key_down(cx.listener(move |o, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.modifiers == Modifiers::default()
                     && let Some(next) = section_index(index, &e.keystroke.key)

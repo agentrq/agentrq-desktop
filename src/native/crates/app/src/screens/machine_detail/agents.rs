@@ -312,10 +312,12 @@ pub(super) fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
                             ),
                     )
                     .child(action(
-                        o.action(format!("edit-{}", id(v)), "", cx, move |o, _| {
-                            edit_agent(o, agent.clone())
-                        })
-                        .aria_label(format!("Edit {}", id(v)))
+                        o.labelled_action(
+                            format!("edit-{}", id(v)),
+                            format!("Edit {}", id(v)),
+                            cx,
+                            move |o, _| edit_agent(o, agent.clone()),
+                        )
                         .tooltip(ui::tooltip::title("Edit"))
                         .child(icon(PENCIL, 14., p.muted)),
                     ))
@@ -386,30 +388,34 @@ pub(super) fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
                             }))
                         })
                         .child(
-                            o.action("primary-save-custom", "", cx, save_custom)
-                                .aria_label(if o.saving_agent {
+                            o.labelled_action(
+                                "primary-save-custom",
+                                if o.saving_agent {
                                     "Saving…"
                                 } else {
                                     "Save agent"
-                                })
-                                .bg(rgb(p.ink))
-                                .rounded(px(4.))
-                                .child(ui::rows::tracked(
-                                    if o.saving_agent {
-                                        "SAVING…"
-                                    } else {
-                                        "SAVE AGENT"
-                                    },
-                                    11.,
-                                    1.,
-                                    p.stage,
-                                    FontWeight::BLACK,
-                                ))
-                                .h(px(38.))
-                                .w(px(125.))
-                                .when(disabled, |d| {
-                                    d.bg(rgb(if dark { 0x5e5e61 } else { 0xb3b3b3 }))
-                                }),
+                                },
+                                cx,
+                                save_custom,
+                            )
+                            .bg(rgb(p.ink))
+                            .rounded(px(4.))
+                            .child(ui::rows::tracked(
+                                if o.saving_agent {
+                                    "SAVING…"
+                                } else {
+                                    "SAVE AGENT"
+                                },
+                                11.,
+                                1.,
+                                p.stage,
+                                FontWeight::BLACK,
+                            ))
+                            .h(px(38.))
+                            .w(px(125.))
+                            .when(disabled, |d| {
+                                d.bg(rgb(if dark { 0x5e5e61 } else { 0xb3b3b3 }))
+                            }),
                         ),
                 ),
         );

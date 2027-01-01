@@ -160,6 +160,15 @@ impl Data {
             "pano/w1/shares" if state == Choices && *self.shared.lock().unwrap() => {
                 json!({"shares":[{"teamId":"sample"}]})
             }
+            "workspaces/w1/tasks/t1/fork" if state == Choices => {
+                json!({"task":{"id":"forked","workspaceId":"w1"}})
+            }
+            "machines/w1/custom-agents" if state == Choices => {
+                json!({"agents":[{"id":"review-bot","name":"Reviewer","command":["review","--stdio"]}]})
+            }
+            "machines/w1/custom-agents/review-bot" if state == Choices => {
+                json!({"agents":[{"id":"review-bot","name":"Reviewer","command":["review","--stdio","--verbose"]}]})
+            }
             "stats" if state == Choices => json!({"summary":{"messages":5}}),
             "github" if state == Choices => json!({"enabled":true}),
             "workspaces/w1/git-sync" | "teams/sample/team-workspaces/sample/git-sync"

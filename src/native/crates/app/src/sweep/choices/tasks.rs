@@ -336,3 +336,166 @@ fn pano_paper_and_sharing_choices(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn custom_agent_edit_preserves_the_id_and_arguments(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/machines/w1", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(1420.)));
+        h.settle(&app, win, &rx);
+        pick_button(win, "Custom Agents", keyboard);
+        pick_button(win, "Edit review-bot", keyboard);
+        let tree = opener_tree(win);
+        assert_eq!(field_value(&tree, "ID"), "review-bot");
+        assert!(focus_matching(win, &tree, "Command", true));
+        win.simulate_keystrokes("end");
+        win.simulate_input(" --verbose");
+        let from = h.count();
+        pick_button(win, "Save agent", keyboard);
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        let call = calls
+            .iter()
+            .find(|r| r.target.ends_with("/machines/w1/custom-agents/review-bot"))
+            .expect("custom agent");
+        let body: Value = serde_json::from_slice(&call.body).unwrap();
+        assert_eq!(body["name"], "Reviewer");
+        assert_eq!(body["command"], json!(["review", "--stdio", "--verbose"]));
+        pick_button(win, "Edit review-bot", keyboard);
+        assert!(field_value(&opener_tree(win), "Command").ends_with("--verbose"));
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn reply_choices_configure_handoff_and_fork(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for action in ["handoff", "configure", "fork", "mode"] {
+            for denied in [true, false] {
+                let h = Harness::new();
+                h.mode(Choices);
+                let mut board = h.board().unwrap();
+                board.tasks[0].human = false;
+                board.tasks[0].status = "ongoing".into();
+                board.spaces[0].connected = true;
+                board.spaces[0].agents=[("base","Planner"),("review-bot","Reviewer")].map(|(agent,title)|
+       crate::records::agent(&json!({"agent":agent,"title":title,
+                  "models":{"canSet":true,"currentModel":"fast","models":[{"id":"fast","name":"Swift"},{"id":"deep","name":"Thorough"}]},
+                  "effort":{"canSet":true,"currentEffort":"low","efforts":[{"id":"low","name":"Low"},{"id":"high","name":"High"}]},
+                  "mode":{"currentMode":"read","modes":[{"id":"read","name":"Inspect"},{"id":"write","name":"Implement"}]}
+       })).unwrap()).to_vec();
+                let path = "/tasks/active/w1/t1";
+                let (app, win, rx) = h.open(cx, path, board);
+                win.simulate_resize(gpui::size(px(1280.), px(920.)));
+                let tree = h.settle(&app, win, &rx);
+                let from = h.count();
+                if denied {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                }
+                match action {
+                    "fork" => pick_button(win, "Fork into a new task from here", keyboard),
+                    "mode" => {
+                        let label = nodes(&tree)
+                            .filter_map(|a| a["label"].as_str())
+                            .find(|s| s.starts_with("Type instructions"))
+                            .unwrap();
+                        assert!(focus_matching(win, &tree, label, true));
+                        win.simulate_input("/mode");
+                        opener_tree(win);
+                        if keyboard {
+                            win.simulate_keystrokes("down down enter");
+                        } else {
+                            ui::rows::click_option(win, "/mode write");
+                        }
+                        activate_named(win, "Send Message");
+                    }
+                    _ => {
+                        open_menu(win, "agent-chip", keyboard);
+                        if action == "handoff" {
+                            pick_button(win, "Reviewer · over ACP · running", keyboard);
+                        }
+                        pick_button(win, "Thorough", keyboard);
+                        pick_button(win, "High", keyboard);
+                        open_menu(win, "agent-chip", keyboard);
+                        if action == "handoff" {
+                            assert_eq!(writes(&h, from).len(), 0);
+                            activate_named(win, "Hand the task over");
+                        }
+                    }
+                }
+                let tree = h.settle(&app, win, &rx);
+                let calls = writes(&h, from);
+                assert!(
+                    !calls.is_empty(),
+                    "{action} {keyboard} {:?}",
+                    names(&tree, path)
+                );
+                let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+                match action {
+                    "fork" => {
+                        assert!(calls[0].target.ends_with("/tasks/t1/fork"));
+                        assert_eq!(body["messageId"], "m");
+                        assert_eq!(
+                            win.update(|_, cx| app.read(cx).path.clone()),
+                            if denied {
+                                path
+                            } else {
+                                "/workspaces/w1/tasks/forked"
+                            }
+                        );
+                    }
+                    "mode" => {
+                        assert!(calls[0].target.ends_with("/tasks/t1/respond"));
+                        assert_eq!(
+                            body["response"]["text"].as_str().unwrap().trim(),
+                            "/mode write"
+                        );
+                    }
+                    "handoff" => {
+                        assert!(calls[0].target.ends_with("/tasks/t1/handoff"));
+                        assert_eq!(body["agent"], "review-bot");
+                        assert_eq!(body["model"], "deep");
+                        assert_eq!(body["effort"], "high");
+                        assert_eq!(
+                            nodes(&tree).any(|v| v["label"] == "Hand the task over"),
+                            denied
+                        );
+                    }
+                    _ => {
+                        assert!(calls[0].target.ends_with("/workspaces/w1/agent/model"));
+                        assert_eq!(body["agent"], "base");
+                        assert_eq!(body["modelId"], "deep");
+                        if !denied {
+                            assert!(calls[1].target.ends_with("/workspaces/w1/agent/effort"));
+                            let body: Value = serde_json::from_slice(&calls[1].body).unwrap();
+                            assert_eq!(body["agent"], "base");
+                            assert_eq!(body["effort"], "high");
+                        }
+                        let expected = if denied {
+                            "Swift · Low"
+                        } else {
+                            "Thorough · High"
+                        };
+                        assert!(
+                            nodes(&tree).any(|v| v["label"]
+                                .as_str()
+                                .is_some_and(|s| s.ends_with(expected))),
+                            "{expected} {:?}",
+                            names(&tree, path)
+                        );
+                    }
+                }
+                if denied {
+                    let toast = win.update(|_, cx| app.read(cx).toast.clone());
+                    assert!(
+                        toast.as_ref().is_some_and(|s| s.contains("Access denied")),
+                        "{action} {toast:?}"
+                    );
+                }
+                win.update(|w, _| w.remove_window());
+            }
+        }
+    }
+}
