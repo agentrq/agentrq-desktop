@@ -4,6 +4,7 @@
 
 //! Per-task reading preferences and presentation of ordinary single-emoji replies.
 pub mod links;
+pub mod minimap;
 pub mod plan;
 use crate::model::{Board, Key, Message};
 use icu_properties::{CodePointSetData, props::ExtendedPictographic};
@@ -76,6 +77,7 @@ fn offline_replies_respect_assignment_and_handoff() {
 
 #[derive(Default)]
 pub struct Chat {
+    pub map: minimap::Minimap,
     pub links: Vec<links::Link>,
     pub links_open: bool,
     pub links_folded: bool,
@@ -127,6 +129,7 @@ impl Chat {
         if let Some(plan) = &mut self.plan {
             plan.collect(messages);
         }
+        self.map.rows.clear();
         self.badges.clear();
         self.hidden.clear();
         let mut last = [None, None];
@@ -153,6 +156,9 @@ impl Chat {
                     group.push((m.text.trim().into(), 1));
                 }
             } else {
+                if m.mine {
+                    self.map.rows.push(i);
+                }
                 last[m.mine as usize] = Some(i);
             }
         }
@@ -188,6 +194,7 @@ fn folds_opposite_side_and_skips_telemetry() {
     chat.fold(&messages);
     assert_eq!(chat.badges[&1], [("👩🏽‍💻".into(), 2), ("🇦🇺".into(), 1)]);
     assert_eq!(chat.latest, Some(1));
+    assert_eq!(chat.map.rows, [2, 6, 8]);
     assert_eq!(chat.hidden, HashSet::from([3, 4, 5, 7]));
     messages.truncate(3);
     chat.fold(&messages);

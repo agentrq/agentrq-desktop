@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::conversation::plan::{Block, quote};
+use gpui::{Animation, AnimationExt};
 
 const PLAN: &str = r#"<path stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>"#;
 const HINT: &str = "Comment on this step — the agent gets it as a message";
@@ -190,7 +191,7 @@ impl Desktop {
             .p(px(12.))
             .gap(px(6.));
         let comment = |value: &str| {
-            text(value.to_owned(), 11., 16.5, secondary(p))
+            text(value.to_owned(), 11., 17., secondary(p))
                 .border_l_2()
                 .border_color(rgb(edge(p)))
                 .pl(px(8.))
@@ -241,7 +242,23 @@ impl Desktop {
                             ))
                         })
                         .when(current, |d| {
-                            d.child(div().size(px(6.)).rounded_full().bg(rgb(ink)))
+                            d.child(
+                                div()
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(rgb(ink))
+                                    .with_animation(
+                                        ("current-step", i),
+                                        Animation::new(std::time::Duration::from_secs(2))
+                                            .repeat()
+                                            .with_max_fps(24.),
+                                        |dot, t| {
+                                            dot.opacity(
+                                                0.75 + 0.25 * (std::f32::consts::TAU * t).cos(),
+                                            )
+                                        },
+                                    ),
+                            )
                         });
                     let k = key.clone();
                     let s = step.clone();
@@ -282,7 +299,7 @@ impl Desktop {
                                 text(
                                     step.clone(),
                                     11.,
-                                    17.,
+                                    if i % 2 == 0 { 16. } else { 17. },
                                     if *done {
                                         p.muted
                                     } else if current {

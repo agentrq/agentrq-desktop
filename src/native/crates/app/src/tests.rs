@@ -656,3 +656,106 @@ fn workspace_menu_focus_and_keyboard_selection(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[test]
+#[ignore = "manual timing with Linux platform fonts and headless GPUI"]
+fn minimap_scroll_3000() {
+    use std::time::Instant;
+    let mut cx = ui::headless::context();
+    let key = Key::from_path(ROUTE).unwrap();
+    let mut desktop = Desktop::new(ROUTE.into(), true, false);
+    let mut t = Thread::default();
+    for i in 0..3000 {
+        t.append(crate::records::message(client::routes::Message {
+            id: Some(i.to_string()),
+            sender: Some(if i % 2 == 0 { "human" } else { "agent" }.into()),
+            text: Some(if i % 2 == 0 {
+                format!("Check **sample {i}** and report its clock offset.")
+            } else {
+                format!(
+                    "The offset for {i} is under one second.\n\n```rust\nlet sample = {i};\n```"
+                )
+            }),
+            ..Default::default()
+        }));
+    }
+    t.chat.fold(&t.messages);
+    assert_eq!(t.chat.map.rows.len(), 1500);
+    desktop.threads.insert(key.clone(), t);
+    let window = cx
+        .open_window(size(px(1320.), px(800.)), |_, cx| cx.new(|_| desktop))
+        .unwrap();
+    cx.run_until_parked();
+    let mut timings = Vec::new();
+    let mut changes = 0;
+    cx.update_window(window.into(), |view, w, cx| {
+        let app = view.downcast::<Desktop>().ok().unwrap();
+        for _ in 0..3 {
+            w.draw(cx).clear(cx);
+        }
+        let mut previous = 1499;
+        for frame in 0..240 {
+            let now = Instant::now();
+            app.update(cx, |d, cx| {
+                let t = d.threads.get_mut(&key).unwrap();
+                if frame % 60 == 0 {
+                    t.chat.map.jump(&t.list, 1 + frame * 12, true);
+                } else {
+                    t.list.scroll_by(px(48.));
+                }
+                cx.notify()
+            });
+            w.draw(cx).clear(cx);
+            timings.push(now.elapsed());
+            let t = &app.read(cx).threads[&key];
+            let pos = t.chat.map.position(&t.list);
+            assert!(pos.shown);
+            assert_eq!(t.chat.map.focus.len(), 13);
+            changes += usize::from(pos.active != previous);
+            previous = pos.active;
+        }
+    })
+    .unwrap();
+    assert!(changes > 20);
+    timings.sort();
+    println!(
+        "3000 messages, 240 scroll-to-draw samples, {changes} active changes, median {:?}, p95 {:?}, max {:?}",
+        timings[119], timings[227], timings[239]
+    );
+}
+
+#[gpui::test]
+fn minimap_jumps_and_resumes_on_a_narrow_thread(cx: &mut TestAppContext) {
+    let key = Key::from_path(ROUTE).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(ROUTE.into(), true, false));
+    cx.simulate_resize(size(px(420.), px(820.)));
+    let dot = cx.update(|w, cx| {
+        cx.set_reduce_motion(true);
+        for _ in 0..3 {
+            w.draw(cx).clear(cx);
+        }
+        let t = &app.read(cx).threads[&key];
+        let area = t.list.viewport_bounds();
+        assert_eq!(t.chat.map.focus.len(), 6);
+        assert_eq!(t.chat.map.position(&t.list).active, 5);
+        gpui::point(area.right() + px(8.), area.center().y - px(50.))
+    });
+    cx.simulate_mouse_move(dot, None, Default::default());
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        assert_eq!(app.read(cx).threads[&key].chat.map.hovered, Some(1));
+    });
+    cx.simulate_click(dot, Default::default());
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let t = &app.read(cx).threads[&key];
+        assert!(t.chat.map.paused && !t.list.is_following_tail());
+        assert!(t.chat.map.position(&t.list).active < 5);
+    });
+    cx.simulate_click(gpui::point(dot.x, dot.y - px(25.)), Default::default());
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let t = &app.read(cx).threads[&key];
+        assert!(!t.chat.map.paused && t.list.is_following_tail());
+    });
+}

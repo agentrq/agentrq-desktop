@@ -7,6 +7,8 @@
 use super::*;
 #[path = "task_detail/links.rs"]
 mod links;
+#[path = "task_detail/minimap.rs"]
+mod minimap;
 #[path = "task_detail/plan.rs"]
 mod plan;
 
@@ -56,7 +58,8 @@ fn group_title(label: &str, p: Palette) -> Div {
         p.muted,
         FontWeight::SEMIBOLD,
     )
-    .line_height(px(24.))
+    .pt(px(9.))
+    .line_height(px(14.))
     .h(px(24.))
 }
 fn panel(p: Palette) -> Div {
@@ -490,17 +493,30 @@ impl Desktop {
                 )
                 .child(composer);
         }
-        let bounds = list_state.viewport_bounds();
-        let wide = if bounds.size.width > px(0.) {
-            bounds.size.width >= px(768.)
+        let thread = self.threads.get_mut(&key).unwrap();
+        if thread.chat.map.advance(&list_state) {
+            w.request_animation_frame();
+        }
+        let pos = thread.chat.map.position(&list_state);
+        let measured = thread.chat.map.width.clone();
+        let pane = measured.get();
+        let wide = if pane > px(0.) {
+            pane >= px(768.)
         } else {
             !narrow
         };
-        let links = self.links_panel(&key, p, wide, false, w, cx);
+        let small = if pane > px(0.) {
+            pane < px(640.)
+        } else {
+            compact_composer
+        };
+        let map = self.minimap(&key, pos, small, p, w, cx);
+        let links = self.links_panel(&key, p, wide, pos.shown, w, cx);
         let (inline, overlay) = if wide { (None, links) } else { (links, None) };
-        let plan = self
-            .plan_panel(&key, p, w, cx)
-            .map(|d| d.mx(px(if wide { 16. } else { 14. })).mb(px(8.)));
+        let plan = self.plan_panel(&key, p, w, cx).map(|d| {
+            d.mx(px(if wide { 16. } else { 14. }))
+                .mb(px(if inline.is_some() { 4. } else { 8. }))
+        });
         let thread = &mut self.threads.get_mut(&key).unwrap();
         let pin = thread.chat.pinned.as_ref().and_then(|id| {
             thread
@@ -556,8 +572,16 @@ impl Desktop {
             .len()
             .saturating_sub(1 + thread.chat.hidden.len());
         let queued = self.queued(&key, p, cx);
+        let visible = list_state.viewport_bounds();
+        let before = list_state.logical_scroll_top();
+        let scroll_key = key.clone();
+        list_state.set_scroll_handler(cx.listener(move |d, _, _, _| {
+            if let Some(t) = d.threads.get_mut(&scroll_key) {
+                t.chat.map.cancel_jump()
+            }
+        }));
         let feed = list(
-            list_state,
+            list_state.clone(),
             cx.processor(move |this, index, w, cx| {
                 if index == 0 {
                     return div().h(px(0.)).into_any_element();
@@ -568,7 +592,7 @@ impl Desktop {
         )
         .flex_1()
         .min_h_0()
-        .w_full();
+        .min_w_0();
 
         column()
             .size_full()
@@ -578,7 +602,27 @@ impl Desktop {
             .children(plan)
             .children(inline)
             .child(
-                column()
+                div()
+                    .flex()
+                    .on_children_prepainted(move |children, w, _| {
+                        let after = list_state.logical_scroll_top();
+                        let width = children.first().map_or(px(0.), |r| r.size.width)
+                            + if pos.shown {
+                                px(if small { 16. } else { 24. })
+                            } else {
+                                px(0.)
+                            };
+                        if measured.replace(width) != width
+                            || visible != list_state.viewport_bounds()
+                            || before.item_ix != after.item_ix
+                            || before.offset_in_item != after.offset_in_item
+                            || pos.shown
+                                != (list_state.viewport_bounds().size.height > px(0.)
+                                    && list_state.max_offset_for_scrollbar().y > px(1.))
+                        {
+                            w.request_animation_frame();
+                        }
+                    })
                     .id("messages")
                     .role(Role::List)
                     .aria_label(format!("Messages, {count}"))
@@ -586,6 +630,7 @@ impl Desktop {
                     .flex_1()
                     .relative()
                     .child(feed)
+                    .children(map)
                     .children(overlay),
             )
             .child(queued)

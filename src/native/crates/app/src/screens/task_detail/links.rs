@@ -132,7 +132,8 @@ fn chip(i: usize, link: &Link, p: Palette, cx: &Context<Desktop>) -> Stateful<Di
         .cursor_pointer()
         .px(px(6.))
         .gap(px(4.))
-        .h(px(22.5))
+        // Preserve the half-pixel line box over pairs of stacked chips.
+        .h(px(if i % 2 == 0 { 22. } else { 23. }))
         .flex_none()
         .max_w_full()
         .min_w_0()
