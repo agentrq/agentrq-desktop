@@ -5,6 +5,7 @@
 //! V033 · Workspace creation and shared mission picker.
 use super::*;
 use crate::screens::missions::{GROUPS, NOTE};
+use ui::forms::Action;
 
 pub(super) fn live_name(s: &str) -> String {
     s.to_ascii_lowercase()
@@ -96,6 +97,26 @@ fn choose(t: &mut Desktop, _: &mut Window, cx: &mut Cx) {
 pub(super) fn directory(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx) -> Div {
     let settings = base(&t.path).ends_with("/settings");
     let input = t.field("Working directory", initial, 1, p, cx);
+    let choosing = t.work.choosing_directory;
+    let browse = Action::Secondary
+        .render(
+            "browse-directory",
+            if choosing {
+                if settings { "Choosing" } else { "Choosing…" }
+            } else {
+                "Browse"
+            },
+            p,
+            choosing,
+            cx.listener(|t, _, w, cx| {
+                choose(t, w, cx);
+                cx.notify();
+            }),
+        )
+        .h(px(42.))
+        .when(!settings, |d| {
+            d.px(px(16.)).rounded(px(8.)).border_color(rgb(p.rail))
+        });
     let hint_path = if cfg!(windows) {
         r"C:\Users\you\Code\project"
     } else if cfg!(target_os = "linux") {
@@ -118,24 +139,15 @@ pub(super) fn directory(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx)
                     },
                     p,
                 ))
-                .when(!settings, |d| d.child(hint("Optional", p))),
+                .when(!settings, |d| {
+                    d.child(hint("Optional", p).text_color(rgb(p.muted)))
+                }),
         )
         .child(
             row()
                 .gap(px(8.))
                 .child(placeholder(input, hint_path, p, cx))
-                .child(if t.work.choosing_directory {
-                    text("CHOOSING…", 11., 42., p.quiet)
-                        .px(px(16.))
-                        .border_1()
-                        .border_color(rgb(p.rail))
-                        .rounded(px(8.))
-                        .id("choosing")
-                        .role(Role::Status)
-                        .aria_label("Choosing directory")
-                } else {
-                    chip("BROWSE", false, p, cx, choose).h(px(42.)).px(px(16.))
-                }),
+                .child(browse),
         )
         .child(hint(
             if settings {
@@ -155,17 +167,17 @@ pub(super) fn placeholder(input: Entity<Editor>, label: &'static str, p: Palette
     fill().relative().when(inset, |d| d.on_mouse_down(gpui::MouseButton::Left,move |_,w,cx| w.focus(&focus,cx)))
         .child(input).when(empty || inset, |d| {
         let mut prompt = row().absolute().top(px(11.)).left(px(13.)).right(px(10.)).gap(px(12.));
-        if is_name || is_path {
+        if inset {
             let shape = if is_name {
                 r#"<path stroke-width="2" d="M5 8h14a1 1 0 011 1v10a1 1 0 01-1 1H5a1 1 0 01-1-1V9a1 1 0 011-1ZM9 13v2m6-2v2M4 14H1m19 0h3M12 8V4H8"/>"#
             } else {
-                r#"<path stroke-width="2" d="M3 6a2 2 0 012-2h4l3 3h7a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>"#
+                r#"<path stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>"#
             };
             prompt=prompt.child(icon(shape,16.,p.muted));
         }
         d.child(prompt.when(empty,|d|d.child(text(label,14.,20.,p.muted).min_w_0().truncate()
             .when(is_name, |d| d.font_weight(FontWeight::BOLD))
-            .when(is_path, |d| d.font_family(ui::fonts::system_mono())))))
+            .when(is_path && inset, |d| d.font_family(ui::fonts::system_mono())))))
     })
 }
 fn pick(t: &mut Desktop, mission: &str, cx: &mut Cx) {
@@ -189,10 +201,16 @@ pub(super) fn templates(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx)
         &current
     };
     let mut chips = actions();
+    let dark = p.stage == ui::theme::DARK.stage;
+    let chip_palette = Palette {
+        rail: if dark { p.rail } else { p.line },
+        button: if dark { 0xd4d4d8 } else { 0x364153 },
+        ..p
+    };
     let mut title = row()
         .gap(px(8.))
         .child(caption("Start from a template", p))
-        .child(hint("Optional", p));
+        .child(hint("Optional", p).text_color(rgb(p.muted)));
     if !t.work.get("undo").is_empty() && t.work.get("applied") == current {
         title = title
             .child(fill())
@@ -210,37 +228,56 @@ pub(super) fn templates(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx)
                 && items.iter().any(|(_, m)| *m == applied.trim())
     }) {
         chips = chips.child(
-            chip(format!("‹  {label}"), false, p, cx, |t, _, _| {
-                t.work.set("category", "all")
-            })
-            .aria_label("Back to all categories")
-            .tooltip(ui::tooltip::title("Back to all categories"))
-            .border_0(),
-        );
-        for &(name, mission) in items {
-            chips = chips.child(chip(
-                name,
-                current.trim() == mission,
+            button(
+                "template-back",
+                "Back to all categories",
                 p,
                 cx,
-                move |t, _, cx| pick(t, mission, cx),
+                |t, _, _| t.work.set("category", "all"),
+            )
+            .tooltip(ui::tooltip::title("Back to all categories"))
+            .h(px(26.5))
+            .gap(px(4.))
+            .px(px(8.))
+            .child(icon(
+                r#"<path stroke-width="2.5" d="M15 19l-7-7 7-7"/>"#,
+                12.,
+                p.quiet,
             ))
+            .child(hint(label, p).font_weight(FontWeight::BOLD)),
+        );
+        for &(name, mission) in items {
+            chips = chips.child(
+                chip(
+                    name,
+                    current.trim() == mission,
+                    chip_palette,
+                    cx,
+                    move |t, _, cx| pick(t, mission, cx),
+                )
+                .h(px(26.5))
+                .rounded(px(6.)),
+            )
         }
     } else {
         for &(label, items) in GROUPS {
-            chips = chips.child(chip(
-                label,
-                items.iter().any(|(_, m)| *m == current.trim()),
-                p,
-                cx,
-                move |t, _, cx| {
-                    if items.len() == 1 {
-                        pick(t, items[0].1, cx)
-                    } else {
-                        t.work.set("category", label)
-                    }
-                },
-            ))
+            chips = chips.child(
+                chip(
+                    label,
+                    items.iter().any(|(_, m)| *m == current.trim()),
+                    chip_palette,
+                    cx,
+                    move |t, _, cx| {
+                        if items.len() == 1 {
+                            pick(t, items[0].1, cx)
+                        } else {
+                            t.work.set("category", label)
+                        }
+                    },
+                )
+                .h(px(26.5))
+                .rounded(px(6.)),
+            )
         }
     }
     column().gap(px(8.)).child(title).child(chips)
@@ -369,45 +406,53 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     let footer = div()
         .flex()
         .border_t_1()
-        .border_color(rgb(p.line))
+        .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
+        .bg(gpui::rgba(if t.dark { 0x09090b66 } else { 0xf9fafb99 }))
+        .rounded_b(px(12.))
         .gap(px(if small { 8. } else { 12. }))
-        .px(px(24.))
-        .py(px(12.))
+        .px(px(if small { 16. } else { 24. }))
+        .py(px(if small { 16. } else { 12. }))
         .when(small, |d| d.flex_col_reverse())
         .when(!small, |d| {
             d.items_center().child(
-                hint(
+                text(
                     if cfg!(target_os = "macos") {
                         "Cmd ⌘ + Enter to create"
                     } else {
                         "Ctrl + Enter to create"
                     },
-                    p,
+                    10.,
+                    15.,
+                    p.muted,
                 )
+                .font_weight(FontWeight::MEDIUM)
                 .flex_1(),
             )
         })
-        .child(link("CANCEL", "/", p, cx).h(px(38.)).border_0())
-        .child(
-            chip(
-                if t.work.saving {
-                    "CREATING…"
-                } else {
-                    "CREATE WORKSPACE"
-                },
-                true,
-                p,
-                cx,
-                move |t, _, cx| {
-                    if enabled {
-                        submit(t, cx)
-                    }
-                },
-            )
-            .h(px(38.))
-            .px(px(20.))
-            .when(!enabled, |d| d.opacity(0.3)),
-        );
+        .child(Action::Cancel.render(
+            "cancel-workspace",
+            "Cancel",
+            p,
+            false,
+            cx.listener(|t, _, _, cx| {
+                t.visit("/".into());
+                cx.notify()
+            }),
+        ))
+        .child(Action::Primary.render(
+            "create-workspace",
+            if t.work.saving {
+                "Creating…"
+            } else {
+                "Create Workspace"
+            },
+            p,
+            !enabled,
+            cx.listener(|t, _, _, cx| {
+                submit(t, cx);
+                cx.notify()
+            }),
+        ));
     let form = card(p)
         .child(
             column()
@@ -417,14 +462,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 .child(texts(t, default_mission(), NOTE, stack, p, cx)),
         )
         .child(footer);
-    column().flex_1().min_h_0().pt(px(if small{20.}else{8.})).px(px(if small{8.}else{0.})).pr(px(if small{8.}else{6.})).on_key_down(cx.listener(|t,e:&KeyDownEvent,_,cx|{
+    column().flex_1().min_h_0().pt(px(if small{20.}else{8.})).pb(px(if small{24.}else{16.})).px(px(if small{8.}else{0.})).pr(px(if small{8.}else{6.})).on_key_down(cx.listener(|t,e:&KeyDownEvent,_,cx|{
         let k=&e.keystroke;
         if k.key=="enter"&&(k.modifiers.control||k.modifiers.platform){submit(t,cx);cx.stop_propagation();cx.notify()}
     })).child(header("Workspaces","New Workspace","/".into(),p,cx))
     .child(scroll("create-workspace").items_center().px(px(if small{12.}else{16.})).pr(px(if small{18.}else{16.})).pt(px(if small{24.}else{56.}))
         .child(column().w_full().max_w(px(if stack{768.}else{1024.})).flex_shrink_0()
         .child(column().text_center().px(px(8.)).gap(px(8.)).mb(px(if small{24.}else{32.}))
-            .child(text("What are you building?",if small{20.}else{30.},if small{28.}else{36.},p.button).font_weight(FontWeight::BLACK))
+            .child(ui::rows::tracked("What are you building?",if small{20.}else{30.},if small{-0.5}else{-0.75},if t.dark{0xe4e4e7}else{p.button},FontWeight::BLACK).line_height(px(if small{28.}else{36.})).justify_center())
             .child(text("A workspace is where you and an agent share tasks, memory and skills for one project.",if small{12.}else{14.},if small{16.}else{20.},p.quiet).font_weight(FontWeight::MEDIUM)))
         .child(form)))
 }

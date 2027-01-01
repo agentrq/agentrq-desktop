@@ -60,6 +60,8 @@ pub struct Inline {
 
 pub struct Editor {
     pub inline: Option<Inline>,
+    /// Line spacing for a framed, proportional textarea, in logical pixels.
+    pub textarea_line_height: f32,
     handle: FocusHandle,
     mode: Mode,
     label: String,
@@ -132,6 +134,7 @@ impl Editor {
             presets: vec![],
             code_face: None,
             inline: None,
+            textarea_line_height: 22.75,
             disabled: false,
             masked: false,
             centered: false,
@@ -411,7 +414,7 @@ impl Editor {
         } else if self.code_face.is_some() {
             19.5
         } else if matches!(self.mode, Mode::TextArea(_)) {
-            22.75
+            self.textarea_line_height
         } else {
             LINE
         }
@@ -1246,6 +1249,10 @@ fn input_connection(cx: &mut TestAppContext) {
             assert_eq!(b.top(), v.bounds.top() + px(LINE));
             assert_eq!(v.character_index_for_point(b.origin, w, cx), Some(6));
             v.mode = Mode::TextArea(8);
+            assert_eq!(v.line_height(), 22.75);
+            v.textarea_line_height = 20.;
+            assert_eq!(v.line_height(), 20.);
+            assert_eq!(v.position(6).y, px(20.));
             v.code_face = Some(crate::fonts::system_mono());
             assert_eq!(v.line_height(), 19.5);
             assert_eq!(

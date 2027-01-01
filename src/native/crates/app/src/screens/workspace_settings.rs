@@ -534,14 +534,14 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
             "description",
             "Mission Description",
             "Mission",
-            7,
+            8,
             "What are we building together?",
         ),
         (
             "selfLearningLoopNote",
             "Self-Learning Strategy",
             "Self-learning loop",
-            5,
+            6,
             "Extract successful workarounds and record them in skills md files...",
         ),
     ] {
@@ -556,12 +556,12 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
         }
         group = group.child(workspace_form::placeholder(input, placeholder, p, cx));
         if key != "description" {
-            group = group.mt(px(6.)).child(
+            group = group.child(
                 hint(
                     "Guidance for the agent to optimize its strategy over time.",
                     p,
                 )
-                .mt(px(10.)),
+                .mt(px(6.)),
             )
         }
         if let Some((team, source)) = team_text(base, key) {
@@ -573,6 +573,9 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
             };
             group = group.child(
                 actions()
+                    .gap_x(px(3.))
+                    .gap_y(px(0.))
+                    .when(key == "description", |d| d.mt(px(6.)))
                     .id(format!("team-text-{key}"))
                     .child(hint(
                         format!(
@@ -582,9 +585,21 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
                         ),
                         p,
                     ))
-                    .child(chip("Copy it here", false, p, cx, move |t, _, cx| {
-                        t.work.replace(field, &text, cx)
-                    })),
+                    .child(
+                        button(
+                            format!("copy-team-{key}"),
+                            format!("Copy team {kind} here"),
+                            p,
+                            cx,
+                            move |t, _, cx| t.work.replace(field, &text, cx),
+                        )
+                        .flex_none()
+                        .child(
+                            hint("Copy it here", p)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .underline(),
+                        ),
+                    ),
             );
         }
         content = content.child(group);
@@ -944,7 +959,7 @@ fn remote_workspace_edits_update_only_untouched_fields(cx: &mut gpui::TestAppCon
         let old=json!({"updatedAt":"1","name":"before","description":"original","inputSendDelaySeconds":1});
         t.work.originals.insert(t.work.scope(),old);
         t.field("Workspace Name","before",1,ui::theme::LIGHT,cx);
-        t.field("Mission","my draft",7,ui::theme::LIGHT,cx);
+        t.field("Mission","my draft",8,ui::theme::LIGHT,cx);
         t.work.set("delay","3");
         let fresh=json!({"updatedAt":"2","name":"after","description":"elsewhere","inputSendDelaySeconds":5});
         reconcile(&mut t.work,&fresh,cx);
@@ -2356,6 +2371,45 @@ pub(super) fn render(
         .gap(px(32.))
         .child(header)
         .child(scroll(&t.path).child(panels))
+}
+
+#[gpui::test]
+fn team_links_copy_only_the_selected_workspace_text(cx: &mut gpui::TestAppContext) {
+    let (app, cx) =
+        cx.add_window_view(|_, _| Desktop::new("/workspaces/w0/settings".into(), true, false));
+    cx.simulate_resize(gpui::size(px(1280.), px(960.)));
+    app.update(cx, |t, cx| {
+        t.work.route = t.path.clone();
+        t.work.originals.insert(
+            t.work.scope(),
+            json!({
+                "name":"Observatory",
+                "teamTexts":[{"missionInUse":true, "mission":"Ship",
+                    "selfLearningLoopNoteInUse":true, "selfLearningLoopNote":"Learn"}]
+            }),
+        );
+        cx.notify();
+    });
+    for (label, strategy) in [
+        ("Copy team mission here", ""),
+        ("Copy team self-learning strategy here", "Learn"),
+    ] {
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let button = cx.debug_bounds(label).unwrap();
+        assert!(button.size.height <= px(17.));
+        cx.simulate_click(button.center(), Default::default());
+        app.update(cx, |t, cx| {
+            let work = &t.work;
+            assert_eq!(work.value("Mission", cx), "Ship");
+            assert_eq!(work.value("Self-learning loop", cx), strategy);
+            for key in ["Mission", "Self-learning loop"] {
+                assert_eq!(
+                    work.fields[&work.key(key)].read(cx).textarea_line_height,
+                    20.
+                );
+            }
+        });
+    }
 }
 
 #[gpui::test]
