@@ -310,6 +310,101 @@ pub fn segment_step(choices: &[Segment], from: usize, key: &str) -> Option<usize
     found.filter(|i| *i != from)
 }
 
+/// State is keyed by position within the group so reversing a selection
+/// continues from the current fill. The radio value changes immediately.
+#[derive(IntoElement)]
+struct Pill {
+    index: usize,
+    selected: bool,
+    disabled: bool,
+    chat: bool,
+    palette: Palette,
+    control: Stateful<Div>,
+}
+
+fn pill_ink(p: Palette, chat: bool, disabled: bool, hover: f32, selected: f32) -> u32 {
+    let dark = p.stage == DARK.stage;
+    let idle = if disabled {
+        if dark { 0x52525c } else { p.muted }
+    } else if dark && !chat {
+        p.muted
+    } else {
+        p.quiet
+    };
+    let over = if dark {
+        if chat { 0xe4e4e7 } else { 0xd4d4d8 }
+    } else {
+        0x1e2939
+    };
+    let active = if chat || dark { p.accent } else { p.ink };
+    let text = crate::motion::tint(idle, over, if disabled { 0. } else { hover });
+    crate::motion::tint(text, active, selected)
+}
+
+impl RenderOnce for Pill {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = self.palette;
+        let dark = p.stage == DARK.stage;
+        let amount = crate::motion::transition(
+            ("segment-fill", self.index),
+            f32::from(self.selected),
+            crate::motion::CONTROL,
+            w,
+            cx,
+        );
+        let fill = if !dark {
+            p.stage
+        } else if self.chat {
+            p.rail
+        } else {
+            p.line
+        };
+        let edge = if dark { p.rail } else { p.line };
+        let ring = if !self.chat && p.ring == DARK.ring {
+            0xffffff33
+        } else {
+            p.ring
+        };
+        crate::motion::Hover(("segment-ink", self.index).into(), move |t| {
+            self.control
+                .text_color(rgb(pill_ink(p, self.chat, self.disabled, t, amount)))
+                .focus_visible(move |d| d.shadow(crate::theme::ring(ring, 2.)))
+                .when(amount > 0., |d| {
+                    let mut shadow = crate::theme::shadow_sm();
+                    for layer in &mut shadow {
+                        layer.color.a *= amount;
+                    }
+                    d.bg(rgb(fill).alpha(amount))
+                        .shadow(shadow)
+                        .when(!self.chat, |d| d.border_color(rgb(edge).alpha(amount)))
+                })
+        })
+    }
+}
+
+#[::core::prelude::v1::test]
+fn pill_ink_keeps_disabled_and_selected_colours() {
+    let light = crate::theme::LIGHT;
+    for chat in [true, false] {
+        for p in [light, DARK] {
+            for active in [0., 1.] {
+                assert_eq!(
+                    pill_ink(p, chat, true, 0., active),
+                    pill_ink(p, chat, true, 1., active)
+                );
+            }
+            assert_eq!(
+                pill_ink(p, chat, false, 0., 1.),
+                pill_ink(p, chat, false, 1., 1.)
+            );
+        }
+    }
+    assert_eq!(pill_ink(light, false, false, 1., 0.), 0x1e2939);
+    assert_eq!(pill_ink(DARK, false, false, 1., 0.), 0xd4d4d8);
+    assert_eq!(pill_ink(DARK, true, false, 1., 0.), 0xe4e4e7);
+    assert_eq!(pill_ink(DARK, false, false, 0., 0.), DARK.muted);
+}
+
 /// The shared segmented control: a radio group on a grey track, the picked
 /// pill raised. Arrows, Home and End pick and move focus.
 pub fn segmented(
@@ -338,8 +433,18 @@ pub fn segmented(
         .p(px(if chat { 2. } else { 4. }))
         .rounded(px(8.))
         .border_1()
-        .border_color(rgb(if dark { p.line } else { 0xe5e7eb }))
-        .bg(rgb(if dark { p.hover } else { 0xf3f4f6 }))
+        .border_color(if dark && chat {
+            rgb(p.rail).alpha(0.5)
+        } else {
+            rgb(p.line)
+        })
+        .bg(rgb(if !dark {
+            0xf3f4f6
+        } else if chat {
+            p.line
+        } else {
+            0x09090b
+        }))
         .children((0..choices.len()).map(|i| {
             let on = selected == i;
             let off = choices[i].disabled;
@@ -347,15 +452,14 @@ pub fn segmented(
             let pick = change.clone();
             let arrow = change.clone();
             let all = choices.clone();
-            let ink = if on { p.ink } else { p.quiet };
-            // An unpicked pill darkens its words on hover; the picked one stays.
-            let surface = p.selectable(on || off, Interaction::Tab);
+            // Pill owns the crossfade. Suppress the generic button wash.
+            let surface = p.on(Interaction::Selected);
             let shown = if chat {
                 name.to_uppercase()
             } else {
                 name.clone()
             };
-            button(i, name, surface, move |_, w, cx| {
+            let control = button(i, name, surface, move |_, w, cx| {
                 if !off && !on {
                     pick(i, w, cx)
                 }
@@ -366,17 +470,9 @@ pub fn segmented(
             .px(px(if chat { 10. } else { 20. }))
             .py(px(if chat { 4. } else { 6. }))
             .rounded(px(6.))
-            .border_1()
-            .border_color(rgba(0))
-            .text_color(rgb(ink))
-            .when(on, |d| {
-                d.bg(rgb(if dark { p.line } else { p.stage }))
-                    .border_color(rgb(if chat { p.stage } else { p.line }))
-                    .when(dark, |d| d.border_color(rgb(p.rail)))
-                    .shadow(crate::theme::shadow_sm())
-            })
+            .when(!chat, |d| d.border_1().border_color(rgba(0)))
             .when(off, |d| {
-                d.opacity(0.5)
+                d.when(chat, |d| d.opacity(0.5))
                     .cursor_default()
                     .tab_stop(false)
                     .a11y_synthetic_children(crate::rows::disabled)
@@ -413,7 +509,15 @@ pub fn segmented(
                         FontWeight::SEMIBOLD
                     })
                     .child(shown),
-            )
+            );
+            Pill {
+                index: i,
+                selected: on,
+                disabled: off,
+                chat,
+                palette: p,
+                control,
+            }
         }))
 }
 

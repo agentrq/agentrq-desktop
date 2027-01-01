@@ -803,7 +803,15 @@ fn row() -> Div {
     div().flex().items_center().min_w_0()
 }
 fn button(id: String, label: String, p: Palette) -> Stateful<Div> {
-    ui::rows::pressable(id, label, p).flex_none()
+    picker_button(id, label, p, p.focus_edge())
+}
+fn rail_button(id: String, label: String, p: Palette) -> Stateful<Div> {
+    picker_button(id, label, p, ui::theme::LIGHT.focus_edge())
+}
+fn picker_button(id: String, label: String, p: Palette, edge: u32) -> Stateful<Div> {
+    ui::rows::pressable(id, label, p)
+        .flex_none()
+        .focus_visible(move |d| d.shadow(ui::theme::ring((edge << 8) | 255, 1.)))
 }
 fn header(p: Palette) -> Div {
     row()
@@ -877,7 +885,7 @@ impl Picker {
             let tile = if dark { 0x27272a } else { 0xffffff };
             let palette = p.selectable(active || disabled.is_some(), Interaction::AgentRail);
             rail = rail.child(
-                button(format!("agent-{id}"), tip.clone(), palette)
+                rail_button(format!("agent-{id}"), tip.clone(), palette)
                     .role(Role::RadioButton)
                     .aria_selected(active)
                     .tooltip(ui::tooltip::title(tip.clone()))
@@ -933,7 +941,7 @@ impl Picker {
         if self.disabled("acp").is_none() {
             let palette = p.selectable(self.adding, Interaction::AgentRail);
             rail = rail.child(
-                button("add-agent".into(), "Add an agent".into(), palette)
+                rail_button("add-agent".into(), "Add an agent".into(), palette)
                     .aria_expanded(self.adding)
                     .size(px(35.))
                     .justify_center()

@@ -1327,7 +1327,7 @@ impl Page {
                     .id(format!("settings-tab-{id}"))
                     .role(Role::Tab)
                     .aria_selected(active)
-                    .focus_visible(ui::rows::focus_ring)
+                    .focus_visible(move |d| d.shadow(ui::theme::ring(palette.ring, 2.)))
                     .on_key_down(ui::rows::tab_arrows(index, tabs.len()))
                     .aria_label(name.to_owned())
                     .focusable()
