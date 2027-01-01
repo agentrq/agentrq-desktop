@@ -71,6 +71,85 @@ fn stale_questions_and_closed_tasks() {
     assert!(outcome(&m.metadata).is_none());
 }
 
+fn display_answer(value: &Value) -> String {
+    match value {
+        Value::Array(a) if a.is_empty() => "(none)".into(),
+        Value::Array(a) => a
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| v.to_string())
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Bool(true) => "Yes".into(),
+        Value::Bool(false) => "No".into(),
+        Value::String(s) if !s.is_empty() => s.clone(),
+        Value::String(_) | Value::Null => "(empty)".into(),
+        _ => value.to_string(),
+    }
+}
+
+/// Closed forms show the values the server accepted, never the local input model.
+pub fn answer_rows(meta: &Value) -> Vec<(String, Option<String>)> {
+    if meta["mode"] == "a2ui" || meta["type"] != "elicitation_request" {
+        return vec![];
+    }
+    let fields = &meta["requestedSchema"]["properties"];
+    let accepted = meta["status"] == "accept";
+    let rows = if accepted {
+        &meta["content"]
+    } else if meta["mode"] == "form"
+        && meta["status"] == "cancel"
+        && meta["taskClosed"].as_str().is_none_or(str::is_empty)
+    {
+        fields
+    } else {
+        return vec![];
+    };
+    rows.as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| {
+            let label = fields[key]["title"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(key);
+            (label.to_owned(), accepted.then(|| display_answer(value)))
+        })
+        .collect()
+}
+
+#[test]
+fn submitted_and_missed_questions_use_their_own_fields() {
+    let mut meta = json!({"mode":"form","type":"elicitation_request","status":"accept",
+       "requestedSchema":{"properties":{"camera":{"title":"Camera"},"owner":{}}},
+       "content":{"camera":"rear"}});
+    assert_eq!(answer_rows(&meta), [("Camera".into(), Some("rear".into()))]);
+    for (value, text) in [
+        (json!([]), "(none)"),
+        (json!(["a", 2]), "a, 2"),
+        (json!(true), "Yes"),
+        (json!(false), "No"),
+        (json!(null), "(empty)"),
+        (json!(""), "(empty)"),
+        (json!(5), "5"),
+    ] {
+        assert_eq!(display_answer(&value), text);
+    }
+    meta["status"] = json!("cancel");
+    assert_eq!(
+        answer_rows(&meta),
+        [("Camera".into(), None), ("owner".into(), None)]
+    );
+    meta["taskClosed"] = json!("rejected");
+    assert!(answer_rows(&meta).is_empty());
+    meta["status"] = json!("accept");
+    meta["mode"] = json!("a2ui");
+    assert!(answer_rows(&meta).is_empty());
+}
+
 fn options(field: &Value) -> Vec<Value> {
     let schema = if field["type"] == "array" {
         &field["items"]
@@ -109,7 +188,15 @@ pub fn form(meta: &Value) -> Option<Surface> {
     let mut components = vec![];
     let mut children = vec![];
     for (i, (key, field)) in fields.iter().enumerate() {
-        let label = field["title"].as_str().unwrap_or(key);
+        let title = field["title"].as_str().unwrap_or(key);
+        let label = if meta["requestedSchema"]["required"]
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|v| v == key))
+        {
+            format!("{title}*")
+        } else {
+            title.to_owned()
+        };
         let id = format!("field-{i}");
         let path = format!("/{}", key.replace('~', "~0").replace('/', "~1"));
         let choices = options(field);
@@ -192,6 +279,12 @@ fn form_keeps_types_and_escaped_field_names() {
         "requestedSchema":{"required":["count"],"properties":{"count":{"type":"integer"},"a/b":{"type":"boolean"},
         "pick":{"enum":["one","two"]},"many":{"type":"array","items":{"oneOf":[{"const":"red","title":"Red"}]}}}}});
     let mut surface = form(&meta).unwrap();
+    assert!(
+        surface
+            .components
+            .iter()
+            .any(|field| field["label"] == "count*")
+    );
     assert!(answer(&meta, &surface.model).is_err());
     super::records::assign(&mut surface.model, "/a~1b", json!(true));
     surface.model["count"] = json!("2.4");

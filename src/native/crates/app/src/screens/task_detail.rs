@@ -1726,7 +1726,47 @@ impl Desktop {
             block = block.child(view.plain("body", &m.text, p.ink))
         }
         if !raw && let Some(outcome) = crate::questions::outcome(&m.metadata) {
-            block = block.child(text(outcome, 11., 16.5, p.quiet));
+            let rows = crate::questions::answer_rows(&m.metadata);
+            let show_outcome = rows.is_empty() || m.metadata["status"] != "accept";
+            for (label, value) in rows {
+                let marker = row()
+                    .size(px(15.))
+                    .mt(px(1.5))
+                    .rounded_full()
+                    .justify_center()
+                    .flex_none();
+                let marker = if value.is_some() {
+                    marker.bg(rgb(p.accent)).child(icon(
+                        r#"<path stroke-width="2.75" d="M5 12.5l4.5 4.5L19 7.5"/>"#,
+                        10.,
+                        p.stage,
+                    ))
+                } else {
+                    marker.border_2().border_dashed().border_color(rgb(p.muted))
+                };
+                block = block.child(
+                    row()
+                        .items_start()
+                        .gap(px(10.))
+                        .mt(px(12.))
+                        .child(marker)
+                        .child(
+                            column()
+                                .min_w_0()
+                                .flex_1()
+                                .child(text(label, 11., 18., p.quiet))
+                                .child(match value {
+                                    Some(value) => {
+                                        text(value, 12., 18., p.ink).font_weight(FontWeight::MEDIUM)
+                                    }
+                                    None => text("No answer", 12., 18., p.muted).italic(),
+                                }),
+                        ),
+                );
+            }
+            if show_outcome {
+                block = block.child(text(outcome, 11., 18., p.quiet).mt(px(8.)));
+            }
         }
         if !raw && m.metadata["status"] == "pending" && !readonly {
             if crate::questions::expired(m) {
@@ -1743,10 +1783,14 @@ impl Desktop {
                     .child("Dismiss"),
                 );
             } else if m.metadata["type"] == "elicitation_request" && m.metadata["mode"] != "a2ui" {
-                let mut buttons = row().flex_wrap().gap(px(8.));
-                if m.metadata["mode"] == "form" {
-                    block = block.child(view.plain("body", &m.text, p.ink));
-                }
+                let mut buttons = row()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .justify_end()
+                    .mt(px(12.))
+                    .pt(px(8.))
+                    .border_t_1()
+                    .border_color(rgb(p.line));
                 if let Some(link) = m.metadata["url"].as_str().filter(|u| web_link(u)) {
                     let url = link.to_owned();
                     block = block.child(
@@ -1756,11 +1800,13 @@ impl Desktop {
                         .child(link.to_owned()),
                     )
                 }
-                for (label, action) in [
-                    ("Accept", "accept"),
-                    ("Decline", "decline"),
-                    ("Cancel", "cancel"),
-                ] {
+                let actions = if m.metadata["mode"] == "form" {
+                    [("Decline", "decline"), ("Submit", "accept")]
+                } else {
+                    [("Cancel", "cancel"), ("I'm Done", "accept")]
+                };
+                for (label, action) in actions {
+                    let primary = action == "accept";
                     let k = key.clone();
                     let id = m.id.clone();
                     buttons = buttons.child(
@@ -1772,7 +1818,7 @@ impl Desktop {
                             else {
                                 return;
                             };
-                            if crate::questions::expired(m) {
+                            if m.metadata["status"] != "pending" || crate::questions::expired(m) {
                                 cx.notify();
                                 return;
                             }
@@ -1794,13 +1840,47 @@ impl Desktop {
                                 Change::Elicit(req, action.into(), values),
                             ))
                         })
-                        .p(px(6.))
-                        .bg(rgb(p.line))
-                        .child(label),
+                        .px(px(10.))
+                        .py(px(4.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(rgb(if primary { p.accent } else { p.line }))
+                        .bg(rgb(if primary { p.accent } else { p.stage }))
+                        .child(ui::rows::tracked(
+                            &label.to_uppercase(),
+                            10.,
+                            1.,
+                            if primary { p.stage } else { p.ink },
+                            FontWeight::BOLD,
+                        )),
                     )
                 }
                 block = block.child(buttons)
             }
+        }
+        if !raw
+            && m.metadata["type"] == "elicitation_request"
+            && m.metadata["status"] == "pending"
+            && (m.metadata["mode"] != "a2ui" || crate::questions::expired(m))
+        {
+            let heading = row().gap(px(8.)).px(px(12.)).py(px(8.)).border_b_1().border_color(rgb(p.line))
+                .bg(rgb(if self.dark {0x252528} else {0xf9fafb}))
+                .child(icon(r#"<g stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M8 9c1-4 8-4 8 0 0 3-4 2-4 5m0 3h.01"/></g>"#,14.,0x2b7fff))
+                .child(text("Input Requested",10.,15.,p.ink).font_weight(FontWeight::SEMIBOLD))
+                .child(fill()).when(!narrow,|d|d.child(text(m.request.clone(),9.,14.,p.muted).truncate()));
+            let panel = column()
+                .mt(px(16.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .rounded(px(4.))
+                .bg(rgb(p.stage))
+                .child(heading)
+                .child(block.p(px(12.)));
+            block = column();
+            if m.metadata["mode"] == "form" && !crate::questions::expired(m) {
+                block = block.child(view.plain("body", &m.text, p.ink));
+            }
+            block = block.child(panel);
         }
         if let Some(details) = task_box {
             if let Some(note) = &m.note {

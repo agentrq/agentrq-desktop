@@ -1330,3 +1330,52 @@ fn task_details_fold_once_and_stop_keeps_the_draft(cx: &mut TestAppContext) {
     assert!(matches!(writes.next(),Some(Command::Change(k,actions::Change::Stop)) if k==key));
     assert!(writes.next().is_none());
 }
+
+#[gpui::test]
+fn agent_questions_offer_the_actions_for_their_mode(cx: &mut TestAppContext) {
+    for (mode, label, verb, absent) in [
+        ("form", "Submit", "accept", "Cancel"),
+        ("form", "Decline", "decline", "I'm Done"),
+        ("url", "I'm Done", "accept", "Decline"),
+        ("url", "Cancel", "cancel", "Submit"),
+    ] {
+        let path = "/tasks/active/w0/t0";
+        let key = Key::from_path(path).unwrap();
+        let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+        cx.simulate_resize(size(px(1280.), px(860.)));
+        let rx=cx.update(|w,cx|{
+            w.draw(cx).clear(cx);
+            app.update(cx,|d,cx|{
+                d.demo=false;
+                d.connection.signed=true;
+                let mut t=Thread::default();
+                t.load=Some(client::live::DetailRead::Loaded);
+                t.append(crate::records::message(client::routes::Message {
+                    id:Some("message".into()),sender:Some("agent".into()),text:Some("Which camera?".into()),
+                    metadata:Some(serde_json::json!({"type":"elicitation_request","mode":mode,"requestId":"request","status":"pending",
+                       "requestedSchema":{"properties":{"camera":{"type":"string","default":"rear"}}}})),
+                    ..Default::default()
+                }));
+                d.threads.insert(key.clone(),t);
+                cx.notify();
+                d.connection.record_commands()
+            })
+        });
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(cx.debug_bounds(absent).is_none());
+        click_task_button(cx, label);
+        let mut answers = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|c| match c {
+            Command::Change(k, actions::Change::Elicit(id, action, content)) => {
+                Some((k, id, action, content))
+            }
+            _ => None,
+        });
+        let values =
+            (mode == "form" && verb == "accept").then(|| serde_json::json!({"camera":"rear"}));
+        assert_eq!(
+            answers.next(),
+            Some((key, "request".into(), verb.into(), values))
+        );
+        assert!(answers.next().is_none());
+    }
+}
