@@ -274,6 +274,151 @@ pub fn radios(
         }))
 }
 
+/// One entry of a segmented control.
+#[derive(Clone, Default)]
+pub struct Segment {
+    pub label: String,
+    pub disabled: bool,
+}
+impl From<&str> for Segment {
+    fn from(label: &str) -> Self {
+        Self {
+            label: label.into(),
+            disabled: false,
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SegmentStyle {
+    /// The app's segmented pills.
+    Default,
+    /// The smaller uppercase toggle of the task chat and its cards.
+    Chat,
+}
+
+/// The entry an arrow, Home or End moves to, stepping over disabled ones.
+pub fn segment_step(choices: &[Segment], from: usize, key: &str) -> Option<usize> {
+    let n = choices.len();
+    let on = |i: &usize| !choices[*i].disabled;
+    let found = match key {
+        "left" | "up" => (1..n).map(|d| (from + n - d) % n).find(on),
+        "right" | "down" => (1..n).map(|d| (from + d) % n).find(on),
+        "home" => (0..n).find(on),
+        "end" => (0..n).rev().find(on),
+        _ => None,
+    };
+    found.filter(|i| *i != from)
+}
+
+/// The shared segmented control: a radio group on a grey track, the picked
+/// pill raised. Arrows, Home and End pick and move focus.
+pub fn segmented(
+    id: impl Into<ElementId>,
+    label: &str,
+    choices: Vec<Segment>,
+    selected: usize,
+    style: SegmentStyle,
+    p: Palette,
+    change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let dark = p.stage == DARK.stage;
+    let chat = style == SegmentStyle::Chat;
+    let change = Rc::new(change);
+    let choices = Rc::new(choices);
+    div()
+        .id(id)
+        .role(Role::RadioGroup)
+        .aria_label(label.to_owned())
+        .flex()
+        .flex_wrap()
+        .flex_none()
+        .self_start()
+        .max_w_full()
+        .gap(px(if chat { 2. } else { 0. }))
+        .p(px(if chat { 2. } else { 4. }))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(if dark { p.line } else { 0xe5e7eb }))
+        .bg(rgb(if dark { p.hover } else { 0xf3f4f6 }))
+        .children((0..choices.len()).map(|i| {
+            let on = selected == i;
+            let off = choices[i].disabled;
+            let name = choices[i].label.clone();
+            let pick = change.clone();
+            let arrow = change.clone();
+            let all = choices.clone();
+            let ink = if on { p.ink } else { p.quiet };
+            let shown = if chat { name.to_uppercase() } else { name.clone() };
+            button(i, name, p, move |_, w, cx| {
+                if !off && !on {
+                    pick(i, w, cx)
+                }
+            })
+            .role(Role::RadioButton)
+            .aria_toggled(toggled(on))
+            .justify_center()
+            .px(px(if chat { 10. } else { 20. }))
+            .py(px(if chat { 4. } else { 6. }))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(rgba(0))
+            .hover(|s| s)
+            .when(on, |d| {
+                d.bg(rgb(if dark { p.line } else { p.stage }))
+                    .border_color(rgb(if chat { p.stage } else { p.line }))
+                    .when(dark, |d| d.border_color(rgb(p.rail)))
+                    .shadow(crate::theme::shadow_sm())
+            })
+            .when(off, |d| {
+                d.opacity(0.5)
+                    .cursor_default()
+                    .tab_stop(false)
+                    .a11y_synthetic_children(crate::rows::disabled)
+            })
+            .on_key_down(move |e, w, cx| {
+                if e.keystroke.modifiers != Modifiers::default() {
+                    return;
+                }
+                let Some(j) = segment_step(&all, i, e.keystroke.key.as_str()) else {
+                    return;
+                };
+                // Disabled pills are not tab stops, so count the ones between.
+                let stops = all[i.min(j)..i.max(j)].iter().filter(|c| !c.disabled).count();
+                for _ in 0..stops {
+                    if j < i {
+                        w.focus_prev(cx)
+                    } else {
+                        w.focus_next(cx)
+                    }
+                }
+                arrow(j, w, cx);
+                cx.stop_propagation()
+            })
+            .child(text(shown, 10., 15., ink).font_weight(if chat {
+                FontWeight::BOLD
+            } else {
+                FontWeight::SEMIBOLD
+            }))
+        }))
+}
+
+#[::core::prelude::v1::test]
+fn segment_arrows_skip_disabled_entries() {
+    let mut three: Vec<Segment> = ["a", "b", "c"].map(Segment::from).into();
+    assert_eq!(segment_step(&three, 0, "right"), Some(1));
+    assert_eq!(segment_step(&three, 0, "left"), Some(2));
+    assert_eq!(segment_step(&three, 2, "down"), Some(0));
+    assert_eq!(segment_step(&three, 2, "home"), Some(0));
+    assert_eq!(segment_step(&three, 0, "end"), Some(2));
+    assert_eq!(segment_step(&three, 0, "home"), None);
+    assert_eq!(segment_step(&three, 0, "x"), None);
+    three[1].disabled = true;
+    assert_eq!(segment_step(&three, 0, "right"), Some(2));
+    assert_eq!(segment_step(&three, 2, "up"), Some(0));
+    three[2].disabled = true;
+    assert_eq!(segment_step(&three, 0, "right"), None);
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum SelectKind {
     Select,

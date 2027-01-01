@@ -77,6 +77,11 @@ fn path(s: &str, scope: &str) -> String {
         format!("{scope}/{s}")
     }
 }
+/// Whether a label holds markup that has to be drawn as Markdown.
+fn marked_up(text: &str) -> bool {
+    text.contains(['*', '_', '`', '[', '<', '#', '\n'])
+}
+
 fn truth(v: &V) -> bool {
     match v {
         V::Object(m) if m.contains_key("valid") => truth(&v["valid"]),
@@ -597,7 +602,6 @@ impl Card {
                 }
             }
             "Tabs" | "Modal" => {
-                let mut head = div().flex().gap(px(6.));
                 if name == "Modal" {
                     if let [trigger, content, ..] = n.children.as_slice() {
                         let key = *content;
@@ -620,21 +624,28 @@ impl Card {
                         );
                     }
                 } else {
-                    for (k, t) in array(&c["tabs"]).iter().enumerate() {
-                        let tabs = v.tabs.clone();
-                        head = head.child(
-                            v.button(
-                                SharedString::from(format!("tab-{i}-{k}")),
-                                string(&t["title"]),
-                                move |w, _| {
-                                    tabs.borrow_mut().insert(i, k);
-                                    w.refresh()
-                                },
-                            )
-                            .when(k == selected, |b| b.bg(rgb(p.hover))),
-                        )
-                    }
-                    d = d.child(head).children(child(selected))
+                    let choices = array(&c["tabs"])
+                        .iter()
+                        .map(|t| ui::forms::Segment::from(string(&t["title"]).as_str()))
+                        .collect();
+                    let tabs = v.tabs.clone();
+                    d = d
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(ui::forms::segmented(
+                            ("tabs", i),
+                            "Tabs",
+                            choices,
+                            selected,
+                            ui::forms::SegmentStyle::Chat,
+                            p,
+                            move |k, w, _| {
+                                tabs.borrow_mut().insert(i, k);
+                                w.refresh()
+                            },
+                        ))
+                        .children(child(selected))
                 }
             }
             "Button" => {
@@ -642,20 +653,52 @@ impl Card {
                 let pending = matches!(&self.status,Status::Pending(id) if id==&n.id);
                 let action = self.action(i, &self.model);
                 let enabled = action.is_some();
+                // The same buttons as the app's forms, sized for the chat.
+                let colors = match c["variant"].as_str() {
+                    Some("primary") => ui::forms::Action::Primary,
+                    Some("borderless") => ui::forms::Action::Cancel,
+                    _ if chosen => ui::forms::Action::Primary,
+                    _ => ui::forms::Action::Secondary,
+                }
+                .colors(p);
+                // A plain label is set as the buttons' small capitals; one with
+                // markup keeps it, in the button's ink.
+                let words = n
+                    .children
+                    .first()
+                    .map(|&j| &self.nodes[j])
+                    .filter(|t| t.props["component"] == "Text")
+                    .map(|t| string(&t.props["text"]))
+                    .filter(|t| !t.is_empty() && !marked_up(t));
+                let face = match words {
+                    Some(words) => Some(
+                        ui::rows::text(words.to_uppercase(), 10., 15., colors.ink)
+                            .font_weight(FontWeight::BOLD)
+                            .into_any_element(),
+                    ),
+                    None => {
+                        let mut inner = v.clone();
+                        inner.palette.ink = colors.ink;
+                        inner.palette.button = colors.ink;
+                        n.children
+                            .first()
+                            .map(|&j| div().text_color(rgb(colors.ink)).child(self.draw(j, &inner, cx)).into_any_element())
+                    }
+                };
                 let body = d
                     .flex()
                     .items_center()
-                    .px(px(12.))
-                    .py(px(6.))
-                    .rounded(px(6.))
+                    .gap(px(4.))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(4.))
                     .border_1()
-                    .border_color(rgb(p.line))
-                    .when(chosen || c["variant"] == "primary", |b| {
-                        b.bg(rgb(p.ink)).text_color(rgb(p.stage))
-                    })
+                    .border_color(rgb(colors.edge))
+                    .bg(rgb(colors.fill))
+                    .text_color(rgb(colors.ink))
                     .when(chosen, |b| b.child("✓ "))
                     .when(pending, |b| b.child("… "))
-                    .children(child(0));
+                    .children(face);
                 d = div().child(
                     ui::rows::button(("action", i), n.id.clone(), p, move |_, w, cx| {
                         if let Some(a) = &action {
@@ -1124,7 +1167,16 @@ fn chart(c: &V, p: ui::theme::Palette, i: usize) -> Div {
 }
 #[cfg(test)]
 mod tests {
-    use super::{Action, Interaction, Status, Surface, fraction, json, resolve, toggle};
+    use super::{Action, Interaction, Status, Surface, fraction, json, marked_up, resolve, toggle};
+    #[test]
+    fn only_labels_with_markup_are_drawn_as_markdown() {
+        for plain in ["Apply", "Not now", "Deploy to staging?"] {
+            assert!(!marked_up(plain), "{plain}");
+        }
+        for marked in ["**Apply**", "Run `npm`", "[docs](https://example.com)", "a\nb"] {
+            assert!(marked_up(marked), "{marked}");
+        }
+    }
     #[test]
     fn repaint_during_an_edit_cannot_restore_or_submit_an_old_answer() {
         let mut surface = Surface {
