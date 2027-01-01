@@ -39,6 +39,10 @@ mod task_form;
 mod team_analytics;
 #[path = "task_detail/terminal_text.rs"]
 mod terminal_text;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../client/src/test_server.rs"]
+mod test_server;
 #[path = "workspace_analytics.rs"]
 mod workspace_analytics;
 #[path = "workspace_detail.rs"]
@@ -395,7 +399,9 @@ impl Desktop {
             self.work.route = self.path.clone();
         }
         let mut page = column().size_full().min_w_0();
-        if !self.work.error.is_empty() {
+        let memory_read_failed =
+            id == "V034" && query(&self.path, "tab") == "memories" && self.work.data.is_none();
+        if !self.work.error.is_empty() && !memory_read_failed {
             page = page.child(
                 row()
                     .p(px(10.))

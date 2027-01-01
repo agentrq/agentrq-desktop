@@ -52,6 +52,29 @@ fn url(ws: &str, source: &str, name: &str) -> String {
         encode(name)
     )
 }
+fn previous_in_source(previous: &str, ws: &str, source: &str) -> bool {
+    base(previous) == format!("/workspaces/{ws}/settings")
+        && query(previous, "tab") == "memories"
+        && decode(query(previous, "source")) == source
+}
+
+fn retry(message: &'static str, p: Palette, cx: &Cx) -> Div {
+    column()
+        .gap(px(8.))
+        .child(
+            text(message, 11., 16.5, 0xdc2626)
+                .font_weight(FontWeight::BOLD)
+                .id("memory-error")
+                .role(Role::Alert),
+        )
+        .child(
+            button("memory-retry", "Try again", p, cx, |t, _, _| {
+                t.work.refresh()
+            })
+            .child(caps("Try again", 0xdc2626)),
+        )
+}
+
 async fn load(api: Api, id: String, source: String, name: String) -> ApiResult<Value> {
     let peers = r::get_workspaces_id_teammate_memories(&id)
         .send(&api)
@@ -71,21 +94,24 @@ async fn load(api: Api, id: String, source: String, name: String) -> ApiResult<V
     }
     .unwrap_or_default();
     let doc = if !names.iter().any(|m| m.name.as_deref() == Some(&name)) {
-        None
+        Ok(None)
     } else if source.is_empty() {
         r::get_workspaces_id_memories_name(&id, &name)
             .send(&api)
-            .await?
-            .memory
+            .await
+            .map(|r| r.memory)
     } else {
         r::get_workspaces_id_teammate_memories_teammate_workspace_id_memories_name(
             &id, &source, &name,
         )
         .send(&api)
-        .await?
-        .memory
+        .await
+        .map(|r| r.memory)
     };
-    Ok(json!({"names":names,"memory":doc,"peers":peers}))
+    // Keep the source tabs and Back available when only the document failed.
+    let failed = doc.is_err();
+    let doc = doc.ok().flatten();
+    Ok(json!({"names":names,"memory":doc,"peers":peers,"failed":failed}))
 }
 pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div {
     let src = decode(query(&t.path, "source"));
@@ -99,7 +125,7 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
         return if t.work.loading {
             t.pending(p)
         } else {
-            hint("Could not load this workspace's memories.", p)
+            retry("Could not load this workspace's memories.", p, cx)
         };
     };
     let mut body=column().gap(px(8.)).child(caps("Workspace Memory",p.muted).font_weight(FontWeight::BOLD))
@@ -203,31 +229,73 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
             .child(caption("Nothing remembered yet.",p))
             .child(hint("This is how every workspace starts. Agents write here themselves when they learn something worth keeping — there is nothing to set up.",p)));
     }
-    let mut tools = actions();
+    let compact = t.work.compact;
+    let mut tools = row().min_w_0().gap(px(8.));
     if name != "memory.md" {
         let home = url(ws, &src, "memory.md");
-        tools = tools.child(chip("‹ Back", false, p, cx, move |t, _, _| {
-            if t.history
-                .previous()
-                .is_some_and(|path| query(path, "tab") == "memories")
-            {
-                t.back(false)
-            } else {
-                t.visit(home.clone())
-            }
-        }));
+        let back = t
+            .history
+            .previous()
+            .is_some_and(|path| previous_in_source(path, ws, &src));
+        tools = tools.child(
+            button("memory-back", "Back", p, cx, move |t, _, _| {
+                if back {
+                    t.back(false)
+                } else {
+                    t.visit(home.clone())
+                }
+            })
+            .tooltip(ui::tooltip::title("Back"))
+            .when(compact, |d| {
+                d.p(px(4.)).child(ui::icons::icon(
+                    r#"<path stroke-width="2" d="M15 19l-7-7 7-7"/>"#,
+                    16.,
+                    p.muted,
+                ))
+            })
+            .when(!compact, |d| d.child(caps("← Back", p.muted))),
+        );
     }
     let raw = t.work.enabled("Raw", false);
+    let color = if raw { p.ink } else { p.muted };
+    let title = if name == "memory.md" {
+        "MEMORY.md"
+    } else {
+        &name
+    };
     tools = tools
-        .child(caption(
-            if name == "memory.md" {
-                "MEMORY.md".into()
-            } else {
-                name.clone()
-            },
-            p,
-        ))
-        .child(toggle(t, "Raw", false, p, cx));
+        .child(
+            text(title.to_owned(), 12., 16., p.ink)
+                .font_family(ui::fonts::system_mono())
+                .font_weight(FontWeight::BOLD)
+                .min_w_0()
+                .flex_1()
+                .truncate(),
+        )
+        .child(
+            button("memory-raw", "Raw", p, cx, move |t, _, _| {
+                t.work.set("Raw", (!raw).to_string())
+            })
+            .tooltip(ui::tooltip::title("Raw"))
+            .aria_selected(raw)
+            .px(px(4.))
+            .py(px(2.))
+            .when(compact, |d| {
+                d.child(ui::icons::icon(
+                    r#"<path stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>"#,
+                    16.,
+                    color,
+                ))
+            })
+            .when(!compact, |d| {
+                d.child(ui::rows::tracked("RAW", 8., 0.4, color, FontWeight::BLACK))
+            }),
+        );
+    if data["failed"] == true {
+        return body
+            .child(tools)
+            .child(retry("Could not load this memory.", p, cx));
+    }
     let content = string(&data["memory"], "content");
     let doc = content::Document::parse(content);
     let no_index = name == "memory.md" && data["memory"].is_null();
@@ -283,4 +351,64 @@ fn memory_links() {
     assert!(target("memory://..%2Ffile").is_none());
     assert!(target("file:///tmp").is_none());
     assert_eq!(query(&url("w", "shared", "notes.md"), "source"), "shared");
+}
+
+#[test]
+fn back_stays_in_the_current_workspace_and_source() {
+    assert!(previous_in_source(&url("w", "a", "one.md"), "w", "a"));
+    assert!(!previous_in_source(&url("w", "b", "one.md"), "w", "a"));
+    assert!(!previous_in_source(&url("x", "a", "one.md"), "w", "a"));
+    assert!(!previous_in_source(
+        "/workspaces/w/settings?tab=skills",
+        "w",
+        ""
+    ));
+}
+
+#[tokio::test]
+async fn memory_reads_keep_missing_denied_and_empty_distinct() {
+    use test_server::{TestServer, reply};
+    let server = TestServer::start(|req| {
+        assert_eq!(req.method, "GET");
+        let (status, body) = match req.target.strip_prefix("/api/v1/workspaces/w/").unwrap() {
+            "teammate-memories" => (
+                "200 OK",
+                r#"{"teammates":[{"workspaceId":"peer","userId":"u"}]}"#,
+            ),
+            "memories" | "teammate-memories/peer/memories" => {
+                ("200 OK", r#"{"memories":[{"name":"memory.md"}]}"#)
+            }
+            "memories/memory.md" => ("200 OK", r#"{"memory":{"content":"mine"}}"#),
+            "teammate-memories/peer/memories/memory.md" => ("403 Forbidden", "{}"),
+            "teammate-memories/empty/memories" => ("200 OK", r#"{"memories":[]}"#),
+            "teammate-memories/denied/memories" => ("403 Forbidden", "{}"),
+            other => panic!("{other}"),
+        };
+        reply(status, &["content-type: application/json"], body)
+    })
+    .await;
+    let read = |src: &str, name: &str| {
+        load(
+            Api::new(&server.url).unwrap(),
+            "w".into(),
+            src.into(),
+            name.into(),
+        )
+    };
+    assert_eq!(
+        read("", "memory.md").await.unwrap()["memory"]["content"],
+        "mine"
+    );
+    let denied = read("peer", "memory.md").await.unwrap();
+    assert_eq!(denied["failed"], true);
+    assert_eq!(denied["peers"][0]["userId"], "u");
+    let missing = read("", "later.md").await.unwrap();
+    assert_eq!(missing["failed"], false);
+    assert!(missing["memory"].is_null());
+    assert_eq!(
+        read("empty", "memory.md").await.unwrap()["names"],
+        json!([])
+    );
+    assert!(read("denied", "memory.md").await.is_err());
+    assert_eq!(server.requests().len(), 12);
 }
