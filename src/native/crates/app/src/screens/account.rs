@@ -601,7 +601,10 @@ impl Page {
         submit: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Div {
         let disabled = match label {
-            "Create issue" => self.value("title", cx).is_empty(),
+            "Create issue" => {
+                self.value("title", cx).is_empty()
+                    && super::team_projects::issue_title(&self.value("description", cx)).is_none()
+            }
             "Save" | "Create project" if self.fields.contains_key("name") => {
                 self.value("name", cx).is_empty()
             }
@@ -1439,6 +1442,7 @@ impl Page {
                 key,
                 "name"
                     | "title"
+                    | "description"
                     | "confirm"
                     | "confirmation"
                     | "find-issue"

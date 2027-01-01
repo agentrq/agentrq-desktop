@@ -238,6 +238,35 @@ pub(super) fn form_footer(p: &Page, cx: &Ctx<Page>) -> View {
         .when(p.tight, |d| d.flex_col_reverse().gap(px(8.)).px(px(16.)))
         .child(cancel.when(p.tight, |d| d.w_full()))
 }
+/// The desktop can suggest a title offline, even without a local language model.
+/// Keep the first descriptive line, skipping blank lines and Markdown markers.
+pub(super) fn issue_title(description: &str) -> Option<String> {
+    if description.trim().chars().take(5).count() < 5 {
+        return None;
+    }
+    let heading = description
+        .lines()
+        .map(|line| {
+            line.trim()
+                .trim_start_matches(['#', '>', '*', '-', ' '])
+                .trim_end_matches('*')
+                .trim()
+        })
+        .find(|s| s.chars().any(char::is_alphanumeric))?;
+    let short = heading.split_once(". ").map_or(heading, |(first, _)| first);
+    Some(short.chars().take(255).collect())
+}
+#[test]
+fn issue_title_from_text() {
+    assert_eq!(issue_title("abc"), None);
+    assert_eq!(
+        issue_title(" ----\n # **Set the date**\nMore"),
+        Some("Set the date".into())
+    );
+    assert_eq!(issue_title("Check 2.3. More"), Some("Check 2.3".into()));
+    assert_eq!(issue_title("# -- --\n>"), None);
+    assert_eq!(issue_title(&"研".repeat(300)).unwrap().chars().count(), 255);
+}
 pub(super) fn properties(
     p: &mut Page,
     source: &Value,
@@ -265,7 +294,33 @@ pub(super) fn properties(
             col()
                 .gap(px(6.))
                 .child(form_caption(p, label, key == "summary"))
-                .child(field)
+                .child(div().relative().child(field).when(
+                    key == "title" && !source["id"].is_string(),
+                    |d| {
+                        d.when_some(issue_title(&p.value("description", cx)), |d, suggestion| {
+                            d.child(
+                                control(
+                                    p,
+                                    "generate-issue-title",
+                                    "Generate title from description",
+                                    cx,
+                                    move |p, cx| {
+                                        p.fields["title"]
+                                            .update(cx, |e, cx| e.set_value(&suggestion, cx));
+                                    },
+                                )
+                                .absolute()
+                                .right(px(5.))
+                                .top(px(5.))
+                                .size(px(32.))
+                                .justify_center()
+                                .bg(rgb(if p.dark { 0x09090b } else { p.p.stage }))
+                                .tooltip(ui::tooltip::title("Use the first line as the title"))
+                                .child(project_glyph(p.p, "spark", "gray", 16.)),
+                            )
+                        })
+                    },
+                ))
                 .when(conflict, |d| {
                     d.child(p.help(format!("Current server value · {}", s(&source[key]))))
                 }),

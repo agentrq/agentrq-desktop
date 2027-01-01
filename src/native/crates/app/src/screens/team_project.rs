@@ -20,6 +20,12 @@ pub(super) fn issue_form(p: &mut Page, source: Value, cx: &mut Ctx<Page>) -> Vie
         if edit { "Save" } else { "Create issue" },
         cx,
         move |p, cx| {
+            if !edit
+                && p.value("title", cx).is_empty()
+                && let Some(title) = issue_title(&p.value("description", cx))
+            {
+                p.fields["title"].update(cx, |e, cx| e.set_value(&title, cx));
+            }
             if p.required("title", cx).is_none() {
                 return;
             }
