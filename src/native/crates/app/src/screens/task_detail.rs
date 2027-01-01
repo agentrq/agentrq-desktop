@@ -3873,3 +3873,34 @@ fn prefer_held_session_to_other_available_machines() {
     assert_eq!(held_machine(&machines[..1], &[]).unwrap().1, "desk");
     assert_eq!(held_machine(&machines, &[s]).unwrap().0, "a");
 }
+
+#[gpui::test]
+fn a_card_dispatches_its_model_and_rejects_stale_or_read_only_input(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    cx.update(|w,cx|{
+        w.draw(cx).clear(cx);
+        app.update(cx,|d,cx|{
+            let rx=d.connection.record_commands();
+            let submit=||Action::Card(Interaction::Submit{surface:"form".into(),component:"ok".into(),name:"save".into(),context:serde_json::json!({"item":12}),message:"Save".into(),model:serde_json::json!({"choice":"blue"})});
+            d.interact(&key,"1",submit(),w,cx);
+            let Ok(Command::Card(k,body))=rx.try_recv() else {panic!("missing action")};
+            assert_eq!(k,key);
+            assert_eq!(body,serde_json::json!({"messageId":"1","surfaceId":"form","sourceComponentId":"ok","name":"save","context":{"item":12},"userMessage":"Save","dataModel":{"choice":"blue"}}));
+            let m=&mut d.threads.get_mut(&key).unwrap().messages[1];
+            m.metadata=serde_json::json!({"type":"elicitation_request","status":"pending"});
+            m.request="ask".into();
+            d.interact(&key,"1",submit(),w,cx);
+            let Ok(Command::Change(k,Change::Elicit(id,action,Some(data))))=rx.try_recv() else {panic!("missing answer")};
+            assert!(k==key && id=="ask" && action=="accept" && data["dataModel"]["choice"]=="blue");
+            d.interact(&key,"missing",submit(),w,cx);
+            d.board.archived.insert(key.space.clone());
+            d.interact(&key,"1",submit(),w,cx);
+            d.board.archived.clear();
+            d.connection.team_id="team".into();
+            d.interact(&key,"1",submit(),w,cx);
+            assert!(rx.try_recv().is_err());
+        });
+    });
+}

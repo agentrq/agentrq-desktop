@@ -1100,3 +1100,118 @@ fn a_link_cancels_the_previous_pages_confirmation(cx: &mut TestAppContext) {
         assert_eq!(app.read(cx).path, "/tasks/active");
     });
 }
+
+#[gpui::test]
+fn pending_task_answers_dispatch_once_to_the_correct_request(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/pending".into(), true, false));
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    for (label, permission, yes) in [
+        ("Assign to agent", false, true),
+        ("Deny", false, false),
+        ("Allow", true, true),
+        ("Deny", true, false),
+    ] {
+        let (key, rx) = cx.update(|_, cx| {
+            app.update(cx, |d, cx| {
+                let mut task = ongoing("Approval", 0.);
+                task.pending = true;
+                task.proposal = !permission;
+                task.permission = permission.then(|| crate::model::Permission {
+                    description: "Inspect".into(),
+                    message: "m".into(),
+                    request: "r".into(),
+                    tool: "Read".into(),
+                    input: "sample.txt".into(),
+                    whole: true,
+                });
+                let key = task.key.clone();
+                d.board.tasks = vec![task];
+                cx.notify();
+                (key, d.connection.record_commands())
+            })
+        });
+        click_task_button(cx, label);
+        let cmds = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|c| matches!(c, Command::Change(..) | Command::Permission(..)))
+            .collect::<Vec<_>>();
+        assert_eq!(cmds.len(), 1, "{label}");
+        match &cmds[0] {
+            Command::Change(k, actions::Change::Proposal(v)) => {
+                assert!(!permission && k == &key && *v == yes)
+            }
+            Command::Permission(k, m, r, v) => {
+                assert!(permission && k == &key && m == "m" && r == "r" && *v == yes)
+            }
+            _ => panic!("unexpected command for {label}"),
+        }
+    }
+}
+
+#[gpui::test]
+fn fork_and_allow_all_follow_the_open_task(cx: &mut TestAppContext) {
+    let route = "/tasks/active/w0/t0";
+    let key = Key::from_path(route).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
+    cx.simulate_resize(size(px(1320.), px(940.)));
+    let rx = cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, cx| {
+            d.connection.signed = true;
+            d.demo = false;
+            d.threads.get_mut(&key).unwrap().load = Some(client::live::DetailRead::Loaded);
+            cx.notify();
+            d.connection.record_commands()
+        })
+    });
+    click_task_button(cx, "YOLO Mode: Skip approval for sensitive commands");
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|cmd| matches!(cmd,Command::Yolo(k,true) if k==key))
+    );
+    click_task_button(cx, "Fork into a new task from here");
+    assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(
+        |cmd| matches!(cmd,Command::Change(k, actions::Change::Fork(m)) if k==key && !m.is_empty())
+    ));
+}
+
+#[gpui::test]
+fn a_staged_handoff_uses_the_chosen_agent_and_the_composer(cx: &mut TestAppContext) {
+    let route = "/tasks/active/w0/t0";
+    let key = Key::from_path(route).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
+    cx.simulate_resize(size(px(1320.), px(840.)));
+    let rx = cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let rx = app.update(cx, |d, cx| {
+            d.connection.signed = true;
+            d.demo = false;
+            let thread = d.threads.get_mut(&key).unwrap();
+            thread.load = Some(client::live::DetailRead::Loaded);
+            thread.staged = Some(Pick {
+                agent: "other".into(),
+                model: "test".into(),
+                ..Default::default()
+            });
+            cx.notify();
+            d.connection.record_commands()
+        });
+        w.focus(
+            &app.read(cx).threads[&key]
+                .editor
+                .as_ref()
+                .unwrap()
+                .focus_handle(cx),
+            cx,
+        );
+        w.draw(cx).clear(cx);
+        rx
+    });
+    cx.simulate_keystrokes("n e x t ctrl-enter ctrl-enter");
+    let mut sent = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|c| matches!(c, Command::Handoff(..) | Command::Queued(..)));
+    let Some(Command::Handoff(k, pick, text, stopped)) = sent.next() else {
+        panic!("expected handoff")
+    };
+    assert!(k == key && pick.agent == "other" && pick.model == "test" && text == "next" && stopped);
+    assert!(sent.next().is_none());
+}
