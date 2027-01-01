@@ -85,3 +85,27 @@ fn message_structure_matches_the_pinned_renderer() {
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
+
+#[test]
+fn message_diagrams_match_the_pinned_renderer() {
+    let cases: Vec<(String, Vec<(String, String)>)> =
+        serde_json::from_str(include_str!("diagrams.json")).unwrap();
+    for (input, expected) in cases {
+        let doc = Document::parse(&input);
+        let actual: Vec<_> = doc
+            .blocks
+            .iter()
+            .filter_map(|(_, b)| match &b.kind {
+                Kind::Code(lang) if b.diagram => Some((lang.clone(), b.line.text.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(actual, expected, "{input:?}");
+        let mut stream = Document::default();
+        for end in input.char_indices().map(|(i, _)| i).skip(1) {
+            stream = stream.update(&input[..end]);
+            assert_eq!(stream.blocks, Document::parse(&input[..end]).blocks);
+        }
+        assert_eq!(stream.update(&input).blocks, doc.blocks);
+    }
+}

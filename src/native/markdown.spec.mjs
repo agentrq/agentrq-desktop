@@ -4,6 +4,8 @@
 
 // Keep the pinned renderer and the Rust reader on the same block and span fixtures.
 import { expect, test } from 'vitest'
+import { BUILT_IN_DRAWERS, builtInBlock } from '../agentrq/frontend/src/drawers/builtIn.js'
+import { splitFences } from '../agentrq/frontend/src/utils/markdownBlocks.js'
 import { renderMarkdown } from '../agentrq/frontend/src/utils/markdown.js'
 import { readFileSync } from 'node:fs'
 
@@ -75,5 +77,15 @@ function structure(source) {
 test('pinned message Markdown matches the native reader fixtures', () => {
   for (const [input, expected] of cases) {
     expect(structure(input), input).toEqual(expected)
+  }
+})
+
+test('pinned message diagrams match the native reader fixtures', () => {
+  const fixtures = readFileSync(import.meta.dirname + '/crates/content/tests/diagrams.json', 'utf8')
+  for (const [input, expected] of JSON.parse(fixtures)) {
+    const diagrams = splitFences(input, BUILT_IN_DRAWERS)
+      .filter(s => s.type === 'block' && builtInBlock(s.language, s.source))
+      .map(s => [s.language, s.source])
+    expect(diagrams, input).toEqual(expected)
   }
 })

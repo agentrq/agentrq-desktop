@@ -16,9 +16,11 @@ const STACK: usize = 512 << 20;
 /// How long `raster` waits before the source is shown instead.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// A drawing under way: a PNG, or None when the source has to do.
-pub(crate) type Drawn = mpsc::Receiver<Option<Vec<u8>>>;
-type Job = (String, String, bool, mpsc::Sender<Option<Vec<u8>>>);
+/// A drawing under way: pixels or a plain-text explanation for the reader.
+type Preview = Result<Vec<u8>, String>;
+pub(crate) type Drawn = mpsc::Receiver<Preview>;
+type Job = (String, String, bool, mpsc::Sender<Preview>);
+pub(crate) const FAILED: &str = "This could not be drawn.";
 
 /// Hand a source to the drawing threads. Two, so one that takes a minute does
 /// not hold up the rest, and a message full of them cannot take every core.
@@ -35,7 +37,7 @@ pub(crate) fn start(language: &str, source: &str, dark: bool) -> Option<Drawn> {
                         return;
                     };
                     let png = std::panic::catch_unwind(|| draw(&language, &source, dark));
-                    let _ = reply.send(png.unwrap_or_default());
+                    let _ = reply.send(png.unwrap_or_else(|_| Err(FAILED.into())));
                 }
             };
             if let Err(e) = std::thread::Builder::new()
@@ -65,11 +67,12 @@ pub(crate) fn start(language: &str, source: &str, dark: bool) -> Option<Drawn> {
 pub fn raster(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
     start(language, source, dark)?
         .recv_timeout(PATIENCE)
+        .ok()?
         .ok()
-        .flatten()
 }
 
-fn draw(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
+fn draw(language: &str, source: &str, dark: bool) -> Preview {
+    let reason = |error: &str| error.lines().next().unwrap_or(FAILED).to_owned();
     let svg = match language {
         "mermaid" | "mmd" => {
             // The classic renderer emits concrete SVG paints. CSS custom
@@ -92,17 +95,25 @@ fn draw(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
             let init = format!(
                 r#"%%{{init: {{"theme":"{theme}","fontFamily":"{FAMILY}","look":"classic","htmlLabels":false,"flowchart":{{"htmlLabels":false}}}}}}%%"#
             );
-            let svg = oxmaid::render_with(&format!("{init}\n{source}"), &options).ok()?;
+            let svg = oxmaid::render_with(&format!("{init}\n{source}"), &options).map_err(|e| {
+                // The first line configures the renderer and isn't in the message.
+                let message = reason(e.message());
+                if e.line() > 1 {
+                    format!("Line {}, column {}: {message}", e.line() - 1, e.column())
+                } else {
+                    message
+                }
+            })?;
             if svg.contains("<foreignObject")
                 || svg.contains("fill=\"var(")
                 || svg.contains("stroke=\"var(")
             {
-                return None;
+                return Err(FAILED.into());
             }
             svg
         }
         "math" => {
-            let font = latex_rust::MathFont::stix_two_math().ok()?;
+            let font = latex_rust::MathFont::stix_two_math().map_err(|_| FAILED)?;
             // Fenced math is already in display mode. Bare dollar signs
             // are literal, including a second pair wrapped around a formula.
             let source = escape_dollars(source);
@@ -115,10 +126,15 @@ fn draw(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
                 display: true,
                 ..latex_rust::SvgOptions::new()
             };
-            latex_rust::latex_to_svg(source.trim(), &font, &options).ok()?
+            latex_rust::latex_to_svg(source.trim(), &font, &options)
+                .map_err(|e| reason(&e.to_string()))?
         }
-        _ => return None,
+        _ => return Err(FAILED.into()),
     };
+    pixels(&svg).ok_or_else(|| FAILED.into())
+}
+
+fn pixels(svg: &str) -> Option<Vec<u8>> {
     static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolver::system);
     let resolvers = usvg::Resolvers {
         font: &*FONTS,
@@ -127,7 +143,7 @@ fn draw(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
             resolve_data: Box::new(|_, _, _, _| None),
         },
     };
-    let tree = usvg::Tree::from_str(&svg, &Default::default(), &resolvers).ok()?;
+    let tree = usvg::Tree::from_str(svg, &Default::default(), &resolvers).ok()?;
     let size = tree.size();
     let zoom = 2f32.min(3072. / size.width().max(size.height()));
     let mut image = tiny_skia::Pixmap::new(

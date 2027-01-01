@@ -1,0 +1,13 @@
+[
+  ["before\n```Mermaid\ngraph LR\nA --> B\n```\nbetween\n```math\nx^2\n```\nafter", [["mermaid","graph LR\nA --> B"],["math","x^2"]]],
+  ["\t```mermaid\n\tgraph TD;\n\t```", [["mermaid","graph TD;"]]],
+  ["  ```` mermaid\n  graph TD\n      A-->B\n  `````", [["mermaid","graph TD\n    A-->B"]]],
+  ["````math\nx\n```", []],
+  ["```mermaid\ngraph TD\nA-->B", []],
+  ["```math\nx\n", []],
+  ["```math\n   \n```", []],
+  ["```mermaid\n%% { InIt : {} }%%\ngraph LR\n```", []],
+  ["```math extra\nx\n```", []],
+  ["~~~math\nx\n~~~", []],
+  ["```mmd\ngraph TD\n```\n```dot\nA -> B\n```\n```tex\nx\n```", []]
+]
