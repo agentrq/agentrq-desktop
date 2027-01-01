@@ -347,3 +347,16 @@ fn mac_composer_uses_command_for_cut_paste_history_and_send(cx: &mut TestAppCont
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(*sent.borrow(), [draft]);
 }
+
+#[test]
+fn text_wins_over_the_picture_beside_it() {
+    use gpui::{ClipboardEntry, ClipboardString, ExternalPaths, Image, ImageFormat};
+    let image = || ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, b"picture".to_vec()));
+    let words = |s: &str| ClipboardEntry::String(ClipboardString::new(s.into()));
+    let file = || ClipboardEntry::ExternalPaths(ExternalPaths(Default::default()));
+    assert!(super::attaches(&[image()]));
+    assert!(super::attaches(&[words(""), image()]));
+    assert!(!super::attaches(&[image(), words("cells")]));
+    assert!(!super::attaches(&[words("cells")]));
+    assert!(super::attaches(&[words("notes.txt"), file()]));
+}

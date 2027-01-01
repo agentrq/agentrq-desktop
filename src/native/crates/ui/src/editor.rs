@@ -457,17 +457,24 @@ impl Editor {
         Some(inserted)
     }
 }
+/// Whether a paste is of files. A spreadsheet or a document puts a picture of
+/// the selection beside its text, and then the text is what was meant.
+pub(super) fn attaches(entries: &[ClipboardEntry]) -> bool {
+    let files = |v: &ClipboardEntry| matches!(v, ClipboardEntry::ExternalPaths(_));
+    let words = |v: &ClipboardEntry| matches!(v, ClipboardEntry::String(s) if !s.text().is_empty());
+    entries.iter().any(files)
+        || !entries.iter().any(words)
+            && entries
+                .iter()
+                .any(|v| matches!(v, ClipboardEntry::Image(_)))
+}
+
 impl EntityInputHandler for Editor {
     fn paste(&mut self, item: ClipboardItem, _w: &mut Window, cx: &mut Context<Self>) {
         if self.disabled || self.readonly {
             return;
         }
-        if self.mode == Mode::Composer
-            && item
-                .entries()
-                .iter()
-                .any(|v| !matches!(v, ClipboardEntry::String(_)))
-        {
+        if self.mode == Mode::Composer && attaches(item.entries()) {
             cx.emit(EditorEvent::Attach(item.into_entries().collect()));
         } else if let Some(text) = item.text() {
             self.insert(&text, cx);
