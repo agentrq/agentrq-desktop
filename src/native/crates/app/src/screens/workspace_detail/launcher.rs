@@ -337,7 +337,11 @@ pub(super) fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: 
             .detach();
             t.work.launch_panel = Some(launch);
         }
-        let launch = t.work.launch_panel.as_ref().unwrap();
+        let launch = t
+            .work
+            .launch_panel
+            .as_ref()
+            .expect("launch panel initialized above");
         form = form.child(agent_picker::embedded(launch, p, cx).max_w_full());
         let picker = launch.read(cx);
         let draft = picker.draft.clone();

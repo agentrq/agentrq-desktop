@@ -80,6 +80,10 @@ fn local_link(raw: &str, inline: bool, skill: &str, file: &str, files: &[Value])
     };
     Some(format!("skill://{skill}/{path}"))
 }
+fn file_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, leaf)| leaf)
+}
+
 fn tree(files: &[Value], collapsed: &HashSet<String>) -> Vec<(String, Option<String>)> {
     use std::collections::BTreeMap;
     let mut rows = BTreeMap::new();
@@ -89,7 +93,7 @@ fn tree(files: &[Value], collapsed: &HashSet<String>) -> Vec<(String, Option<Str
         let mut hidden = false;
         for (end, _) in path.match_indices('/') {
             let dir = &path[..end];
-            sort.push((1, dir.rsplit('/').next().unwrap().to_lowercase(), dir));
+            sort.push((1, file_name(dir).to_lowercase(), dir));
             rows.insert(sort.clone(), (dir.to_owned(), None));
             if collapsed.contains(dir) {
                 hidden = true;
@@ -99,7 +103,7 @@ fn tree(files: &[Value], collapsed: &HashSet<String>) -> Vec<(String, Option<Str
         if !hidden {
             sort.push((
                 if path == "SKILL.md" { 0 } else { 2 },
-                path.rsplit('/').next().unwrap().to_lowercase(),
+                file_name(path).to_lowercase(),
                 path,
             ));
             rows.insert(sort, (path.to_owned(), Some(size_label(&f["sizeBytes"]))));
@@ -215,7 +219,9 @@ fn viewer(
     cx: &mut Cx,
 ) -> Div {
     let reader = &t.work.reader;
-    let (name, file) = reader.current.as_ref().unwrap();
+    let Some((name, file)) = &reader.current else {
+        return div();
+    };
     let small = t.work.narrow;
     let files = list(skill, "files");
     let tag = |s: &str| ui::rows::tracked(s, 9., 0.9, p.muted, FontWeight::BLACK);
@@ -243,7 +249,7 @@ fn viewer(
             .when(small, |d| d.max_h(px(240.)).overflow_y_scroll());
         for (path, size) in tree(files, &reader.collapsed) {
             let depth = path.matches('/').count();
-            let label = path.rsplit('/').next().unwrap().to_owned();
+            let label = file_name(&path).to_owned();
             let selected = name == &s.name && file == &path;
             let key = path.clone();
             let ws = s.ws.clone();
@@ -314,14 +320,17 @@ fn viewer(
             .child(tag("← BACK")),
         )
     }
-    let mut parts = vec![name.as_str()];
-    parts.extend(file.split('/'));
-    let last = parts.pop().unwrap().to_string();
+    let mut prefix = String::with_capacity(name.len() + file.len() + 3);
+    prefix.push_str(name);
+    let mut parts = file.split('/');
+    let last = parts.next_back().unwrap_or_default().to_owned();
+    for directory in parts {
+        prefix.push_str(" / ");
+        prefix.push_str(directory);
+    }
+    prefix.push_str(" /");
     head = head
-        .child(
-            text(format!("{} /", parts.join(" / ")), 10., 15., p.quiet)
-                .font_family(ui::fonts::system_mono()),
-        )
+        .child(text(prefix, 10., 15., p.quiet).font_family(ui::fonts::system_mono()))
         .child(
             text(last, 10., 15., p.ink)
                 .font_family(ui::fonts::system_mono())

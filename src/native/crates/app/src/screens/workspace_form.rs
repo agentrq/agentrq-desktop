@@ -8,8 +8,8 @@ use crate::screens::missions::{GROUPS, NOTE};
 use ui::forms::Action;
 
 pub(super) fn live_name(s: &str) -> String {
-    s.to_ascii_lowercase()
-        .chars()
+    s.chars()
+        .map(|c| c.to_ascii_lowercase())
         .filter_map(|c| match c {
             'a'..='z' | '0'..='9' | '-' => Some(c),
             '_' | ' ' | '\t' => Some('-'),
@@ -29,7 +29,7 @@ fn default_mission() -> &'static str {
         .iter()
         .flat_map(|(_, items)| items.iter())
         .find(|(name, _)| *name == "Full Stack")
-        .unwrap()
+        .expect("the bundled templates include Full Stack")
         .1
 }
 fn submit(t: &mut Desktop, cx: &mut Cx) {

@@ -95,16 +95,15 @@ pub(super) const EVENTS: [(&str, &str); 4] = [
 // With no recorded choice, the first event offers email. Existing events
 // without channels must stay silent, as must an explicitly empty list.
 fn notification_form(stored: &Value) -> Value {
-    let mut events = if stored.is_object() {
-        stored.clone()
-    } else {
-        json!({})
-    };
-    if events["channels"].is_null() {
-        let active = events.as_object().unwrap().values().any(|v| v == true);
-        events["channels"] = if active { json!([]) } else { json!(["email"]) };
+    let mut events = stored.as_object().cloned().unwrap_or_default();
+    if events.get("channels").is_none_or(Value::is_null) {
+        let active = events.values().any(|v| v == true);
+        events.insert(
+            "channels".into(),
+            if active { json!([]) } else { json!(["email"]) },
+        );
     }
-    events
+    Value::Object(events)
 }
 #[test]
 fn channel_defaults_respect_explicit_choices_and_silent_events() {
@@ -817,9 +816,9 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
                 .child(icon(svg, 14., if selected { p.ink } else { p.quiet })),
         )
     }
-    let mut views = Some(views);
-    if !small {
-        tools = tools.child(views.take().unwrap().mr(px(8.)))
+    let views = if !small {
+        tools = tools.child(views.mr(px(8.)));
+        None
     } else {
         tools = tools.child(
             button("filters", "Filters", p, cx, |t, _, _| {
@@ -833,8 +832,9 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             .border_color(rgb(p.line))
             .rounded(px(8.))
             .child(icon(ui::icons::FILTERS, 14., p.quiet)),
-        )
-    }
+        );
+        Some(views)
+    };
     let mut buttons = vec![
         (
             "Analytics",
