@@ -27,6 +27,9 @@ use responses::terminal_for;
 pub(crate) use responses::{encode_files, launchable, machine, post, start_agent};
 mod online;
 use online::online;
+#[cfg(test)]
+#[path = "worker/tests.rs"]
+mod loop_tests;
 mod session;
 #[cfg(test)]
 pub(crate) use session::login_error;
@@ -76,6 +79,42 @@ pub enum Command {
     Status(Key, String),
     Terminal(Key, String, u64),
 }
+impl Command {
+    /// Whether this must not overtake a message still on its way.
+    fn follows_messages(&self) -> bool {
+        matches!(
+            self,
+            Self::Change(..)
+                | Self::Workspace(..)
+                | Self::Status(..)
+                | Self::Yolo(..)
+                | Self::Configure(..)
+                | Self::Handoff(..)
+                | Self::AlwaysAllow(..)
+                | Self::Permission(..)
+                | Self::Card(..)
+                | Self::Activate(..)
+                | Self::Add
+                | Self::Logout
+        )
+    }
+    /// Whether this means the same whoever is signed in. Anything else is
+    /// about the account it was asked in, and must not reach another.
+    pub(crate) fn names_no_account(&self) -> bool {
+        matches!(
+            self,
+            Self::ProbeMaintenance(..)
+                | Self::Picture(..)
+                | Self::Login(..)
+                | Self::Browser(..)
+                | Self::Activate(..)
+                | Self::Add
+                | Self::CancelAdd
+                | Self::Remove(..)
+                | Self::Logout
+        )
+    }
+}
 /// UI events for the active profile. The sign-in handoff contains private data.
 pub enum Update {
     /// Whether the chat shows tool calls on this device.
@@ -93,6 +132,8 @@ pub enum Update {
     #[cfg(feature = "voice")]
     VoiceLanguages(HashMap<String, String>),
     QueueResult(Key, Option<String>),
+    /// The message cannot be delivered as it is, however often it is sent.
+    QueueRefused(Key, String),
     Changed(Key, String),
     Profiles(String, Vec<client::profiles::Profile>, bool),
     CanCancel(bool),
@@ -172,6 +213,49 @@ pub fn start(notifications: Option<system::Events>) -> (Sender<Command>, Receive
         }
     });
     (tx, events)
+}
+/// What came of a queued message. The web gives one up for the same answers:
+/// malformed, too large or not valid. A file that cannot be read is no better.
+fn delivery(key: Key, result: Result<()>) -> Update {
+    match result {
+        Ok(()) => Update::QueueResult(key, None),
+        Err(
+            e @ (Error::Http(400 | 413 | 422, _)
+            | Error::TooLarge
+            | Error::Invalid(_)
+            | Error::Io(_)),
+        ) => Update::QueueRefused(key, e.to_string()),
+        Err(e) => Update::QueueResult(key, Some(e.to_string())),
+    }
+}
+#[test]
+fn only_a_final_refusal_gives_a_message_up() {
+    let key = || Key::from_path("/tasks/active/w/t").unwrap();
+    let null = || serde_json::Value::Null;
+    for e in [
+        Error::Http(400, null()),
+        Error::Http(413, null()),
+        Error::Http(422, null()),
+        Error::TooLarge,
+        std::io::Error::from(std::io::ErrorKind::NotFound).into(),
+    ] {
+        assert!(matches!(delivery(key(), Err(e)), Update::QueueRefused(..)));
+    }
+    for e in [
+        Error::Http(403, null()),
+        Error::Http(429, null()),
+        Error::Http(500, null()),
+        Error::Timeout,
+    ] {
+        assert!(matches!(
+            delivery(key(), Err(e)),
+            Update::QueueResult(_, Some(_))
+        ));
+    }
+    assert!(matches!(
+        delivery(key(), Ok(())),
+        Update::QueueResult(_, None)
+    ));
 }
 #[derive(Default)]
 pub(crate) struct Stream {

@@ -37,6 +37,10 @@ pub(super) async fn online(
     let mut names = tokio::task::JoinSet::new();
     let mut requested = HashMap::new();
     let mut previews = tokio::task::JoinSet::new();
+    // Files take as long as the connection needs, so neither way holds up the
+    // stream or the next page.
+    let mut sends = tokio::task::JoinSet::new();
+    let mut files = tokio::task::JoinSet::<Update>::new();
     let mut refresh = false;
     let mut next_overview = tokio::time::Instant::now();
     let mut latest: Option<Arc<Frame>> = None;
@@ -172,6 +176,19 @@ pub(super) async fn online(
                 }
                 continue;
             }
+            Some(result) = sends.join_next(), if !sends.is_empty() => {
+                if !sent(result, &live, &state, out).await {
+                    break;
+                }
+                continue;
+            }
+            Some(result) = files.join_next(), if !files.is_empty() => {
+                match result {
+                    Ok(update) => { let _ = out.send(update).await; }
+                    Err(_) => eprintln!("An attachment could not be opened"),
+                }
+                continue;
+            }
             result = directory.join_next(), if !directory.is_empty() => {
                 if let Some(Ok(data)) = result {
                     // Titles already fetched stay: a directory has none.
@@ -200,6 +217,13 @@ pub(super) async fn online(
             frame = events.recv() => match frame { Some(frame) => Input::Live(frame), None => break },
             cmd = rx.recv() => match cmd { Ok(cmd) => Input::Request(cmd), Err(_) => break },
         };
+        // What changes a task, or leaves the account, follows the messages
+        // written before it.
+        if matches!(&cmd, Input::Request(c) if c.follows_messages())
+            && !settle(&mut sends, &live, &state, out).await
+        {
+            break;
+        }
         match cmd {
             Input::Live(frame) => {
                 if frame
@@ -653,38 +677,32 @@ pub(super) async fn online(
                     });
                 }
                 Command::File(key, request, file) => {
-                    let bytes = attachment_bytes(api, &state.team, &key, &file.id).await;
-                    let result = match bytes {
-                        Ok(bytes) => Update::Preview(
-                            key,
-                            request,
-                            crate::attachment::open(file.filename, &file.mime, bytes).with_link(
-                                if state.team.is_empty() {
-                                    file.url
-                                } else {
-                                    None
-                                },
-                            ),
-                        ),
-                        Err(Error::Http(404, _)) => {
-                            Update::Preview(key, request, crate::attachment::Display::Unavailable)
-                        }
-                        Err(e) => Update::Notice(e.to_string()),
-                    };
-                    let _ = out.send(result).await;
+                    let (api, team) = (api.clone(), state.team.clone());
+                    files.spawn(async move {
+                        use crate::attachment::{Display, open};
+                        let bytes = match attachment_bytes(&api, &team, &key, &file.id).await {
+                            Ok(bytes) => bytes,
+                            Err(Error::Http(404, _)) => {
+                                return Update::Preview(key, request, Display::Unavailable);
+                            }
+                            Err(e) => return Update::Notice(e.to_string()),
+                        };
+                        // Encoding a large one or drawing a diagram takes a while.
+                        let link = file.url.filter(|_| team.is_empty());
+                        tokio::task::spawn_blocking(move || {
+                            open(file.filename, &file.mime, bytes).with_link(link)
+                        })
+                        .await
+                        .map(|display| Update::Preview(key, request, display))
+                        .unwrap_or_else(|_| Update::Notice("Could not open this file".into()))
+                    });
                 }
                 Command::Queued(ref key, ..) => {
-                    let k = key.clone();
-                    let result = post(api, cmd).await;
-                    if matches!(result, Err(Error::Expired)) {
-                        break;
-                    }
-                    if result.is_ok() && state.current.as_ref() == Some(&k) {
-                        live.open_task(&k.space, &k.id);
-                    }
-                    let _ = out
-                        .send(Update::QueueResult(k, result.err().map(|e| e.to_string())))
-                        .await;
+                    let (k, api) = (key.clone(), api.clone());
+                    sends.spawn(async move {
+                        let result = post(&api, cmd).await;
+                        (k, result)
+                    });
                 }
                 Command::Status(ref key, _)
                 | Command::Yolo(ref key, ..)
@@ -740,8 +758,8 @@ pub(super) async fn online(
                         }
                         Err(e) => {
                             let _ = out
-                                .send(Update::Failed(handoff.then_some(k), if verdict {"Not sent: the server could not take your answer. Please answer again.".into()}else{e.to_string()}))
-                                .await;
+                            .send(Update::Failed(handoff.then_some(k), if verdict {"Not sent: the server could not take your answer. Please answer again.".into()}else{e.to_string()}))
+                            .await;
                         }
                     }
                 }
@@ -750,6 +768,41 @@ pub(super) async fn online(
         }
     }
     Ok(None)
+}
+
+type Sent = (Key, Result<()>);
+/// Wait for the messages on their way. False when the session has ended.
+async fn settle(
+    sends: &mut tokio::task::JoinSet<Sent>,
+    live: &Live,
+    state: &Stream,
+    out: &Sender<Update>,
+) -> bool {
+    let mut signed = true;
+    while let Some(result) = sends.join_next().await {
+        signed &= sent(result, live, state, out).await;
+    }
+    signed
+}
+/// Report a queued message that was sent. False when the session has ended.
+async fn sent(
+    result: std::result::Result<Sent, tokio::task::JoinError>,
+    live: &Live,
+    state: &Stream,
+    out: &Sender<Update>,
+) -> bool {
+    let Ok((key, result)) = result else {
+        eprintln!("A queued message was not sent");
+        return true;
+    };
+    if matches!(result, Err(Error::Expired)) {
+        return false;
+    }
+    if result.is_ok() && state.current.as_ref() == Some(&key) {
+        live.open_task(&key.space, &key.id);
+    }
+    let _ = out.send(delivery(key, result)).await;
+    true
 }
 
 async fn publish_events(

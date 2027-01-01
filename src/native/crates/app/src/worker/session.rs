@@ -104,6 +104,7 @@ pub(super) async fn run(
     loop {
         let _ = out.send(profiles(&profiles_store)).await;
         let _ = out.send(Update::CanCancel(adding.is_some())).await;
+        let mut unreachable = false;
         let login = if restore {
             restore = false;
             match profiles_store.identify().await {
@@ -113,66 +114,87 @@ pub(super) async fn run(
                     restore = true;
                     continue;
                 }
-                result => result.ok(),
+                result => {
+                    unreachable = result.as_ref().is_err_and(away);
+                    result.ok()
+                }
             }
         } else {
             None
         };
-        let user = if let Some(user) = login {
-            user
-        } else {
-            let Ok(cmd) = rx.recv().await else { break };
-            let (url, method) = match cmd {
-                Command::ProbeMaintenance(url, body) => {
-                    if let Ok(api) = Api::new(&url) {
-                        wait_for_service(&api, body, &out).await;
-                        let _ = out.send(Update::RetryProbe).await;
+        let login = match login {
+            Some(user) => Ok(user),
+            None if unreachable => {
+                let _ = out
+                    .send(Update::Notice(
+                        "Could not reach the server. Trying again…".into(),
+                    ))
+                    .await;
+                reach(&mut profiles_store, &rx).await
+            }
+            None => Err(rx.recv().await.ok()),
+        };
+        let user = match login {
+            Ok(user) => user,
+            Err(cmd) => {
+                let Some(cmd) = cmd else { break };
+                let (url, method) = match cmd {
+                    Command::ProbeMaintenance(url, body) => {
+                        if let Ok(api) = Api::new(&url) {
+                            wait_for_service(&api, body, &out).await;
+                            let _ = out.send(Update::RetryProbe).await;
+                        }
+                        continue;
                     }
-                    continue;
-                }
-                Command::Add => {
-                    adding = Some(Adding::start(&mut profiles_store)?);
-                    continue;
-                }
-                Command::CancelAdd => {
-                    if let Some(pending) = &adding {
-                        match pending.cancel(&mut profiles_store) {
-                            Ok(true) => {
-                                let _ = out.send(Update::Removed(pending.id.clone())).await;
-                                restore = true;
-                                adding = None;
-                            }
-                            Ok(false) => adding = None,
-                            Err(e) => {
-                                let _ = out.send(Update::LoginEnded(Some(e.to_string()))).await;
+                    Command::Add => {
+                        match Adding::start(&mut profiles_store) {
+                            Ok(new) => adding = Some(new),
+                            Err(e) => unsaved(e, &out).await,
+                        }
+                        continue;
+                    }
+                    Command::CancelAdd => {
+                        if let Some(pending) = &adding {
+                            match pending.cancel(&mut profiles_store) {
+                                Ok(true) => {
+                                    let _ = out.send(Update::Removed(pending.id.clone())).await;
+                                    restore = true;
+                                    adding = None;
+                                }
+                                Ok(false) => adding = None,
+                                Err(e) => {
+                                    let _ = out.send(Update::LoginEnded(Some(e.to_string()))).await;
+                                }
                             }
                         }
+                        continue;
                     }
-                    continue;
-                }
-                Command::Activate(id) => {
-                    adding = None;
-                    profiles_store.activate(&id)?;
-                    restore = true;
-                    continue;
-                }
-                Command::Login(url, secret) => (url, SignIn::Password(secret)),
-                Command::Browser(url, provider) => (url, SignIn::Provider(provider)),
-                _ => continue,
-            };
-            match login_user(&mut profiles_store, &url, method, &out).await {
-                Ok(u) => u,
-                Err(Error::Maintenance(body)) if body["error"]["reason"] == "maintenance" => {
-                    let _ = out.send(Update::LoginEnded(None)).await;
-                    let session = profiles_store.active()?;
-                    wait_for_service(&session.api, body, &out).await;
-                    restore = true;
-                    continue;
-                }
-                Err(e) => {
-                    let message = login_error(e);
-                    let _ = out.send(Update::LoginEnded(message)).await;
-                    continue;
+                    Command::Activate(id) => {
+                        match profiles_store.activate(&id) {
+                            Ok(_) => adding = None,
+                            Err(e) => unsaved(e, &out).await,
+                        }
+                        restore = true;
+                        continue;
+                    }
+                    Command::Login(url, secret) => (url, SignIn::Password(secret)),
+                    Command::Browser(url, provider) => (url, SignIn::Provider(provider)),
+                    _ => continue,
+                };
+                match login_user(&mut profiles_store, &url, method, &out).await {
+                    Ok(u) => u,
+                    Err(Error::Maintenance(body)) if body["error"]["reason"] == "maintenance" => {
+                        let _ = out.send(Update::LoginEnded(None)).await;
+                        let session = profiles_store.active()?;
+                        wait_for_service(&session.api, body, &out).await;
+                        restore = true;
+                        continue;
+                    }
+                    Err(e) => {
+                        let message = login_error(e);
+                        let _ = out.send(Update::LoginEnded(message)).await;
+                        continue;
+                    }
                 }
             }
         };
@@ -254,12 +276,18 @@ pub(super) async fn run(
         let _ = out.send(Update::SignedOut(next.is_none())).await;
         match next {
             Some(Command::Activate(id)) => {
-                profiles_store.activate(&id)?;
+                if let Err(e) = profiles_store.activate(&id) {
+                    unsaved(e, &out).await;
+                }
                 restore = true
             }
-            Some(Command::Add) => {
-                adding = Some(Adding::start(&mut profiles_store)?);
-            }
+            Some(Command::Add) => match Adding::start(&mut profiles_store) {
+                Ok(new) => adding = Some(new),
+                Err(e) => {
+                    unsaved(e, &out).await;
+                    restore = true
+                }
+            },
             Some(Command::Logout) => {
                 // Local credentials are forgotten even if remote logout fails.
                 if session.sign_out().await.is_err() {
@@ -271,6 +299,43 @@ pub(super) async fn run(
         }
     }
     Ok(())
+}
+/// The list of profiles could not be written. The account in use stays.
+async fn unsaved(error: Error, out: &Sender<Update>) {
+    let _ = out
+        .send(Update::Notice(format!(
+            "Could not change the profile: {error}"
+        )))
+        .await;
+}
+/// Whether the server gave no answer about the session, which may well be good.
+fn away(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Network(_) | Error::Timeout | Error::Maintenance(_) | Error::Http(500..=599, _)
+    )
+}
+const RETRY: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(20)
+} else {
+    std::time::Duration::from_secs(5)
+};
+/// Ask again until the server answers for the saved session, or the person
+/// does something else: that command, or None when the window has gone.
+async fn reach(
+    profiles: &mut Profiles,
+    rx: &Receiver<Command>,
+) -> std::result::Result<r::AuthenticatedUser, Option<Command>> {
+    loop {
+        if let Ok(cmd) = tokio::time::timeout(RETRY, rx.recv()).await {
+            return Err(cmd.ok());
+        }
+        match profiles.identify().await {
+            Ok(user) => return Ok(user),
+            Err(error) if away(&error) => {}
+            Err(_) => return Err(rx.recv().await.ok()),
+        }
+    }
 }
 fn provider_request(
     mut request: client::sign_in::Start,

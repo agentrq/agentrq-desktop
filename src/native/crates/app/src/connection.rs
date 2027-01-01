@@ -42,6 +42,8 @@ pub(super) struct Connection {
     cancelling: bool,
     removing: Option<String>,
     pub signed: bool,
+    /// The worker was asked to leave this account and has yet to do so.
+    leaving: bool,
     pub(super) offline: bool,
     pub(super) resuming: HashSet<String>,
     pub(super) addons: Vec<String>,
@@ -73,6 +75,10 @@ impl Connection {
 
 impl Desktop {
     pub(crate) fn dispatch(&self, cmd: Command) {
+        // The worker reads what follows a switch as the next account's.
+        if self.connection.leaving && !cmd.names_no_account() {
+            return;
+        }
         if let Some(tx) = &self.connection.tx {
             let _ = tx.try_send(cmd);
         }
@@ -189,6 +195,7 @@ impl Desktop {
             .collect();
         held.iter().for_each(|k| self.flush_delayed(k));
         self.dispatch(cmd);
+        self.connection.leaving = true;
     }
     /// Tasks with messages queued for an agent that cannot take one.
     fn waiting_replies(&self) -> Vec<Key> {
@@ -253,6 +260,7 @@ impl Desktop {
             Update::Banners(banners) => self.banners = banners,
             Update::Workspace(serial, reply) => self.receive_workspace(serial, reply, cx),
             Update::Profiles(url, profiles, locked) => {
+                self.connection.leaving = false;
                 if self
                     .connection
                     .invitation_origin
@@ -426,6 +434,7 @@ impl Desktop {
             Update::StreamToast(toast) => self.add_toast(toast, cx),
             Update::Presence(id, old, new, muted) => self.presence(id, old, new, muted, cx),
             Update::SignedOut(expired) => {
+                self.connection.leaving = false;
                 self.banners = Default::default();
                 self.maintenance = None;
                 self.toasts.clear();
@@ -789,6 +798,16 @@ impl Desktop {
                             "Delivery unconfirmed. Message kept in the queue. {error}"
                         ));
                     }
+                    self.keep_queue(&k);
+                    if follow {
+                        self.drain_reply(&k);
+                    }
+                }
+            }
+            Update::QueueRefused(k, error) => {
+                if let Some(t) = self.threads.get_mut(&k) {
+                    let follow = t.chat.queue.refuse();
+                    self.toast = Some(format!("Not delivered. Message kept in the queue. {error}"));
                     self.keep_queue(&k);
                     if follow {
                         self.drain_reply(&k);
@@ -1185,6 +1204,17 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
             d.leave(Command::Logout);
             assert_eq!(sent().unwrap().0, "leaving");
             assert!(matches!(rx.try_recv(), Ok(Command::Logout)));
+            // Until the worker has left, a command would reach the next account.
+            d.dispatch(Command::Yolo(key.clone(), true));
+            d.dispatch(Command::Permission(
+                key.clone(),
+                "m".into(),
+                "r".into(),
+                true,
+            ));
+            assert!(rx.try_recv().is_err());
+            d.dispatch(Command::Activate("other".into()));
+            assert!(matches!(rx.try_recv(), Ok(Command::Activate(_))));
 
             // What never got there is still queued after the session ends.
             d.queue_reply(&key, "behind".into(), vec![], cx);

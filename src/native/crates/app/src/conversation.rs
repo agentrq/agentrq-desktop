@@ -400,6 +400,17 @@ impl Queue {
         item.held = false;
         self.items.insert(usize::from(self.sending), item);
     }
+    /// The server will not take the one on its way, so it waits for its own
+    /// Send Now and lets the rest pass. True when there is one to send next.
+    pub fn refuse(&mut self) -> bool {
+        if self.sending
+            && let Some(item) = self.items.first_mut()
+        {
+            item.held = true;
+        }
+        self.sending = false;
+        self.items.iter().any(|p| !p.held)
+    }
     /// The send ended. True when the one after it may go now: a turn's end is
     /// what sends one written mid-turn.
     pub fn finish(&mut self, success: bool) -> bool {
@@ -507,6 +518,22 @@ fn queue_preserves_failures_and_dispatches_only_once() {
     assert_eq!(q.next().unwrap().0, "one");
     q.finish(true);
     assert_eq!(q.next().unwrap().0, "two");
+}
+#[test]
+fn a_refused_message_lets_the_next_one_pass() {
+    let mut q = Queue::default();
+    for text in ["too large", "after it"] {
+        q.items.push(Pending::new(text.into(), vec![], false));
+    }
+    assert_eq!(q.next().unwrap().0, "too large");
+    assert!(q.refuse());
+    assert_eq!(q.next().unwrap().0, "after it");
+    q.finish(true);
+    assert!(q.next().is_none());
+    assert!(q.items[0].held && q.items[0].text == "too large");
+    q.promote(0);
+    q.next().unwrap();
+    assert!(!q.refuse());
 }
 #[test]
 fn only_one_written_while_the_agent_was_free_follows_at_once() {

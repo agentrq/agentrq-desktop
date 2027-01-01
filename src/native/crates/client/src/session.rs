@@ -179,8 +179,13 @@ impl Profiles {
             .timeout(Duration::from_millis(identity::IDENTITY_TIMEOUT_MS))
             .send(&session.api)
             .await?;
-        self.config()
-            .remember_account(&session.id, &serde_json::to_value(&user)?)?;
+        // Only for the switcher's label: a full disk is no reason to sign out.
+        if let Err(e) = self
+            .config()
+            .remember_account(&session.id, &serde_json::to_value(&user)?)
+        {
+            eprintln!("Could not save the account's name: {e}");
+        }
         Ok(user)
     }
 }
