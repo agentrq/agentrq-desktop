@@ -231,26 +231,160 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
                 )
             }))
             .child(p.choose("Cancel", "", cx)),
-        "import" => b
-            .child(p.field("url", "Repository URL", "", cx))
-            .child(p.button("Import skills", cx, |p, _, cx| {
-                p.run(
-                    request!(
-                        r::post_teams_team_id_team_workspaces_team_workspace_id_skills_import(
-                            &p.segment(2),
-                            &p.segment(4),
-                            &Default::default()
-                        )
-                        .json(&json!({"url":p.value("url",cx),"overwrite":false}))
-                    ),
-                    done,
-                    cx,
-                )
-            }))
-            .child(p.choose("Cancel", "", cx)),
+        "import" => b.child(import_skills(p, cx)),
         _ => b,
     }
 }
+fn candidate_paths(report: &Value, enabled: impl Fn(&str, bool) -> bool) -> Vec<String> {
+    list(&report["candidates"])
+        .iter()
+        .filter(|v| s(&v["reason"]).is_empty())
+        .map(|v| s(&v["path"]))
+        .filter(|path| enabled(path, report["tooLarge"] != true))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn import_skills(p: &mut Page, cx: &mut Ctx<Page>) -> View {
+    let new = !p.fields.contains_key("url");
+    let mut body = col()
+        .gap(px(8.))
+        .child(p.field("url", "Import from GitHub or GitLab", "", cx));
+    if new {
+        cx.subscribe(&p.fields["url"], |p, _, event, cx| {
+            if matches!(event, ui::editor::EditorEvent::Changed) {
+                p.data["skillDiscovery"] = Value::Null;
+                p.choices.retain(|k, _| !k.starts_with("candidate:"));
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+    p.fields["url"].update(cx, |e, _| {
+        e.placeholder = Some("https://github.com/obra/superpowers")
+    });
+    let url = p.value("url", cx);
+    let report = &p.data["skillDiscovery"];
+    let choosing = report["url"] == url && !list(&report["candidates"]).is_empty();
+    let mut selection = Vec::new();
+    if choosing {
+        let repo = s(&report["sourceRepo"]);
+        body = body.child(p.heading(if report["tooLarge"] == true {
+            format!("{repo} is too large to import whole. Choose the skills to import:")
+        } else {
+            format!("Choose the skills to import from {repo}:")
+        }));
+        let paths = candidate_paths(report, |_, _| true);
+        selection = candidate_paths(report, |path, default| {
+            p.checked(&format!("candidate:{path}"), default)
+        });
+        let all = !paths.is_empty() && paths.len() == selection.len();
+        body = body.child(p.action(
+            ui::forms::Action::Primary,
+            paths.is_empty(),
+            &format!("All · {} of {} on", selection.len(), paths.len()),
+            cx,
+            move |p, _, _| {
+                for path in &paths {
+                    p.choices
+                        .insert(format!("candidate:{path}"), (!all).to_string());
+                }
+            },
+        ));
+        for v in list(&report["candidates"]) {
+            let path = s(&v["path"]);
+            let key = format!("candidate:{path}");
+            let reason = s(&v["reason"]);
+            body = if reason.is_empty() {
+                body.child(p.toggle(&key, path, p.checked(&key, report["tooLarge"] != true), cx))
+            } else {
+                body.child(p.help(format!("{path} — {reason}")))
+            };
+        }
+        body = body.child(p.toggle(
+            "overwrite",
+            "Overwrite team skills of the same name",
+            p.checked("overwrite", false),
+            cx,
+        ));
+    }
+    let label = if choosing {
+        if p.busy {
+            "Importing…".into()
+        } else {
+            format!("Import {}", selection.len())
+        }
+    } else if p.busy {
+        "Discovering…".into()
+    } else {
+        "Discover".into()
+    };
+    body.child(row().child(p.choose("Cancel", "", cx)).child(p.action(
+        ui::forms::Action::Primary,
+        url.is_empty() || (choosing && selection.is_empty()),
+        &label,
+        cx,
+        move |p, _, cx| {
+            if p.value("url", cx) != url {
+                return;
+            }
+            let mut payload =
+                json!({"url":url,"overwrite":choosing && p.checked("overwrite",false)});
+            if choosing {
+                if selection.is_empty() {
+                    return;
+                }
+                payload["skills"] = json!(selection);
+            } else {
+                payload["list"] = json!(true);
+            }
+            let url = url.clone();
+            p.run(
+                request!(
+                    r::post_teams_team_id_team_workspaces_team_workspace_id_skills_import(
+                        &p.segment(2),
+                        &p.segment(4),
+                        &Default::default()
+                    )
+                    .json(&payload)
+                ),
+                move |p, mut v, cx| {
+                    if list(&v["candidates"]).is_empty() {
+                        let mut msg = format!(
+                            "Imported {} from {}",
+                            list(&v["imported"]).len(),
+                            s(&v["sourceRepo"])
+                        );
+                        for skip in list(&v["skipped"]) {
+                            msg.push_str(&format!(
+                                "\n{} — {}",
+                                s(&skip["path"]),
+                                s(&skip["reason"])
+                            ));
+                        }
+                        done(p, v, cx);
+                        p.message = msg;
+                    } else {
+                        p.choices.retain(|k, _| !k.starts_with("candidate:"));
+                        v["url"] = json!(url);
+                        p.data["skillDiscovery"] = v;
+                    }
+                },
+                cx,
+            )
+        },
+    )))
+}
+
+#[test]
+fn rejected_skills_stay_off_even_when_selecting_all() {
+    let mut report = json!({"candidates":[{"path":"a"},{"path":"b","reason":"invalid"}]});
+    assert_eq!(candidate_paths(&report, |_, initial| initial), ["a"]);
+    report["tooLarge"] = json!(true);
+    assert!(candidate_paths(&report, |_, initial| initial).is_empty());
+    assert_eq!(candidate_paths(&report, |_, _| true), ["a"]);
+}
+
 fn done(p: &mut Page, _: Value, _: &mut Ctx<Page>) {
     p.choices.clear();
     p.refresh()

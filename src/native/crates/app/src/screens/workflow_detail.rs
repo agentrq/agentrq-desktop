@@ -613,7 +613,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             )
             .child(o.delete(&w, cx));
     }
-    let mut page = col().flex_none().gap(px(34.)).child(
+    let mut page = col().flex_none().gap(px(32.)).child(
         col().gap(px(12.)).child(header).when(o.narrow, |d| {
             d.child(o.tabs(&["Graph", "Text", "Runs"], cx))
         }),
@@ -696,7 +696,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         text(
                             "A run begins when this event fires. Everything else hangs off it.",
                             11.,
-                            17.,
+                            16.5,
                             p.muted,
                         )
                         .when(o.narrow, |d| d.pr(px(4.))),
@@ -713,7 +713,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .h(px(42.))
                 .px(px(12.))
                 .border_1()
-                .bg(rgb(p.stage))
+                .bg(rgb(if dark { 0x09090b } else { 0xffffff }))
                 .border_color(rgb(if dark { 0x3f3f46 } else { 0xd1d5dc }))
                 .rounded(px(8.))
                 .font_family(ui::fonts::system_mono())

@@ -437,6 +437,13 @@ fn import_body(ws: &str, url: &str, chosen: Option<&[String]>, overwrite: bool) 
     }
     Some(body)
 }
+fn overwrite_label(scope: &Scope) -> &'static str {
+    if scope.team.is_empty() {
+        "Overwrite skills you already have"
+    } else {
+        "Overwrite team skills of the same name"
+    }
+}
 fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<&[String]>, cx: &mut Cx) {
     let url = t.work.value("Repository URL", cx).trim().to_owned();
     if !url.starts_with("https://") || url[8..].split('/').filter(|v| !v.is_empty()).count() < 3 {
@@ -448,7 +455,7 @@ fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<&[String]>, cx: &mu
         if personal { &s.ws } else { "" },
         &url,
         chosen,
-        t.work.enabled("Overwrite skills you already have", false),
+        t.work.enabled(overwrite_label(s), false),
     ) else {
         t.work.error = "Choose at least one skill.".into();
         return;
@@ -637,7 +644,7 @@ fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
     panel.child(choices).child(
         actions()
             .when(!locked, |d| {
-                d.child(toggle(t, "Overwrite skills you already have", false, p, cx))
+                d.child(toggle(t, overwrite_label(s), false, p, cx))
             })
             .child(chip("Cancel", false, p, cx, |t, _, _| {
                 if !t.work.saving {
