@@ -300,79 +300,139 @@ fn pano_composer_submits_schedule_blocker_and_event(cx: &mut TestAppContext) {
 #[gpui::test]
 fn pano_paper_and_sharing_choices(cx: &mut TestAppContext) {
     for keyboard in [false, true] {
-        let h = Harness::new();
-        h.mode(Choices);
         for path in ["/pano", "/pano/w1"] {
-            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
-            win.simulate_resize(gpui::size(px(1280.), px(1024.)));
-            h.settle(&app, win, &rx);
-            let from = h.count();
-            if path == "/pano" {
-                if keyboard {
-                    activate_named(win, "Color");
-                } else {
-                    open_menu(win, "Color-w1", false);
+            for denied in [true, false] {
+                let h = Harness::new();
+                h.mode(Choices);
+                let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+                win.simulate_resize(gpui::size(px(1280.), px(1024.)));
+                h.settle(&app, win, &rx);
+                if path == "/pano" {
+                    for label in ["Sky blue", "Golden amber", "Canary yellow", "All"] {
+                        pick_button(win, label, keyboard);
+                        let tree = h.settle(&app, win, &rx);
+                        assert!(
+                            nodes(&tree).any(|n| n["label"] == label && n["toggled"] == "True"),
+                            "{label}"
+                        );
+                        assert_eq!(
+                            nodes(&tree).any(|n| n["label"] == "Color"),
+                            matches!(label, "Canary yellow" | "All"),
+                            "{label}"
+                        );
+                    }
                 }
-                if keyboard {
-                    win.simulate_keystrokes("end enter");
-                } else {
-                    ui::rows::click_option(win, "Golden amber");
+                if denied {
+                    *h.state.lock().unwrap() = (Forbidden, true);
                 }
-            } else {
-                pick_button(win, "Share with North", keyboard);
+                let from = h.count();
+                if path == "/pano" {
+                    if keyboard {
+                        activate_named(win, "Color");
+                    } else {
+                        open_menu(win, "Color-w1", false);
+                    }
+                    if keyboard {
+                        win.simulate_keystrokes("end enter");
+                    } else {
+                        ui::rows::click_option(win, "Golden amber");
+                    }
+                } else {
+                    pick_button(win, "Share with North", keyboard);
+                }
+                let tree = h.settle(&app, win, &rx);
+                let calls = writes(&h, from);
+                let call = calls
+                    .iter()
+                    .find(|r| r.method == "PUT")
+                    .unwrap_or_else(|| panic!("{path}: {:?}", names(&tree, path)));
+                let body: Value = serde_json::from_slice(&call.body).unwrap();
+                if path == "/pano" {
+                    assert!(call.target.ends_with("/pano/w1"));
+                    assert_eq!(body["color"], "amber");
+                } else {
+                    assert!(call.target.ends_with("/pano/w1/shares/sample"));
+                    assert_eq!(body["version"], 1);
+                }
+                if denied {
+                    let toast = win.update(|_, cx| app.read(cx).toast.clone());
+                    assert!(
+                        toast.as_ref().is_some_and(|s| s.contains("Access denied")),
+                        "{path} {toast:?}"
+                    );
+                }
+                h.mode(Choices);
+                win.update(|w, _| w.remove_window());
+                let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+                win.simulate_resize(gpui::size(px(1280.), px(1024.)));
+                let tree = h.settle(&app, win, &rx);
+                if path == "/pano" {
+                    if keyboard {
+                        activate_named(win, "Color");
+                    } else {
+                        open_menu(win, "Color-w1", false);
+                    }
+                    let label = if denied {
+                        "Canary yellow"
+                    } else {
+                        "Golden amber"
+                    };
+                    assert!(
+                        nodes(&opener_tree(win))
+                            .any(|v| v["label"] == label && v["toggled"] == "True"),
+                        "{label}"
+                    );
+                } else {
+                    let label = if denied {
+                        "Share with North"
+                    } else {
+                        "Stop sharing with North"
+                    };
+                    assert!(nodes(&tree).any(|v| v["label"] == label), "{label}");
+                }
+                win.update(|w, _| w.remove_window());
             }
-            let tree = h.settle(&app, win, &rx);
+        }
+    }
+}
+#[gpui::test]
+fn custom_agent_edit_preserves_the_id_and_arguments(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for width in [1280., 420.] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let (app, win, rx) = h.open(cx, "/machines/w1", h.board().unwrap());
+            win.simulate_resize(gpui::size(px(width), px(1420.)));
+            h.settle(&app, win, &rx);
+            pick_button(win, "Custom Agents", keyboard);
+            pick_button(win, "Edit review-bot", keyboard);
+            let tree = opener_tree(win);
+            assert_eq!(field_value(&tree, "ID"), "review-bot");
+            assert!(focus_matching(win, &tree, "Command", true));
+            win.simulate_keystrokes("end");
+            win.simulate_input(" --verbose");
+            let from = h.count();
+            pick_button(win, "Save agent", keyboard);
+            h.settle(&app, win, &rx);
             let calls = writes(&h, from);
             let call = calls
                 .iter()
-                .find(|r| r.method == "PUT")
-                .unwrap_or_else(|| panic!("{path}: {:?}", names(&tree, path)));
+                .find(|r| r.target.ends_with("/machines/w1/custom-agents/review-bot"))
+                .expect("custom agent");
             let body: Value = serde_json::from_slice(&call.body).unwrap();
-            if path == "/pano" {
-                assert!(call.target.ends_with("/pano/w1"));
-                assert_eq!(body["color"], "amber");
-            } else {
-                assert!(call.target.ends_with("/pano/w1/shares/sample"));
-                assert_eq!(body["version"], 1);
-                assert!(nodes(&tree).any(|v| v["label"] == "Stop sharing with North"));
-            }
+            assert_eq!(body["name"], "Reviewer");
+            assert_eq!(body["command"], json!(["review", "--stdio", "--verbose"]));
+            win.update(|w, _| w.remove_window());
+            let (app, win, rx) = h.open(cx, "/machines/w1", h.board().unwrap());
+            win.simulate_resize(gpui::size(px(width), px(1420.)));
+            h.settle(&app, win, &rx);
+            pick_button(win, "Custom Agents", keyboard);
+            pick_button(win, "Edit review-bot", keyboard);
+            assert!(field_value(&opener_tree(win), "Command").ends_with("--verbose"));
             win.update(|w, _| w.remove_window());
         }
     }
 }
-
-#[gpui::test]
-fn custom_agent_edit_preserves_the_id_and_arguments(cx: &mut TestAppContext) {
-    let h = Harness::new();
-    h.mode(Choices);
-    for keyboard in [false, true] {
-        let (app, win, rx) = h.open(cx, "/machines/w1", h.board().unwrap());
-        win.simulate_resize(gpui::size(px(1280.), px(1420.)));
-        h.settle(&app, win, &rx);
-        pick_button(win, "Custom Agents", keyboard);
-        pick_button(win, "Edit review-bot", keyboard);
-        let tree = opener_tree(win);
-        assert_eq!(field_value(&tree, "ID"), "review-bot");
-        assert!(focus_matching(win, &tree, "Command", true));
-        win.simulate_keystrokes("end");
-        win.simulate_input(" --verbose");
-        let from = h.count();
-        pick_button(win, "Save agent", keyboard);
-        h.settle(&app, win, &rx);
-        let calls = writes(&h, from);
-        let call = calls
-            .iter()
-            .find(|r| r.target.ends_with("/machines/w1/custom-agents/review-bot"))
-            .expect("custom agent");
-        let body: Value = serde_json::from_slice(&call.body).unwrap();
-        assert_eq!(body["name"], "Reviewer");
-        assert_eq!(body["command"], json!(["review", "--stdio", "--verbose"]));
-        pick_button(win, "Edit review-bot", keyboard);
-        assert!(field_value(&opener_tree(win), "Command").ends_with("--verbose"));
-        win.update(|w, _| w.remove_window());
-    }
-}
-
 #[gpui::test]
 fn reply_choices_configure_handoff_and_fork(cx: &mut TestAppContext) {
     for width in [420., 1280.] {

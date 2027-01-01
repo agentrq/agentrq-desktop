@@ -44,6 +44,8 @@ struct Data {
     workspace: Mutex<Value>,
     dependency: Mutex<Option<&'static str>>,
     detail: Mutex<Value>,
+    custom_agent: Mutex<Value>,
+    card_answer: Mutex<Value>,
     note: Mutex<Value>,
     shared: Mutex<bool>,
 }
@@ -100,6 +102,10 @@ impl Data {
                 json!({"id":"w1","version":1,"title":"One","color":"yellow","markdown":"Body"}),
             ),
             shared: Mutex::new(false),
+            card_answer: Mutex::new(Value::Null),
+            custom_agent: Mutex::new(
+                json!({"id":"review-bot","name":"Reviewer","command":["review","--stdio"]}),
+            ),
             detail: Mutex::new(
                 json!({"task":{"id":"t1","workspaceId":"w1","title":"First task","assignee":"human","status":"notstarted","messages":[{"id":"m","sender":"agent","text":"Hello"}]}}),
             ),
@@ -149,8 +155,14 @@ impl Data {
             "workspaces/branch/agent" | "workspaces/w2/agent" if state == Choices => {
                 json!({"session":{"id":"replacement","status":"running"}})
             }
+            "workspaces/w1/tasks/card/a2ui/actions" if state == Choices => {
+                *self.card_answer.lock().unwrap() = serde_json::from_slice(&req.body).unwrap();
+                json!({})
+            }
             "workspaces/w1/tasks/card" if state == Choices => {
-                json!({"task":{"id":"card","workspaceId":"w1","status":"ongoing","messages":[{"id":"question","sender":"agent","metadata":choices::tasks::review_card()}]}})
+                let mut meta = choices::tasks::review_card();
+                meta["answered"] = self.card_answer.lock().unwrap().clone();
+                json!({"task":{"id":"card","workspaceId":"w1","status":"ongoing","messages":[{"id":"question","sender":"agent","metadata":meta}]}})
             }
             "workspaces/w1/tasks" | "workspaces/w1/tasks/t1/scheduled"
                 if state == Choices && matches!(req.method.as_str(), "POST" | "PUT") =>
@@ -236,11 +248,16 @@ impl Data {
             "workspaces/w1/tasks/t1/fork" if state == Choices => {
                 json!({"task":{"id":"forked","workspaceId":"w1"}})
             }
-            "machines/w1/custom-agents" if state == Choices => {
-                json!({"agents":[{"id":"review-bot","name":"Reviewer","command":["review","--stdio"]}]})
-            }
-            "machines/w1/custom-agents/review-bot" if state == Choices => {
-                json!({"agents":[{"id":"review-bot","name":"Reviewer","command":["review","--stdio","--verbose"]}]})
+            "machines/w1/custom-agents" | "machines/w1/custom-agents/review-bot"
+                if state == Choices =>
+            {
+                let mut agent = self.custom_agent.lock().unwrap();
+                if req.method != "GET" {
+                    let body: Value = serde_json::from_slice(&req.body).unwrap();
+                    agent["command"] = body["command"].clone();
+                    agent["name"] = body["name"].clone();
+                }
+                json!({"agents":[*agent]})
             }
             "stats" | "workspaces/w1/stats" if matches!(state, Choices | Changed) => {
                 json!({"summary":{"messages":5}})

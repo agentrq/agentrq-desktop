@@ -1043,97 +1043,110 @@ fn spin_machine_choices_and_escape(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn conversation_card_sends_the_chosen_option_and_date(cx: &mut TestAppContext) {
-    for keyboard in [false, true] {
-        let h = Harness::new();
-        h.mode(Choices);
-        let (app, win, rx) = h.open(cx, "/workspaces/w1/tasks/card", h.board().unwrap());
-        win.simulate_resize(gpui::size(px(1280.), px(1600.)));
-        let tree = h.settle(&app, win, &rx);
-        if keyboard {
-            assert!(focus(win, &tree, "Decimals"), "{:?}", names(&tree, "card"));
-            win.simulate_keystrokes("right right");
-        } else {
-            ui::rows::click_option(win, "Decimals");
-        }
-        h.settle(&app, win, &rx);
-        let tree = opener_tree(win);
-        assert!(focus_matching(win, &tree, "Filter", true));
-        win.simulate_input("Wri");
-        let tree = opener_tree(win);
-        assert!(!nodes(&tree).any(|v| v["label"] == "Reader"));
-        pick_button(win, "Writer", keyboard);
-        h.settle(&app, win, &rx);
-        let tree = opener_tree(win);
-        assert!(focus_matching(win, &tree, "Filter", true));
-        win.simulate_keystrokes(if cfg!(target_os = "macos") {
-            "cmd-a backspace"
-        } else {
-            "ctrl-a backspace"
-        });
-        h.settle(&app, win, &rx);
-        for option in [
-            "Middle",
-            "First",
-            "Last",
-            "Reader",
-            "Writer",
-            "Later",
-            "Now",
-            "Blue",
-            "Red",
-            "Notify",
-            "Risk",
-            "Accept risk",
-            "Review: choose date",
-            "2027-01-01",
-            "2027-01-16",
-            "2027-01-31",
-        ] {
-            pick_button(win, option, keyboard);
+    for width in [420., 1280.] {
+        for keyboard in [false, true] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let (app, win, rx) = h.open(cx, "/workspaces/w1/tasks/card", h.board().unwrap());
+            win.simulate_resize(gpui::size(px(width), px(1600.)));
+            let tree = h.settle(&app, win, &rx);
+            if keyboard {
+                assert!(focus(win, &tree, "Decimals"), "{:?}", names(&tree, "card"));
+                win.simulate_keystrokes("right right");
+            } else {
+                ui::rows::click_option(win, "Decimals");
+            }
             h.settle(&app, win, &rx);
-        }
-        for (part, value) in [("Hour", "03"), ("Minute", "04")] {
-            if keyboard {
-                // The message also has a clock. Tab from the last day into
-                // the modal's own fields, just as a keyboard user would.
-                win.simulate_keystrokes("tab");
-                let tree = opener_tree(win);
-                let focus = tree["gpui_focus"].as_str().unwrap();
-                assert_eq!(tree["nodes"][focus]["aria"]["label"], part, "{part}");
-                win.simulate_keystrokes("down");
+            let tree = opener_tree(win);
+            assert!(focus_matching(win, &tree, "Filter", true));
+            win.simulate_input("Wri");
+            let tree = opener_tree(win);
+            assert!(!nodes(&tree).any(|v| v["label"] == "Reader"));
+            pick_button(win, "Writer", keyboard);
+            h.settle(&app, win, &rx);
+            let tree = opener_tree(win);
+            assert!(focus_matching(win, &tree, "Filter", true));
+            win.simulate_keystrokes(if cfg!(target_os = "macos") {
+                "cmd-a backspace"
+            } else {
+                "ctrl-a backspace"
+            });
+            h.settle(&app, win, &rx);
+            for option in [
+                "Middle",
+                "First",
+                "Last",
+                "Reader",
+                "Writer",
+                "Later",
+                "Now",
+                "Blue",
+                "Red",
+                "Notify",
+                "Risk",
+                "Accept risk",
+                "Review: choose date",
+                "2027-01-01",
+                "2027-01-16",
+                "2027-01-31",
+            ] {
+                pick_button(win, option, keyboard);
+                h.settle(&app, win, &rx);
+            }
+            for (part, value) in [("Hour", "03"), ("Minute", "04")] {
+                if keyboard {
+                    // The message also has a clock. Tab from the last day into
+                    // the modal's own fields, just as a keyboard user would.
+                    win.simulate_keystrokes("tab");
+                    let tree = opener_tree(win);
+                    let focus = tree["gpui_focus"].as_str().unwrap();
+                    assert_eq!(tree["nodes"][focus]["aria"]["label"], part, "{part}");
+                    win.simulate_keystrokes("down");
+                    opener_tree(win);
+                } else {
+                    open_menu(win, part, false);
+                }
+                win.simulate_input(value);
                 opener_tree(win);
-            } else {
-                open_menu(win, part, false);
+                if keyboard {
+                    win.simulate_keystrokes("enter");
+                } else {
+                    ui::rows::click_option(win, value);
+                }
             }
-            win.simulate_input(value);
-            opener_tree(win);
-            if keyboard {
-                win.simulate_keystrokes("enter");
-            } else {
-                ui::rows::click_option(win, value);
+            pick_button(win, "Apply", keyboard);
+            h.settle(&app, win, &rx);
+            let from = h.count();
+            pick_button(win, "Send", keyboard);
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            let call = calls
+                .iter()
+                .find(|r| r.target.ends_with("/tasks/card/a2ui/actions"))
+                .expect("card action");
+            let body: Value = serde_json::from_slice(&call.body).unwrap();
+            assert_eq!(body["messageId"], "question");
+            assert_eq!(body["surfaceId"], "review");
+            assert_eq!(
+                body["dataModel"],
+                json!({"who":["c"],"roles":["r2"],"priority":["p1"],"tags":["b","r"],"notify":true,"decimals":2.0,"risk":true,"when":"2027-01-31T03:04"})
+            );
+            win.update(|w, _| w.remove_window());
+            let (app, win, rx) = h.open(cx, "/workspaces/w1/tasks/card", h.board().unwrap());
+            win.simulate_resize(gpui::size(px(width), px(1600.)));
+            let tree = h.settle(&app, win, &rx);
+            for label in ["Last", "Reader", "Now", "Blue", "Red", "Notify"] {
+                assert!(
+                    nodes(&tree).any(|n| n["label"] == label && n["toggled"] == "True"),
+                    "{label} {:?}",
+                    nodes(&tree).find(|n| n["label"] == label)
+                );
             }
+            assert!(nodes(&tree).any(|n| n["label"] == "Decimals" && n["value"] == "2"));
+            win.update(|w, _| w.remove_window());
         }
-        pick_button(win, "Apply", keyboard);
-        h.settle(&app, win, &rx);
-        let from = h.count();
-        pick_button(win, "Send", keyboard);
-        h.settle(&app, win, &rx);
-        let calls = writes(&h, from);
-        let call = calls
-            .iter()
-            .find(|r| r.target.ends_with("/tasks/card/a2ui/actions"))
-            .expect("card action");
-        let body: Value = serde_json::from_slice(&call.body).unwrap();
-        assert_eq!(body["messageId"], "question");
-        assert_eq!(body["surfaceId"], "review");
-        assert_eq!(
-            body["dataModel"],
-            json!({"who":["c"],"roles":["r2"],"priority":["p1"],"tags":["b","r"],"notify":true,"decimals":2.0,"risk":true,"when":"2027-01-31T03:04"})
-        );
-        win.update(|w, _| w.remove_window());
     }
 }
-
 #[gpui::test]
 fn workspace_copy_sends_the_source(cx: &mut TestAppContext) {
     let h = Harness::new();
@@ -1346,82 +1359,93 @@ fn inline_project_dates_reload_or_keep_the_previous_value(cx: &mut TestAppContex
 
 #[gpui::test]
 fn machine_and_fork_launch_send_the_selected_agent(cx: &mut TestAppContext) {
-    for keyboard in [false, true] {
-        for spin in [false, true] {
-            let h = Harness::new();
-            h.mode(Choices);
-            let path = if spin {
-                "/tasks/notstarted"
-            } else {
-                "/machines/w1#new-session"
-            };
-            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
-            win.simulate_resize(gpui::size(px(1280.), px(1080.)));
-            h.settle(&app, win, &rx);
-            if spin {
-                win.update(|_, cx| {
-                    app.update(cx, |d, cx| {
-                        d.spin(
-                            d.board.tasks[0].key.clone(),
-                            "Review".into(),
-                            ui::theme::LIGHT,
-                            cx,
-                        )
-                    })
-                });
-                h.settle(&app, win, &rx);
-                select(win, "Pick a machine", "Station C", 2, keyboard);
-            } else {
-                open_menu(win, "Search workspaces", keyboard);
-                if keyboard {
-                    win.simulate_keystrokes("down down down enter");
+    for width in [420., 1280.] {
+        for keyboard in [false, true] {
+            for spin in [false, true] {
+                let h = Harness::new();
+                h.mode(Choices);
+                let path = if spin {
+                    "/workspaces/w1"
                 } else {
-                    ui::rows::click_option(win, "Middle space");
+                    "/machines/w1#new-session"
+                };
+                let mut board = h.board().unwrap();
+                board.tasks.truncate(1);
+                let (app, win, rx) = h.open(cx, path, board);
+                win.simulate_resize(gpui::size(px(width), px(1080.)));
+                h.settle(&app, win, &rx);
+                if spin {
+                    if width == 420. {
+                        open_menu(win, "Task actions", keyboard);
+                    }
+                    pick_button(win, "Spin up in a fork", keyboard);
+                    h.settle(&app, win, &rx);
+                    select(win, "Pick a machine", "Station C", 2, keyboard);
+                } else {
+                    open_menu(win, "Search workspaces", keyboard);
+                    if keyboard {
+                        win.simulate_keystrokes("down down down enter");
+                    } else {
+                        ui::rows::click_option(win, "Middle space");
+                    }
                 }
-            }
-            h.settle(&app, win, &rx);
-            for name in ["Add an agent", "Reviewer", "Thorough", "High", "Implement"] {
-                pick_button(win, name, keyboard);
-                let tree = h.settle(&app, win, &rx);
-                if !matches!(name, "Add an agent" | "Reviewer") {
+                h.settle(&app, win, &rx);
+                for name in ["Add an agent", "Reviewer", "Thorough", "High", "Implement"] {
+                    pick_button(win, name, keyboard);
+                    let tree = h.settle(&app, win, &rx);
+                    if !matches!(name, "Add an agent" | "Reviewer") {
+                        assert!(
+                            nodes(&tree).any(|v| v["label"] == name && v["selected"] == true),
+                            "{name}"
+                        );
+                    }
+                }
+                if spin {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                    let from = h.count();
+                    activate_named(win, "Spin up");
+                    let tree = h.settle(&app, win, &rx);
+                    let calls = writes(&h, from);
+                    assert_eq!(calls.len(), 1);
+                    assert!(calls[0].target.ends_with("/workspaces/w1/forks"));
+                    assert!(tree.to_string().contains("Access denied"));
                     assert!(
-                        nodes(&tree).any(|v| v["label"] == name && v["selected"] == true),
-                        "{name}"
+                        nodes(&tree).any(|n| n["label"] == "Thorough" && n["selected"] == true)
                     );
+                    h.mode(Choices);
                 }
+                let from = h.count();
+                activate_named(win, if spin { "Spin up" } else { "Start Reviewer" });
+                h.settle(&app, win, &rx);
+                let calls = writes(&h, from);
+                let paths = calls.iter().map(|r| r.target.as_str()).collect::<Vec<_>>();
+                if spin {
+                    assert_eq!(
+                        paths,
+                        [
+                            "/api/v1/workspaces/w1/forks",
+                            "/api/v1/workspaces/w1/tasks/t1/workspace",
+                            "/api/v1/workspaces/branch/agent"
+                        ]
+                    );
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&calls[1].body).unwrap()["workspace"]["value"],
+                        "branch"
+                    );
+                } else {
+                    assert_eq!(paths, ["/api/v1/workspaces/w2/agent"]);
+                }
+                let body: Value = serde_json::from_slice(&calls.last().unwrap().body).unwrap();
+                assert_eq!(body["machineId"], if spin { "C" } else { "w1" });
+                assert_eq!(body["agent"], "review-bot");
+                assert_eq!(body["mode"], "write");
+                assert_eq!(body["model"], "deep");
+                assert_eq!(body["effort"], "high");
+                win.update(|w, _| w.remove_window());
             }
-            let from = h.count();
-            activate_named(win, if spin { "Spin up" } else { "Start Reviewer" });
-            h.settle(&app, win, &rx);
-            let calls = writes(&h, from);
-            let paths = calls.iter().map(|r| r.target.as_str()).collect::<Vec<_>>();
-            if spin {
-                assert_eq!(
-                    paths,
-                    [
-                        "/api/v1/workspaces/w1/forks",
-                        "/api/v1/workspaces/w1/tasks/t1/workspace",
-                        "/api/v1/workspaces/branch/agent"
-                    ]
-                );
-                assert_eq!(
-                    serde_json::from_slice::<Value>(&calls[1].body).unwrap()["workspace"]["value"],
-                    "branch"
-                );
-            } else {
-                assert_eq!(paths, ["/api/v1/workspaces/w2/agent"]);
-            }
-            let body: Value = serde_json::from_slice(&calls.last().unwrap().body).unwrap();
-            assert_eq!(body["machineId"], if spin { "C" } else { "w1" });
-            assert_eq!(body["agent"], "review-bot");
-            assert_eq!(body["mode"], "write");
-            assert_eq!(body["model"], "deep");
-            assert_eq!(body["effort"], "high");
-            win.update(|w, _| w.remove_window());
         }
     }
 }
-
 #[gpui::test]
 fn task_agent_choices_survive_dismissal_and_save(cx: &mut TestAppContext) {
     for keyboard in [false, true] {

@@ -1162,7 +1162,12 @@ impl Desktop {
             }
         }
         if !spin.error.is_empty() {
-            card = card.child(text(spin.error.clone(), 11., 16.5, 0xe7000b))
+            card = card.child(
+                text(spin.error.clone(), 11., 16.5, 0xe7000b)
+                    .id("spin-error")
+                    .role(Role::Alert)
+                    .aria_label(spin.error.clone()),
+            )
         }
         if !spin.fork.is_empty() {
             let path = format!("/workspaces/{}", spin.fork);
