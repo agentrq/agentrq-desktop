@@ -2,6 +2,22 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+use super::*;
+use serde_json::json;
+
+#[test]
+fn previous_stamp_keeps_ties_and_sorts_fractional_seconds_before_the_next_second() {
+    let messages = ["03Z", "01Z", "03.1Z", "02Z", "03.1Z"].map(|time| Message {
+        created_at: Some(time.into()),
+        ..Default::default()
+    });
+    assert_eq!(previous_stamp(&[]), None);
+    assert_eq!(previous_stamp(&messages[..1]), None);
+    assert_eq!(previous_stamp(&messages[..2]), Some("01"));
+    assert_eq!(previous_stamp(&messages[..4]), Some("03"));
+    assert_eq!(previous_stamp(&messages), Some("03.1"));
+}
+
 #[test]
 fn draft_offsets_count_utf8_bytes_and_turns_are_isolated() {
     let mut t = Thread::default();
@@ -28,8 +44,6 @@ fn ignore_stream_ping_only() {
     );
 }
 
-use super::*;
-use serde_json::json;
 fn event(kind: &str, payload: Value) -> Event {
     Event {
         kind: kind.into(),
@@ -167,6 +181,17 @@ fn duplicates_gaps_delivery_and_late_answers() {
     let t = &s.state.tasks["t"];
     assert_eq!((t.unread, t.queued), (1, 1));
     assert_eq!(t.messages["m"].waits_for_agent, Some(false));
+    let before = s.state.clone();
+    s.event(&event(
+        "messages.given",
+        json!({"taskId":"t","messageIds":["b","b"]}),
+    ))
+    .unwrap();
+    let current = &s.state.tasks["t"];
+    assert_eq!(current.queued, 0);
+    assert_eq!(current.messages["b"].not_delivered, Some(false));
+    assert_eq!(before.tasks["t"].messages["b"].waits_for_agent, Some(true));
+    assert_eq!(before.tasks["t"].message_order, current.message_order);
     let rev = s.revision;
     s.event(&event("task.deleted", json!({"id":"t"}))).unwrap();
     s.reconcile(rev, vec![], vec![Task::deserialize(&e.payload).unwrap()]);

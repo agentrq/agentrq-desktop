@@ -57,12 +57,27 @@ pub struct Thread {
 }
 /// A time to order by. The server writes UTC and trims a fraction's trailing
 /// zeros, so with its `Z` a shorter time would sort after a longer one.
-fn stamp(time: &Option<String>) -> String {
-    time.as_deref()
-        .unwrap_or_default()
-        .trim_end_matches('Z')
-        .into()
+fn stamp(time: &Option<String>) -> &str {
+    time.as_deref().unwrap_or_default().trim_end_matches('Z')
 }
+
+/// A first notification carries the entire history. Only timestamps after
+/// the second newest count, including when the two newest timestamps tie.
+fn previous_stamp(messages: &[Message]) -> Option<&str> {
+    let mut newest = None;
+    let mut previous = None;
+    for message in messages {
+        let time = Some(stamp(&message.created_at));
+        if time >= newest {
+            previous = newest;
+            newest = time;
+        } else {
+            previous = previous.max(time);
+        }
+    }
+    previous
+}
+
 impl Thread {
     fn draft_frame(&mut self, frame: &Value, revision: u64) {
         self.draft_revision = revision;
@@ -74,7 +89,9 @@ impl Thread {
             return;
         };
         if frame["full"] == true {
-            self.draft = serde_json::from_value(frame.clone()).ok();
+            // An invalid full frame clears the draft. Deltas have no base until
+            // another full frame arrives.
+            self.draft = Deserialize::deserialize(frame).ok();
         } else if let Some(d) = &mut self.draft
             && d.turn == Some(turn)
         {
@@ -102,13 +119,13 @@ impl Thread {
             }
             self.queued -= usize::from(old.waits_for_agent == Some(true));
             self.message_order
-                .remove(&(stamp(&old.created_at), id.clone()));
+                .remove(&(stamp(&old.created_at).to_owned(), id.clone()));
         } else if notify && m.sender.as_deref() == Some("agent") {
             self.unread += 1;
         }
         self.queued += usize::from(m.waits_for_agent == Some(true));
         self.message_order
-            .insert((stamp(&m.created_at), id.clone()), ());
+            .insert((stamp(&m.created_at).to_owned(), id.clone()), ());
         self.messages.insert(id, Arc::new(m));
     }
     fn call(&mut self, c: ToolCall) {
@@ -118,10 +135,10 @@ impl Thread {
                     return;
                 }
                 self.call_order
-                    .remove(&(stamp(&old.created_at), id.clone()));
+                    .remove(&(stamp(&old.created_at).to_owned(), id.clone()));
             }
             self.call_order
-                .insert((stamp(&c.created_at), id.clone()), ());
+                .insert((stamp(&c.created_at).to_owned(), id.clone()), ());
             self.calls.insert(id, Arc::new(c));
         }
     }
@@ -131,20 +148,15 @@ impl Thread {
         // Unread is what is later than the newest held: a task list carries one
         // message, and the first event after it carries the whole history. A
         // task not held yet has one new message, the latest.
-        let after = self
-            .message_order
-            .keys()
-            .next_back()
-            .map(|key| key.0.clone())
-            .or_else(|| {
-                if self.task.id.is_some() {
-                    return None;
-                }
-                let mut times: Vec<_> = messages.iter().map(|m| stamp(&m.created_at)).collect();
-                times.sort();
-                times.pop();
-                times.pop()
-            });
+        let after = if !notify {
+            None
+        } else if let Some((at, _)) = self.message_order.keys().next_back() {
+            Some(at.clone())
+        } else if self.task.id.is_none() {
+            previous_stamp(&messages).map(str::to_owned)
+        } else {
+            None
+        };
         for m in messages {
             if !late
                 || !m
@@ -152,7 +164,7 @@ impl Thread {
                     .as_ref()
                     .is_some_and(|id| self.messages.contains_key(id))
             {
-                let new = after.as_ref().is_none_or(|at| stamp(&m.created_at) > *at);
+                let new = after.as_deref().is_none_or(|at| stamp(&m.created_at) > at);
                 self.message(m, notify && new)
             }
         }
@@ -354,8 +366,8 @@ impl Store {
                         }
                     }
                     "agent.asking" => w.agent_asking = p["asking"].as_bool(),
-                    "agent.models" => w.agent_models = Some(serde_json::from_value(p.clone())?),
-                    "agent.effort" => w.agent_effort = Some(serde_json::from_value(p.clone())?),
+                    "agent.models" => w.agent_models = Some(Deserialize::deserialize(p)?),
+                    "agent.effort" => w.agent_effort = Some(Deserialize::deserialize(p)?),
                     "agent.mode" => {
                         w.additional.insert(
                             "agentMode".into(),
@@ -374,8 +386,7 @@ impl Store {
                     }
                     "agent.noAnswer" => {
                         w.no_answer_since = p["noAnswerSince"].as_str().map(str::to_owned);
-                        w.no_answer_task_ids =
-                            serde_json::from_value(p["noAnswerTaskIds"].clone())?;
+                        w.no_answer_task_ids = Deserialize::deserialize(&p["noAnswerTaskIds"])?;
                     }
                     _ => {}
                 }
@@ -455,8 +466,13 @@ impl Store {
                         .filter_map(Value::as_str)
                     {
                         t.given.insert(key.into());
-                        if let Some(m) = t.messages.get(key) {
-                            t.message((**m).clone(), false);
+                        if let Some(m) = t.messages.get_mut(key)
+                            && (m.waits_for_agent != Some(false) || m.not_delivered != Some(false))
+                        {
+                            t.queued -= usize::from(m.waits_for_agent == Some(true));
+                            let m = Arc::make_mut(m);
+                            m.waits_for_agent = Some(false);
+                            m.not_delivered = Some(false);
                         }
                     }
                 }
@@ -466,7 +482,7 @@ impl Store {
         Ok(gap)
     }
     fn reconcile(&mut self, rev: u64, workspaces: Vec<Workspace>, tasks: Vec<Task>) {
-        self.keep(rev, &tasks, |_| false);
+        self.keep(rev, &tasks, false);
         self.merge_page(rev, tasks);
         self.replace_spaces(rev, workspaces);
     }
@@ -485,13 +501,12 @@ impl Store {
             }
             tasks.extend(w.tasks);
         }
-        let open: HashSet<String> = self.opened.keys().cloned().collect();
-        self.keep(rev, &tasks, |id| open.contains(id));
+        self.keep(rev, &tasks, true);
         self.merge_page(rev, tasks);
     }
     // Forget what a complete answer no longer has, unless it changed since the
     // question or holds messages still queued on this device.
-    fn keep(&mut self, rev: u64, tasks: &[Task], also: impl Fn(&str) -> bool) {
+    fn keep(&mut self, rev: u64, tasks: &[Task], keep_open: bool) {
         let ids: HashSet<&str> = tasks.iter().filter_map(|t| t.id.as_deref()).collect();
         let gone: Vec<String> = self
             .state
@@ -499,7 +514,7 @@ impl Store {
             .iter()
             .filter(|(id, t)| {
                 !ids.contains(id.as_str())
-                    && !also(id)
+                    && !(keep_open && self.opened.contains_key(*id))
                     && t.local_queue == 0
                     && self.touched.get(*id).is_none_or(|n| *n <= rev)
             })
