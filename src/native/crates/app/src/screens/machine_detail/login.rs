@@ -33,6 +33,36 @@ fn login_debug_omits_link_and_code() {
     assert_eq!(format!("{prompt:?}"), "Prompt { .. }");
 }
 
+// Match the sign-in dialog's safeHref before handing a supplied key link to the OS.
+fn key_link(value: &str) -> Option<&str> {
+    let link = value.trim();
+    let (scheme, _) = link.split_once("://")?;
+    (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")).then_some(link)
+}
+
+#[std::prelude::v1::test]
+fn agent_key_links_are_web_links() {
+    for link in [
+        "https://example.org/x",
+        " http://internal/x ",
+        "\tHtTpS://example.org/keys\n",
+    ] {
+        assert_eq!(key_link(link), Some(link.trim()));
+    }
+    for link in [
+        "",
+        "//example.org",
+        "https:example.org",
+        "file:///tmp/key",
+        "javascript:alert(1)",
+        "data:text/html,x",
+        "mailto:a@b",
+        "other:https://example.org",
+    ] {
+        assert_eq!(key_link(link), None, "{link}");
+    }
+}
+
 fn read_prompt(output: &str) -> Prompt {
     use std::sync::LazyLock;
     static LINK: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -473,8 +503,7 @@ pub(in super::super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                         })),
                 )
             } else {
-                let link = s(&way["keyLink"]).to_owned();
-                if link.starts_with("https://") {
+                if let Some(link) = key_link(s(&way["keyLink"])).map(str::to_owned) {
                     panel = panel.child(
                         o.action("get-key", "Get a key", cx, move |_, cx| cx.open_url(&link)),
                     )
