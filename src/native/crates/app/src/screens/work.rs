@@ -159,6 +159,13 @@ fn watch_list<T: Send + 'static, F: Future<Output = ApiResult<T>> + Send + 'stat
 }
 
 impl Pages {
+    pub(super) fn workspace_name(&self, path: &str) -> Option<&str> {
+        if self.route != path {
+            return None;
+        }
+        self.data.as_ref()?["workspace"]["name"].as_str()
+    }
+
     // The workspace may have paged farther than the global task cache.
     pub(super) fn pending_feed_task(&self, key: &Key) -> Option<Task> {
         if self.loading || !self.error.is_empty() {

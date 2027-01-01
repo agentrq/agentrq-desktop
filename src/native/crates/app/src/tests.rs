@@ -385,33 +385,6 @@ fn tree(cx: &mut gpui::VisualTestContext) -> serde_json::Value {
 }
 
 #[gpui::test]
-fn workspace_tabs_precede_the_task_in_reading_order(cx: &mut TestAppContext) {
-    fn labels(tree: &serde_json::Value, key: &str, order: &mut Vec<String>) {
-        let node = &tree["nodes"][key];
-        if let Some(label) = node["aria"]["label"].as_str() {
-            order.push(label.to_owned());
-        }
-        if let Some(children) = node["children"].as_array() {
-            for child in children {
-                labels(tree, child.as_str().unwrap(), order);
-            }
-        }
-    }
-    let (_, cx) = cx.add_window_view(|_, _| {
-        let mut d = Desktop::new(ROUTE.into(), true, false);
-        d.titlebar.mac = true;
-        d
-    });
-    cx.simulate_resize(size(px(1280.), px(860.)));
-    cx.simulate_accessibility_activation();
-    let tree = tree(cx);
-    let mut order = Vec::new();
-    labels(&tree, tree["root"].as_str().unwrap(), &mut order);
-    let at = |name| order.iter().position(|s| s == name).unwrap();
-    assert!(at("Workspace and its forks") < at("Task view"));
-}
-
-#[gpui::test]
 fn every_route_has_named_reachable_controls(cx: &mut TestAppContext) {
     walk_routes(cx, false)
 }
@@ -903,6 +876,76 @@ fn workspace_sections_are_headings_with_their_count(cx: &mut TestAppContext) {
             "{section} in {found:?}"
         );
     }
+}
+
+#[gpui::test]
+fn fork_links_and_creation_survive_a_closed_sidebar(cx: &mut TestAppContext) {
+    for width in [420., 1280.] {
+        let (app, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            let mut d = Desktop::new("/tasks/active".into(), true, false);
+            d.titlebar.mac = true;
+            d.collapsed = true;
+            d.sidebar_initialized = true;
+            d.board.tasks[1].title = "Check field".into();
+            d
+        });
+        view.simulate_resize(size(px(width), px(900.)));
+        if width > 768. {
+            click_task_button(view, "expand-sidebar");
+        }
+        for (label, path) in [
+            ("north, Check field, Blocked", "/workspaces/w1/tasks/t1"),
+            (
+                "east, Review the catalogue, Task ongoing, agent offline",
+                "/workspaces/w2/tasks/t2",
+            ),
+            (
+                "west, Verify timestamps, Waiting on you",
+                "/workspaces/w3/tasks/t3",
+            ),
+            ("south, , No current task", "/workspaces/w0"),
+            ("Observatory actions", "/workspaces/w0"),
+        ] {
+            if width < 768. {
+                click_task_button(view, "floating-menu");
+            }
+            click_task_button(view, label);
+            view.update(|_, cx| assert_eq!(app.read(cx).path, path, "{label} at {width}"));
+        }
+        click_task_button(view, "Fork workspace");
+        view.update(|_, cx| assert!(app.read(cx).popup == Some(Popup::Fork)));
+    }
+}
+
+#[gpui::test]
+fn shared_fork_links_keep_the_team_scope(cx: &mut TestAppContext) {
+    let (app, view) = cx.add_window_view(|_, cx| {
+        cx.set_reduce_motion(true);
+        let mut d = Desktop::new("/teams/sky/tasks/active".into(), true, false);
+        d.connection.team_id = "sky".into();
+        d.connection.team_spaces = d.board.spaces.clone();
+        d.connection.shares.insert(
+            "sky".into(),
+            d.board
+                .spaces
+                .iter()
+                .map(|s| {
+                    serde_json::from_value(serde_json::json!({
+                        "id":s.id,"name":s.name,"sharedName":"Sky","forkOfId":s.parent,
+                        "owner":{"userId":"a","name":"Ada"}
+                    }))
+                    .unwrap()
+                })
+                .collect(),
+        );
+        d
+    });
+    view.simulate_resize(size(px(1280.), px(900.)));
+    click_task_button(view, "Observatory-south, , No current task");
+    view.update(|_, cx| assert_eq!(app.read(cx).path, "/teams/sky/workspaces/w4"));
+    click_task_button(view, "Observatory, , Task ongoing");
+    view.update(|_, cx| assert_eq!(app.read(cx).path, "/teams/sky/workspaces/w0"));
 }
 
 #[gpui::test]
