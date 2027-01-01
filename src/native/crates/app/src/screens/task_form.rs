@@ -984,17 +984,27 @@ fn options(
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
             let tasks = waitable(&t.board.tasks, data);
-            for id in &ids {
-                let title = tasks
-                    .iter()
-                    .find(|task| &task.key.id == id)
+            for (i, id) in ids.iter().enumerate() {
+                let task = tasks.iter().find(|task| &task.key.id == id);
+                let title = task
                     .map(|task| task.title.clone())
                     .unwrap_or_else(|| t.work.or(&format!("blocker-title-{id}"), id).to_owned());
+                let dot = task.map_or(p.muted, |task| task.tone().color(p));
                 let omit = id.clone();
                 panel = panel.child(
                     super::row()
+                        .when(i == 0, |d| d.mt(px(8.)))
                         .gap(px(8.))
-                        .child(text(title.clone(), 12., 18., p.ink).flex_1().truncate())
+                        .px(px(8.))
+                        .py(px(4.))
+                        .child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(dot)))
+                        .child(
+                            text(title.clone(), 12., 16., p.ink)
+                                .font_weight(FontWeight::MEDIUM)
+                                .flex_1()
+                                .min_w_0()
+                                .truncate(),
+                        )
                         .child(
                             button(
                                 format!("remove-{id}"),
@@ -1012,29 +1022,19 @@ fn options(
                                     t.work.set("blockers", next);
                                 },
                             )
-                            .child("×"),
+                            .child(icon(
+                                r#"<path stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/>"#,
+                                12.,
+                                p.muted,
+                            )),
                         ),
                 );
             }
-            if ids.len() < 20 {
-                row = row.child(
-                    button(
-                        "add-blocker",
-                        "Search tasks by title or ID",
-                        p,
-                        cx,
-                        move |t, w, cx| t.pick_blocker(None, ids.clone(), p, w, cx),
-                    )
-                    .p(px(8.))
-                    .border_1()
-                    .border_color(rgb(p.line))
-                    .child(text(
-                        "Search tasks by title or ID",
-                        12.,
-                        18.,
-                        p.quiet,
-                    )),
-                );
+            if ids.len() < 20
+                && let Some((None, list)) = &t.blockers
+            {
+                list.update(cx, |list, _| list.exclude(ids));
+                panel = panel.child(div().mt(px(8.)).child(list.clone()));
             }
         }
         "On completion" => {
@@ -1626,8 +1626,14 @@ fn task_tools(
             }),
             _ => None,
         };
-        let mut item = button(opt, opt, p, cx, move |t, _, cx| {
-            if opt == "YOLO" {
+        let mut item = button(opt, opt, p, cx, move |t, w, cx| {
+            t.blockers = None;
+            if opt == "Wait for" && !on {
+                let ids = t.work.get("blockers").split_whitespace();
+                let ids = ids.map(str::to_owned).collect();
+                t.work.set("option", opt);
+                t.pick_blocker(None, ids, p, w, cx)
+            } else if opt == "YOLO" {
                 t.work.set(opt, (!on).to_string())
             } else if opt == "Default" {
                 t.work.set("option", "");

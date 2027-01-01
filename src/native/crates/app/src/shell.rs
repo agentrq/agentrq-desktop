@@ -165,6 +165,12 @@ pub struct Desktop {
     agent_anchor: std::rc::Rc<std::cell::Cell<(gpui::Pixels, gpui::Pixels)>>,
     registry: Vec<(String, String)>,
     commands: Option<Entity<ui::overlay::Overlay>>,
+    /// The open "wait for" list, and the task it changes: none in the new
+    /// task form.
+    blockers: Option<(
+        Option<crate::model::Key>,
+        Entity<work::blockers::BlockerList>,
+    )>,
     machines: Option<Result<Vec<client::routes::MachineView>, String>>,
     machine_search: Option<Entity<ui::editor::Editor>>,
     machine_cursor: usize,
@@ -597,6 +603,7 @@ impl Desktop {
             agent_anchor: Default::default(),
             registry: vec![],
             commands: None,
+            blockers: None,
             machines: None,
             machine_search: None,
             machine_cursor: 0,

@@ -25,12 +25,10 @@ fn dependency_label(status: &str, meta: &Value) -> String {
     }
 }
 
-use ui::overlay::{Kind, Options, Outcome, Overlay};
 #[derive(Default)]
 struct Picker {
     rows: Vec<Task>,
     selected: Vec<String>,
-    shown: Vec<Task>,
     loading: bool,
     looking: String,
 }
@@ -41,51 +39,13 @@ fn matches(task: &Task, q: &str) -> bool {
         || task.title.to_lowercase().contains(q)
 }
 impl Picker {
-    fn draw(&mut self, menu: &Entity<Overlay>, p: Palette, cx: &mut Cx) {
-        let query = menu
-            .read(cx)
-            .search_field()
-            .unwrap()
-            .read(cx)
-            .value()
-            .trim()
-            .to_lowercase();
-        self.shown = self
+    fn found(&self, query: &str) -> Vec<&Task> {
+        let query = query.trim().to_lowercase();
+        let open = self
             .rows
             .iter()
-            .filter(|t| !self.selected.contains(&t.key.id) && matches(t, &query))
-            .take(8)
-            .cloned()
-            .collect();
-        let mut labels = vec![];
-        let mut dots = vec![];
-        for task in &self.shown {
-            let name = task.owner.as_str();
-            labels.push(format!("{}  ·  {name}", task.title));
-            let status = match task.status.as_str() {
-                "paused" => "paused",
-                "blocked" => "blocked",
-                "ongoing" => "ongoing",
-                "cron" => "cron",
-                _ => "notstarted",
-            };
-            dots.push((
-                if status == "cron" {
-                    0x22d3ee
-                } else {
-                    task.tone().color(p)
-                },
-                status,
-            ));
-        }
-        let text = if self.loading || !self.looking.is_empty() {
-            "Searching…"
-        } else {
-            "No open task found"
-        };
-        menu.update(cx, |m, cx| {
-            m.grouped_results(labels, text.into(), 0, dots, vec![], cx)
-        });
+            .filter(|t| !self.selected.contains(&t.key.id) && matches(t, &query));
+        open.take(50).collect()
     }
     fn include(&mut self, mut task: Task, board: &Board) {
         if self.rows.iter().any(|t| t.key.id == task.key.id) {
@@ -97,7 +57,183 @@ impl Picker {
         self.rows.push(task);
     }
 }
+
+/// The open tasks of every workspace, searched by title or ID, listed where
+/// one is to be picked for another to wait on.
+pub(in crate::shell) struct BlockerList {
+    field: Entity<Editor>,
+    picker: Picker,
+    active: usize,
+    scroll: ScrollHandle,
+    p: Palette,
+}
+pub(in crate::shell) enum Picking {
+    Picked(Box<Task>),
+    Dismissed,
+}
+impl gpui::EventEmitter<Picking> for BlockerList {}
+impl BlockerList {
+    fn new(p: Palette, loading: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let field = cx.new(|cx| {
+            let mut e = Editor::new(ui::editor::Mode::Field, "Search tasks", p, cx);
+            e.placeholder = Some("Search tasks by title or ID");
+            e.inline = Some(ui::editor::Inline {
+                size: 12.,
+                line: 16.,
+                height: 16.,
+                weight: FontWeight::NORMAL,
+            });
+            e.unframed();
+            e
+        });
+        cx.subscribe(&field, |this, _, event, cx| {
+            if matches!(event, EditorEvent::Changed) {
+                this.active = 0;
+                this.scroll.scroll_to_item(0);
+                cx.notify()
+            }
+        })
+        .detach();
+        w.focus(&field.focus_handle(cx), cx);
+        Self {
+            field,
+            picker: Picker {
+                loading,
+                ..Default::default()
+            },
+            active: 0,
+            scroll: Default::default(),
+            p,
+        }
+    }
+    /// The ids not to offer: the task itself and those it waits on already.
+    pub(in crate::shell) fn exclude(&mut self, ids: Vec<String>) {
+        self.picker.selected = ids;
+    }
+    fn searching(&self) -> bool {
+        self.picker.loading || !self.picker.looking.is_empty()
+    }
+    fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
+        let query = self.field.read(cx).value().to_owned();
+        let Some(task) = self.picker.found(&query).get(index).map(|t| (*t).clone()) else {
+            return;
+        };
+        self.picker.selected.push(task.key.id.clone());
+        self.picker.looking.clear();
+        self.active = 0;
+        self.field.update(cx, |e, cx| e.set_value("", cx));
+        cx.emit(Picking::Picked(Box::new(task)));
+        cx.notify()
+    }
+    fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let query = self.field.read(cx).value().to_owned();
+        let count = self.picker.found(&query).len();
+        match e.keystroke.key.as_str() {
+            "up" | "down" if count > 0 => {
+                let step = if e.keystroke.key == "up" {
+                    count - 1
+                } else {
+                    1
+                };
+                self.active = (self.active.min(count - 1) + step) % count;
+                self.scroll.scroll_to_item(self.active);
+                cx.notify()
+            }
+            "enter" if !self.searching() => self.pick(self.active, cx),
+            "escape" => cx.emit(Picking::Dismissed),
+            _ => return,
+        }
+        w.prevent_default();
+        cx.stop_propagation()
+    }
+}
+impl Render for BlockerList {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        let dark = p.stage == ui::theme::DARK.stage;
+        let query = self.field.read(cx).value().to_owned();
+        let found = self.picker.found(&query);
+        let active = self.active.min(found.len().saturating_sub(1));
+        let mut list = column()
+            .id("blocker-options")
+            .role(Role::ListBox)
+            .aria_label("Tasks")
+            .mt(px(4.))
+            .max_h(px(224.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll);
+        for (i, task) in found.iter().enumerate() {
+            let dot = if task.status == "cron" {
+                0x22d3ee
+            } else {
+                task.tone().color(p)
+            };
+            list = list.child(
+                row()
+                    .id(("blocker-option", i))
+                    .debug_selector(move || format!("blocker-option-{i}"))
+                    .role(Role::ListBoxOption)
+                    .aria_label(format!("{}, {}", task.title, task.owner))
+                    .aria_selected(i == active)
+                    .flex_none()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .when(i == active, |d| d.bg(rgb(p.hover)))
+                    .on_mouse_move(cx.listener(move |t, _, _, cx| {
+                        if t.active != i {
+                            t.active = i;
+                            cx.notify()
+                        }
+                    }))
+                    .on_click(cx.listener(move |t, _, _, cx| {
+                        t.pick(i, cx);
+                        cx.stop_propagation()
+                    }))
+                    .child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(dot)))
+                    .child(
+                        text(task.title.clone(), 12., 16., p.ink)
+                            .font_weight(FontWeight::MEDIUM)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .child(
+                        text(task.owner.clone(), 10., 15., p.muted)
+                            .max_w(gpui::relative(0.4))
+                            .truncate(),
+                    ),
+            );
+        }
+        if found.is_empty() {
+            let none = if self.searching() {
+                "Searching…"
+            } else {
+                "No open task found"
+            };
+            list = list.child(text(none, 12., 16., p.muted).px(px(8.)).py(px(6.)));
+        }
+        column()
+            .capture_key_down(cx.listener(Self::key))
+            .child(
+                div()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgb(if dark { p.rail } else { p.line }))
+                    .bg(rgb(if dark { p.line } else { p.hover }))
+                    .child(self.field.clone()),
+            )
+            .child(list)
+    }
+}
+
 impl Desktop {
+    /// Opens the list under a task's chips, or in the new task form when
+    /// there is no task yet.
     pub(super) fn pick_blocker(
         &mut self,
         key: Option<Key>,
@@ -109,145 +245,114 @@ impl Desktop {
         if let Some(k) = &key {
             exclude.push(k.id.clone())
         }
-        let menu = cx.new(|cx| {
-            Overlay::open(
-                Options {
-                    title: "Wait for a task".into(),
-                    kind: Kind::Palette,
-                    actions: vec![],
-                    content: None,
-                    description: "Searching…".into(),
-                },
-                p,
-                w,
-                cx,
-            )
-        });
-        let field = menu.read(cx).search_field().unwrap().clone();
-        field.update(cx, |e, cx| {
-            e.placeholder = Some("Search tasks by title or ID");
-            cx.notify()
-        });
-        let state = Rc::new(std::cell::RefCell::new(Picker {
-            selected: exclude,
-            loading: !self.demo,
-            ..Default::default()
-        }));
+        let demo = self.demo;
+        let list = cx.new(|cx| BlockerList::new(p, !demo, w, cx));
         // Search the open board immediately, including when the network is unavailable.
-        {
-            let mut initial = state.borrow_mut();
-            for task in task_form::waitable(&self.board.tasks, &Value::Null) {
-                initial.include(task, &self.board);
+        let open = task_form::waitable(&self.board.tasks, &Value::Null);
+        list.update(cx, |list, _| {
+            list.exclude(exclude);
+            for task in open {
+                list.picker.include(task, &self.board);
             }
-            initial.draw(&menu, p, cx);
-        }
-        let selection = state.clone();
-        cx.subscribe_in(&menu, w, move |t, menu, event, w, cx| {
-            let Outcome::Chosen(index) = event else {
-                t.commands = None;
-                cx.notify();
-                return;
-            };
-            let mut state = selection.borrow_mut();
-            let Some(task) = state.shown.get(*index).cloned() else {
-                return;
-            };
-            let id = task.key.id;
-            if let Some(k) = &key {
-                if t.threads.get(k).is_none_or(|t| t.saving_blockers) {
-                    w.focus(&field.focus_handle(cx), cx);
-                    return;
+        });
+        let owner = key.clone();
+        cx.subscribe(&list, move |t, _, event, cx| {
+            match (event, &owner) {
+                (Picking::Picked(task), Some(k)) => {
+                    t.change_blocker(k.clone(), task.key.id.clone(), true, cx)
                 }
-                t.change_blocker(k.clone(), id.clone(), true, cx);
-            } else {
-                t.work.set(&format!("blocker-title-{id}"), task.title);
-                t.work.set(
-                    "blockers",
-                    format!("{} {id}", t.work.get("blockers")).trim().to_owned(),
-                );
-            }
-            state.selected.push(id);
-            if state.selected.len() >= 20 + usize::from(key.is_some()) {
-                t.commands = None;
-            } else {
-                field.update(cx, |e, cx| e.set_value("", cx));
-                w.focus(&field.focus_handle(cx), cx);
-                state.looking.clear();
-                state.draw(&menu, p, cx);
+                (Picking::Picked(task), None) => {
+                    let id = &task.key.id;
+                    t.work
+                        .set(&format!("blocker-title-{id}"), task.title.clone());
+                    t.work.set(
+                        "blockers",
+                        format!("{} {id}", t.work.get("blockers")).trim().to_owned(),
+                    );
+                }
+                (Picking::Dismissed, Some(_)) => t.blockers = None,
+                (Picking::Dismissed, None) => {
+                    t.blockers = None;
+                    t.work.set("option", "");
+                }
             }
             cx.notify()
         })
         .detach();
-        let weak = menu.downgrade();
-        let typing = state.clone();
-        cx.subscribe(
-            &menu.read(cx).search_field().unwrap().clone(),
-            move |t, field, event, cx| {
-                if !matches!(event, EditorEvent::Changed) {
-                    return;
-                }
-                let Some(menu) = weak.upgrade() else { return };
-                let id = field.read(cx).value().trim().to_owned();
-                let mut state = typing.borrow_mut();
-                state.looking.clear();
-                if !t.demo
-                    && id.len() == 11
-                    && id.bytes().all(|c| c.is_ascii_alphanumeric())
-                    && !state.rows.iter().any(|v| matches(v, &id.to_lowercase()))
-                {
-                    state.looking = id.clone();
-                    let spaces: Vec<_> = t.board.spaces.iter().map(|s| s.id.clone()).collect();
-                    let picker = weak.clone();
-                    let reply = typing.clone();
-                    let query = id.clone();
-                    boards::run(
-                        t.profile.clone(),
-                        cx,
-                        move |api| async move {
-                            let mut jobs = tokio::task::JoinSet::new();
-                            for space in spaces {
-                                let api = api.clone();
-                                let id = query.clone();
-                                jobs.spawn(async move {
-                                    let mut task = r::get_workspaces_id_tasks_task_id(&space, &id)
-                                        .send(&api)
-                                        .await
-                                        .ok()?
-                                        .task?;
-                                    if task.id.as_ref() != Some(&id) {
-                                        return None;
-                                    }
-                                    task.workspace_id.get_or_insert(space);
-                                    Some(task)
-                                });
+        let weak = list.downgrade();
+        let field = list.read(cx).field.clone();
+        cx.subscribe(&field, move |t, field, event, cx| {
+            if !matches!(event, EditorEvent::Changed) {
+                return;
+            }
+            let Some(list) = weak.upgrade() else { return };
+            let id = field.read(cx).value().trim().to_owned();
+            let missing = !t.demo
+                && id.len() == 11
+                && id.bytes().all(|c| c.is_ascii_alphanumeric())
+                && !list
+                    .read(cx)
+                    .picker
+                    .rows
+                    .iter()
+                    .any(|v| matches(v, &id.to_lowercase()));
+            list.update(cx, |list, cx| {
+                list.picker.looking = if missing { id.clone() } else { String::new() };
+                cx.notify()
+            });
+            if !missing {
+                return;
+            }
+            let spaces: Vec<_> = t.board.spaces.iter().map(|s| s.id.clone()).collect();
+            let picker = weak.clone();
+            let query = id.clone();
+            boards::run(
+                t.profile.clone(),
+                cx,
+                move |api| async move {
+                    let mut jobs = tokio::task::JoinSet::new();
+                    for space in spaces {
+                        let api = api.clone();
+                        let id = query.clone();
+                        jobs.spawn(async move {
+                            let mut task = r::get_workspaces_id_tasks_task_id(&space, &id)
+                                .send(&api)
+                                .await
+                                .ok()?
+                                .task?;
+                            if task.id.as_ref() != Some(&id) {
+                                return None;
                             }
-                            while let Some(Ok(hit)) = jobs.join_next().await {
-                                if let Some(task) = hit {
-                                    return Ok(json!({"open":[task]}));
-                                }
-                            }
-                            Ok(Value::Null)
-                        },
-                        move |t, result, cx| {
-                            let Some(menu) = picker.upgrade() else { return };
-                            let mut state = reply.borrow_mut();
-                            if state.looking != id {
-                                return;
-                            }
-                            state.looking.clear();
-                            for task in task_form::waitable(&[], &result.unwrap_or_default()) {
-                                state.include(task, &t.board)
-                            }
-                            state.draw(&menu, p, cx);
-                        },
-                    );
-                }
-                state.draw(&menu, p, cx);
-            },
-        )
+                            task.workspace_id.get_or_insert(space);
+                            Some(task)
+                        });
+                    }
+                    while let Some(Ok(hit)) = jobs.join_next().await {
+                        if let Some(task) = hit {
+                            return Ok(json!({"open":[task]}));
+                        }
+                    }
+                    Ok(Value::Null)
+                },
+                move |t, result, cx| {
+                    let Some(list) = picker.upgrade() else { return };
+                    list.update(cx, |list, cx| {
+                        if list.picker.looking != id {
+                            return;
+                        }
+                        list.picker.looking.clear();
+                        for task in task_form::waitable(&[], &result.unwrap_or_default()) {
+                            list.picker.include(task, &t.board)
+                        }
+                        cx.notify()
+                    });
+                },
+            );
+        })
         .detach();
-        let picker = menu.downgrade();
-        self.commands = Some(menu);
+        let picker = list.downgrade();
+        self.blockers = Some((key, list));
+        cx.notify();
         if self.demo {
             return;
         }
@@ -269,13 +374,14 @@ impl Desktop {
                 Ok(json!({"open":open}))
             },
             move |t, result, cx| {
-                let Some(menu) = picker.upgrade() else { return };
-                let mut state = state.borrow_mut();
-                state.loading = false;
-                for task in task_form::waitable(&t.board.tasks, &result.unwrap_or_default()) {
-                    state.include(task, &t.board)
-                }
-                state.draw(&menu, p, cx)
+                let Some(list) = picker.upgrade() else { return };
+                list.update(cx, |list, cx| {
+                    list.picker.loading = false;
+                    for task in task_form::waitable(&t.board.tasks, &result.unwrap_or_default()) {
+                        list.picker.include(task, &t.board)
+                    }
+                    cx.notify()
+                });
             },
         );
     }
@@ -393,12 +499,42 @@ impl Desktop {
                     "Add"
                 };
                 let exclude: Vec<_> = deps.iter().map(|v| string(v, "id").to_owned()).collect();
-                line = line.child(
-                    button("wait-task", label, p, cx, move |t, w, cx| {
+                let open = self
+                    .blockers
+                    .as_ref()
+                    .filter(|(owner, _)| owner.as_ref() == Some(&key))
+                    .map(|(_, list)| list.clone());
+                let menu = open.map(|list| {
+                    let popup = column()
+                        .id("blocker-menu")
+                        .occlude()
+                        .w(px(288.))
+                        .p(px(6.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .bg(rgb(p.stage))
+                        .shadow(ui::theme::shadow_2xl())
+                        .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                            t.blockers = None;
+                            cx.notify()
+                        }))
+                        .child(list);
+                    gpui::deferred(
+                        gpui::anchored()
+                            .offset(gpui::point(px(0.), px(22.)))
+                            .snap_to_window_with_margin(px(8.))
+                            .child(popup),
+                    )
+                });
+                let toggle = button("wait-task", label, p, cx, move |t, w, cx| {
+                    if t.blockers.take().is_none() {
                         t.pick_blocker(Some(key.clone()), exclude.clone(), p, w, cx);
-                    })
-                    .child(text(label, 11., 16.5, p.quiet)),
-                );
+                    }
+                    cx.notify()
+                })
+                .child(text(label, 11., 16.5, p.quiet));
+                line = line.child(div().relative().children(menu).child(toggle));
             }
             if !tasks.is_empty() || waiting && edit {
                 panel = panel.child(line);
@@ -437,6 +573,9 @@ fn blocker_match_and_duplicate() {
         picker.include(task.clone(), &Board::default());
     }
     assert_eq!(picker.rows.len(), 1);
+    assert_eq!(picker.found(" CLOCK ").len(), 1);
+    picker.selected.push(task.key.id);
+    assert!(picker.found("").is_empty());
 }
 
 #[gpui::test]
@@ -446,6 +585,7 @@ fn cached_tasks_can_be_picked_in_succession(cx: &mut gpui::TestAppContext) {
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
         app.update(cx, |d, cx| {
+            d.work.set("option", "Wait for");
             d.pick_blocker(None, vec![], ui::theme::palette(false), w, cx);
             cx.notify();
         });
@@ -455,7 +595,7 @@ fn cached_tasks_can_be_picked_in_succession(cx: &mut gpui::TestAppContext) {
         cx.simulate_keystrokes("enter");
         cx.update(|_, cx| {
             let d = app.read(cx);
-            assert!(d.commands.is_some());
+            assert!(d.blockers.is_some());
             assert_eq!(
                 d.work
                     .get("blockers")
@@ -467,5 +607,9 @@ fn cached_tasks_can_be_picked_in_succession(cx: &mut gpui::TestAppContext) {
         });
     }
     cx.simulate_keystrokes("escape");
-    cx.update(|_, cx| assert!(app.read(cx).commands.is_none()));
+    cx.update(|_, cx| {
+        let d = app.read(cx);
+        assert!(d.blockers.is_none());
+        assert_eq!(d.work.get("option"), "");
+    });
 }

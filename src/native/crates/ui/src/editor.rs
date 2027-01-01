@@ -172,6 +172,10 @@ impl Editor {
         });
         v
     }
+    /// The text alone, for a caller that draws the field around it.
+    pub fn unframed(&mut self) {
+        self.compact = true;
+    }
     fn reset_caret(&mut self) {
         self.caret_hidden = false;
         self.blink = self.blink.wrapping_add(1);

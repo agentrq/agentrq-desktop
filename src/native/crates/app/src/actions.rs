@@ -402,18 +402,29 @@ impl Desktop {
                 let [family, others] = destinations(&self.board, &key.space, query);
                 let has_other = !others.is_empty() || !query.is_empty();
                 let show = !family.is_empty() && (!has_other || moving.family);
+                // The task's name stands out of the sentence, as in the web.
+                let name = sidebar::sidebar_name(&task.title);
+                let named = "Move ".len().."Move ".len() + name.len();
+                let sentence =
+                    gpui::StyledText::new(format!("Move {name} to another workspace you own."))
+                        .with_highlights([(
+                            named,
+                            gpui::HighlightStyle {
+                                font_weight: Some(FontWeight::SEMIBOLD),
+                                color: Some(rgb(p.ink).into()),
+                                ..Default::default()
+                            },
+                        )]);
                 let heading = column()
                     .gap(px(8.))
                     .child(text("Move Task", 20., 28., p.ink).font_weight(FontWeight::BOLD))
-                    .child(text(
-                        format!(
-                            "Move {} to another workspace you own.",
-                            sidebar::sidebar_name(&task.title)
-                        ),
-                        14.,
-                        23.,
-                        p.quiet,
-                    ));
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .line_height(px(23.))
+                            .text_color(rgb(p.quiet))
+                            .child(sentence),
+                    );
                 menu = column()
                     .relative()
                     .gap(px(16.))
@@ -452,7 +463,7 @@ impl Desktop {
                         "Destinations",
                         vec!["This workspace".into(), "Other workspaces".into()],
                         usize::from(!show),
-                        ui::forms::SegmentStyle::Default,
+                        ui::forms::SegmentStyle::Stretch,
                         p,
                         move |idx, w, cx| {
                             let _ = desktop.update(cx, |t, cx| {
