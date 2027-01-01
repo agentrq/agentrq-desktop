@@ -94,6 +94,7 @@ pub struct Desktop {
     threads: HashMap<Key, Thread>,
     scrolls: HashMap<String, ScrollHandle>,
     lists: HashMap<String, gpui::ListState>,
+    list_rows: HashMap<String, Vec<String>>,
     sections: ui::virtual_list::Sections,
     dark: bool,
     theme_mode: preferences::ThemeMode,
@@ -132,6 +133,58 @@ pub struct Desktop {
     request: u64,
     guest: Option<Entity<guest::Panel>>,
 }
+/// [`list_state`] for rows with names: rows arriving or leaving above the
+/// scrolled place leave what is on screen where it was. At the very top, new
+/// rows show.
+fn keyed_list_state(
+    lists: &mut HashMap<String, gpui::ListState>,
+    shown: &mut HashMap<String, Vec<String>>,
+    key: String,
+    rows: Vec<String>,
+) -> gpui::ListState {
+    let old = shown.insert(key.clone(), rows);
+    let rows = &shown[&key];
+    let Some((old, state)) = old.zip(lists.get(&key).cloned()) else {
+        return list_state(lists, key, rows.len());
+    };
+    if old.len() != state.item_count() {
+        return list_state(lists, key, rows.len());
+    }
+    if old == *rows {
+        return state;
+    }
+    let top = state.logical_scroll_top();
+    let head = old.iter().zip(rows).take_while(|(a, b)| a == b).count();
+    let tail = old[head..]
+        .iter()
+        .rev()
+        .zip(rows[head..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    state.splice(head..old.len() - tail, rows.len() - head - tail);
+    if top.item_ix > 0 || top.offset_in_item > px(0.) {
+        let places: HashMap<&String, usize> = rows.iter().zip(0..).collect();
+        // A row that moved by itself has neither neighbour it had, and is
+        // not followed.
+        let stayed = (top.item_ix..old.len()).find_map(|i| {
+            let j = *places.get(&old[i])?;
+            let before = i.checked_sub(1).map(|i| &old[i]) == j.checked_sub(1).map(|j| &rows[j]);
+            (before || old.get(i + 1) == rows.get(j + 1)).then_some((i, j))
+        });
+        if let Some((i, j)) = stayed {
+            state.scroll_to(gpui::ListOffset {
+                item_ix: j,
+                offset_in_item: if i == top.item_ix {
+                    top.offset_in_item
+                } else {
+                    px(0.)
+                },
+            });
+        }
+    }
+    state
+}
+
 // Preserve measured heights and the visible position across navigation.
 fn list_state(
     lists: &mut HashMap<String, gpui::ListState>,
@@ -165,6 +218,35 @@ fn list_growth_preserves_position_and_shrink_clamps_it() {
     );
     assert_eq!(list_state(&mut lists, "tasks".into(), 2).item_count(), 2);
     assert_eq!(list_state(&mut lists, "tasks".into(), 0).item_count(), 0);
+}
+
+#[std::prelude::v1::test]
+fn rows_arriving_above_a_scrolled_list_do_not_move_it() {
+    let (mut lists, mut shown) = (HashMap::new(), HashMap::new());
+    let mut show = |rows: &str| {
+        let rows = rows.split(' ').map(String::from).collect();
+        keyed_list_state(&mut lists, &mut shown, "tasks".into(), rows)
+    };
+    let place = |state: &gpui::ListState| {
+        let top = state.logical_scroll_top();
+        (top.item_ix, top.offset_in_item)
+    };
+    let state = show("h a b c d");
+    // At the very top, a new row shows.
+    assert_eq!(place(&show("n h a b c d")), (0, px(0.)));
+    state.scroll_to(gpui::ListOffset {
+        item_ix: 3,
+        offset_in_item: px(5.),
+    });
+    // "b" is on top and stays there through arrivals and departures.
+    assert_eq!(place(&show("n m h a b c d")), (4, px(5.)));
+    assert_eq!(place(&show("h b c d e")), (1, px(5.)));
+    assert_eq!(place(&show("h b c d e")), (1, px(5.)));
+    // It moves away by itself: the list holds at the row after it.
+    assert_eq!(place(&show("h c d b e")), (1, px(0.)));
+    assert_eq!(state.item_count(), 5);
+    // Nothing of it is left.
+    assert_eq!(show("x y").item_count(), 2);
 }
 
 fn personal_page(path: &str, board: &Board) -> String {
@@ -342,6 +424,7 @@ impl Desktop {
             threads: HashMap::new(),
             scrolls: HashMap::new(),
             lists: HashMap::new(),
+            list_rows: HashMap::new(),
             sections: Default::default(),
             dark,
             theme_mode: Default::default(),

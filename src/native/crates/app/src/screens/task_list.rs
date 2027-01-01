@@ -340,7 +340,20 @@ impl Desktop {
             stops.push((items.len(), "next-page".into()));
         }
         let stops = std::rc::Rc::new(stops);
-        let state = list_state(&mut self.lists, self.path.clone(), count);
+        let names = items
+            .iter()
+            .map(|(status, _, task)| match task {
+                Some(i) => format!("{status}/{}/{}", tasks[*i].key.space, tasks[*i].key.id),
+                None => (*status).to_owned(),
+            })
+            .chain(next.map(|_| "next-page".into()))
+            .collect();
+        let state = keyed_list_state(
+            &mut self.lists,
+            &mut self.list_rows,
+            self.path.clone(),
+            names,
+        );
         let list = list(
             state,
             cx.processor(move |this, index: usize, _, cx| {

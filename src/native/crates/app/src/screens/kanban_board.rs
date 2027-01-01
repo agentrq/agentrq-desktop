@@ -536,10 +536,19 @@ impl Desktop {
             let cards = state.indices(i);
             let size = cards.len();
             let count = cards.len().max(1) + usize::from(state.more[i]);
-            let handle = list_state(
+            let mut names: Vec<_> = cards
+                .iter()
+                .map(|&card| {
+                    let key = &state.cards[card].task.key;
+                    format!("{}/{}", key.space, key.id)
+                })
+                .collect();
+            names.resize(count, String::new());
+            let handle = keyed_list_state(
                 &mut self.lists,
+                &mut self.list_rows,
                 format!("board/{}/{}/{i}", scope.team, scope.workspace),
-                count,
+                names,
             );
             let head = row()
                 .id(("lane-heading", i))
