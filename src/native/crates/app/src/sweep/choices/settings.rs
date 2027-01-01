@@ -744,3 +744,173 @@ fn billing_stops_at_the_hosted_address(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn team_switch_and_filters_show_only_matching_tasks(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
+        let (app, win, rx) = h.open(cx, "/tasks/active", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1440.), px(1100.)));
+        let tree = h.settle(&app, win, &rx);
+        assert!(
+            tree.to_string().contains("1 North"),
+            "{:?}",
+            names(&tree, "me")
+        );
+        pick_button(win, "Teams menu", keyboard);
+        let tree = h.settle(&app, win, &rx);
+        assert!(
+            names(&tree, "teams").contains("North"),
+            "{:?}",
+            names(&tree, "teams")
+        );
+        let from = h.count();
+        pick_button(win, "North", keyboard);
+        h.settle(&app, win, &rx);
+        assert!(
+            h.server.seen.lock().unwrap()[from..]
+                .iter()
+                .any(|r| r.target.contains("/teams/sample/tasks"))
+        );
+        h.mode(Changed);
+        let shares =
+            h.rt.block_on(r::get_teams_team_id_workspaces("sample").send(&h.api))
+                .unwrap()
+                .workspaces
+                .unwrap();
+        h.mode(Choices);
+        deliver(
+            &app,
+            win,
+            Update::TeamSpaces("sample".into(), vec![], shares),
+        );
+        let tree = h.settle(&app, win, &rx);
+        for name in ["Alpha task", "Delta task", "Beta task"] {
+            assert!(
+                tree.to_string().contains(name),
+                "{name} {:?}",
+                names(&tree, "team")
+            )
+        }
+        assert!(!tree.to_string().contains("1 North"));
+        for (open, option, member, workspace, visible) in [
+            ("All members", "Tester", "u", "", [true, true, false]),
+            (
+                "All workspaces",
+                "Delta",
+                "u",
+                "Delta",
+                [false, true, false],
+            ),
+            (
+                "All members, Tester",
+                "Robin",
+                "b",
+                "Delta",
+                [false, false, false],
+            ),
+            (
+                "All workspaces, Delta",
+                "All workspaces",
+                "b",
+                "",
+                [false, false, true],
+            ),
+        ] {
+            pick_button(win, open, keyboard);
+            pick_button(win, option, keyboard);
+            let tree = h.settle(&app, win, &rx);
+            let path = win.update(|_, cx| app.read(cx).path.clone());
+            assert_eq!(screens::account::query(&path, "member"), member, "{path}");
+            assert_eq!(
+                screens::account::query(&path, "workspace"),
+                workspace,
+                "{path}"
+            );
+            for (name, show) in ["Alpha task", "Delta task", "Beta task"]
+                .into_iter()
+                .zip(visible)
+            {
+                assert_eq!(tree.to_string().contains(name), show, "{path} {name}")
+            }
+        }
+        pick_button(win, "Me", keyboard);
+        let tree = h.settle(&app, win, &rx).to_string();
+        assert!(tree.contains("1 North") && !tree.contains("Beta task"));
+        assert!(writes(&h, from).is_empty());
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn account_switch_recovers_then_loads_the_selected_board(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
+        let (app, win, rx) = h.open(cx, "/tasks/active", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1440.), px(1150.)));
+        assert!(h.settle(&app, win, &rx).to_string().contains("1 North"));
+        pick_button(win, "Account menu", keyboard);
+        let tree = h.settle(&app, win, &rx);
+        assert!(
+            names(&tree, "account").contains("South"),
+            "{:?}",
+            names(&tree, "account")
+        );
+        let from = h.count();
+        *h.state.lock().unwrap() = (Forbidden, true);
+        pick_button(win, "South", keyboard);
+        let tree = h.settle(&app, win, &rx);
+        assert!(
+            tree.to_string().contains("Access denied"),
+            "{:?}",
+            names(&tree, "account")
+        );
+        assert!(nodes(&tree).any(|a| a["label"] == "North" && a["toggled"] == "True"));
+        assert!(tree.to_string().contains("1 North"));
+        h.mode(Choices);
+        pick_button(win, "South", keyboard);
+        win.run_until_parked();
+        assert!(matches!(rx.try_recv(),Ok(Command::Activate(id)) if id=="sweep"));
+        let calls = writes(&h, from);
+        assert_eq!(calls.len(), 2);
+        for c in calls {
+            assert!(c.target.ends_with("/auth/refresh/account"));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&c.body).unwrap()["accountId"],
+                "south"
+            );
+        }
+        // The worker replaces the session after Activate. Use the selected account's
+        // actual loopback identity and task list for the next board.
+        deliver(&app, win, Update::SignedOut(false));
+        let user = h.rt.block_on(r::get_auth_user().send(&h.api)).unwrap();
+        assert_eq!(user.additional["accountId"], "south");
+        deliver(
+            &app,
+            win,
+            Update::Signed(
+                user.id.unwrap(),
+                user.name.unwrap(),
+                h.api.clone(),
+                "sweep".into(),
+                Default::default(),
+                None,
+                user.addons.unwrap_or_default(),
+                None,
+            ),
+        );
+        deliver(&app, win, Update::Board(h.board().unwrap()));
+        let tree = h.settle(&app, win, &rx);
+        assert!(
+            tree.to_string().contains("South only") && !tree.to_string().contains("1 North"),
+            "{:?}",
+            names(&tree, "new board")
+        );
+        pick_button(win, "Account menu", keyboard);
+        let tree = h.settle(&app, win, &rx);
+        assert!(nodes(&tree).any(|a| a["label"] == "South" && a["toggled"] == "True"));
+        win.update(|w, _| w.remove_window());
+    }
+}

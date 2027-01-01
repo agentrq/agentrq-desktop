@@ -586,7 +586,7 @@ fn organization_rows(
  let mine=mine?;
  Ok(json!({"user":user?,"accounts":mine.accounts,"canCreate":mine.can_create,"invites":waiting.ok().and_then(|v|v.invitations)}))
  },cx);
-    if !page.error.is_empty() {
+    if data.is_none() && !page.error.is_empty() {
         return row()
             .pl(px(29.))
             .gap(px(8.))
@@ -697,5 +697,13 @@ fn organization_rows(
         }
         body = body.child(item)
     }
-    div().child(body)
+    column().child(body).when(!page.error.is_empty(), |menu| {
+        menu.child(
+            text(page.error.clone(), 12., 16., p.ink)
+                .id("account-switch-error")
+                .role(gpui::Role::Alert)
+                .aria_label(page.error.clone())
+                .whitespace_normal(),
+        )
+    })
 }

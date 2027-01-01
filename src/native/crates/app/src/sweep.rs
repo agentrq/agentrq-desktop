@@ -30,6 +30,7 @@ struct Data {
     tasks: String,
     spaces: String,
     docs: String,
+    south: Mutex<bool>,
     share: Mutex<Option<Value>>,
     skill: Mutex<Value>,
     preferences: Mutex<Value>,
@@ -65,6 +66,7 @@ impl Data {
             .map(|i| json!({"id":format!("w{i}"),"title":format!("{title} {i}"),"markdown":"Body"}))
             .collect();
         Self {
+            south: Mutex::new(false),
             share: Mutex::new(None),
             skill: Mutex::new(
                 json!({"id":"review","name":"review","workspaceIds":["w1"],"enabled":true}),
@@ -148,6 +150,9 @@ impl Data {
                     .push(message.clone());
                 json!({"message":message})
             }
+            "tasks" if *self.south.lock().unwrap() => {
+                json!({"tasks":[{"id":"t3","workspaceId":"w1","title":"South only","status":"notstarted"}]})
+            }
             "tasks" if state == Choices && !req.target.contains("status=") => {
                 let mut data: Value = serde_json::from_str(&self.tasks).unwrap();
                 data["tasks"][0]["status"] = self.detail.lock().unwrap()["task"]["status"].clone();
@@ -200,11 +205,16 @@ impl Data {
                 }
                 json!({"project":*project,"milestones":[{"id":"ms","name":"Ready","version":1}]})
             }
-            "teams/sample/workspaces" if state == Choices => {
+            "teams/sample/workspaces" if matches!(state, Choices | Changed) => {
                 let mut rows = json!([
                 {"teamWorkspaceId":"sample","id":"ws1","name":"Alpha","owner":{"userId":"u","name":"Tester"},"tasks":true},
                 {"teamWorkspaceId":"sample","id":"ws2","name":"Delta","owner":{"userId":"u","name":"Tester"},"tasks":true},
                 {"teamWorkspaceId":"b","name":"Beta"},{"teamWorkspaceId":"c","name":"Gamma"}]);
+                if state == Changed {
+                    rows[1]["teamWorkspaceId"] = json!("delta");
+                    rows[2]["id"] = json!("ws3");
+                    rows[2]["owner"] = json!({"userId":"b","name":"Robin"});
+                }
                 if self.share.lock().unwrap().is_some() {
                     rows.as_array_mut()
                         .unwrap()
@@ -416,6 +426,17 @@ impl Data {
             "auth/config" => {
                 json!({"rootLoginEnabled":true,"oauth2Providers":[{"id":"test","name":"Test"}]})
             }
+            "organizations" if state == Choices => {
+                json!({"accounts":[{"accountId":"u","name":"North","role":"admin"},{"accountId":"south","name":"South","role":"member"}]})
+            }
+            "auth/refresh/account" if state == Choices => {
+                *self.south.lock().unwrap() =
+                    serde_json::from_slice::<Value>(&req.body).unwrap()["accountId"] == "south";
+                json!({})
+            }
+            "auth/user" if *self.south.lock().unwrap() => {
+                json!({"id":"u","accountId":"south","name":"Tester","organizationName":"South","organizationRole":"member","addons":ADDONS})
+            }
             "auth/user" => {
                 json!({"id":"u","accountId":"u","name":"Tester","organizationName":"North","organizationRole":"owner","email":"u@example.test","addons":ADDONS})
             }
@@ -491,6 +512,10 @@ impl Data {
                 json!({"doc":{"id":"w1","title":"One","markdown":"Body"}})
             }
             // Repeat t1 across status reads as if it changed lanes mid-fetch.
+            "teams/sample/tasks" if state == Choices => json!({"tasks":[
+                {"id":"a","workspaceId":"ws1","title":"Alpha task","status":"notstarted"},
+                {"id":"d","workspaceId":"ws2","title":"Delta task","status":"notstarted"},
+                {"id":"b","workspaceId":"ws3","title":"Beta task","status":"notstarted"}]}),
             "teams/sample/tasks" | "workspaces/w1/tasks" => {
                 json!({"tasks":[{"id":"t1","workspaceId":"w1","title":"First task","status":"notstarted"}]})
             }
