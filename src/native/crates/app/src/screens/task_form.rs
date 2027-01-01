@@ -1916,7 +1916,15 @@ pub(super) fn render(
         };
     let small = page_width < 768.;
     let compact = page_width < 640.;
-    let room = page_width - if small { 24. } else { 32. };
+    let room = page_width - if compact { 24. } else { 32. };
+    // The web pads its column by 4, 8 and 16 px as it widens.
+    let padding = if compact {
+        4.
+    } else if small {
+        8.
+    } else {
+        16.
+    };
     let expanded = t.work.enabled("expanded", false);
     let width = t
         .work
@@ -2231,8 +2239,9 @@ pub(super) fn render(
     }
     let cancel = back.clone();
     column()
-        .on_drop(cx.listener(|t, paths: &gpui::ExternalPaths, _, cx| {
-            if !t.work.saving {
+        .on_drop(cx.listener(move |t, paths: &gpui::ExternalPaths, _, cx| {
+            // An edit saves no new files, so none are taken.
+            if !t.work.saving && !editing {
                 t.work
                     .files
                     .entry(base(&t.path).to_owned())
@@ -2248,7 +2257,7 @@ pub(super) fn render(
                 cx.notify();
             }
         }))
-        .when(cx.has_active_drag(), |d| {
+        .when(cx.has_active_drag() && !editing, |d| {
             d.child(hint("Drop files to attach", p))
         })
         .flex_1()
@@ -2283,7 +2292,7 @@ pub(super) fn render(
             scroll("task-form")
                 .items_center()
                 .pt(px(if small { 32. } else { 64. }))
-                .px(px(if small { 4. } else { 16. }))
+                .px(px(padding))
                 .child(
                     column()
                         .flex_shrink_0()
@@ -2297,14 +2306,20 @@ pub(super) fn render(
                                     "What do you want to achieve?"
                                 };
                                 if small {
-                                    text(prompt, 20., 28., p.button)
-                                        .font_weight(FontWeight::BLACK)
-                                        .text_center()
+                                    ui::rows::tracked(
+                                        prompt,
+                                        20.,
+                                        -0.5,
+                                        p.button,
+                                        FontWeight::BLACK,
+                                    )
+                                    .line_height(px(28.))
+                                    .justify_center()
                                 } else {
                                     ui::rows::tracked(
                                         prompt,
                                         30.,
-                                        -1.15,
+                                        -0.75,
                                         p.button,
                                         FontWeight::BLACK,
                                     )
