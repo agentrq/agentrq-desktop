@@ -221,7 +221,7 @@ pub(super) fn width(t: &Desktop, w: &Window) -> f32 {
     if full < 1024. {
         return full - 16.;
     }
-    full - if t.collapsed { 34. } else { 290. }
+    full - if t.collapsed { 82. } else { 274. }
         - if t.path.contains("/chat/") {
             t.chat_width(full)
         } else {
@@ -820,34 +820,36 @@ impl Desktop {
             }
             let edit = edit.clone();
             let doc = doc.clone();
-            foot = foot.child(
-                paper_card::link(format!("{label}{id}"), label, cx, move |t, w, cx| {
-                    let doc = doc.clone();
-                    match label {
-                        "Edit" => t.visit(edit.clone()),
-                        "Delete" => t.delete_note(doc, p, w, cx),
-                        "Color" => t.choose(
-                            "Paper color",
-                            PAPERS.iter().map(|p| p.label.to_string()).collect(),
-                            None,
-                            p,
-                            w,
-                            cx,
-                            move |t, i, _, cx| t.recolor(doc.clone(), PAPERS[i].name, cx),
-                        ),
-                        _ => t.make_task(doc, p, w, cx),
-                    }
-                })
-                .p(px(4.))
-                .rounded(px(2.))
-                .tooltip(ui::tooltip::title(label))
-                .when_else(
-                    label == "Make it a task" && self.pages.notes.making_task,
-                    |d| d.opacity(0.4).tab_stop(false).cursor_default(),
-                    |d| d.opacity(0.6).hover(|d| d.opacity(1.).bg(rgba(0x0000001a))),
-                )
-                .child(icon(svg, 16., color.muted())),
-            )
+            let disabled = label == "Make it a task" && self.pages.notes.making_task;
+            let action = paper_card::link(format!("{label}{id}"), label, cx, move |t, w, cx| {
+                let doc = doc.clone();
+                match label {
+                    "Edit" => t.visit(edit.clone()),
+                    "Delete" => t.delete_note(doc, p, w, cx),
+                    "Color" => t.choose(
+                        "Paper color",
+                        PAPERS.iter().map(|p| p.label.to_string()).collect(),
+                        None,
+                        p,
+                        w,
+                        cx,
+                        move |t, i, _, cx| t.recolor(doc.clone(), PAPERS[i].name, cx),
+                    ),
+                    _ => t.make_task(doc, p, w, cx),
+                }
+            })
+            .p(px(4.))
+            .rounded(px(2.))
+            .tooltip(ui::tooltip::title(label))
+            .child(icon(svg, 16., color.muted()));
+            foot = if disabled {
+                foot.child(action.opacity(0.4).tab_stop(false).cursor_default())
+            } else {
+                foot.child(ui::motion::Hover(
+                    format!("tool-{label}-{id}").into(),
+                    move |t| action.opacity(0.6 + 0.4 * t).bg(rgb(0).alpha(0.1 * t)),
+                ))
+            };
         }
         paper_card::card(
             &id,
@@ -1147,8 +1149,19 @@ impl Desktop {
                 })
                 .children(dot.map(|v| swatch(v, 10.)))
                 .child(
-                    text(label, 11., 16., if selected { 0xffffff } else { p.button })
-                        .font_weight(FontWeight::SEMIBOLD),
+                    text(
+                        label,
+                        11.,
+                        16.,
+                        if selected {
+                            0xffffff
+                        } else if dark {
+                            0xd6d3d1
+                        } else {
+                            0x44403c
+                        },
+                    )
+                    .font_weight(FontWeight::BOLD),
                 ),
             )
         }
@@ -1258,25 +1271,44 @@ impl Desktop {
                 .gap(px(6.))
                 .bg(rgb(if dark { p.hover } else { 0xf3f4f6 }));
             for s in PAPERS {
-                palette = palette.child(
-                    paper_card::link(
-                        s.name,
-                        format!("New {} note", s.label),
-                        cx,
-                        move |t, _, _| t.visit(format!("/pano/new?color={}", s.name)),
-                    )
-                    .tooltip(ui::tooltip::title(s.label))
-                    .group("new-paper")
-                    .child(
-                        swatch(s.swatch, 20.)
-                            .group_hover("new-paper", |d| d.size(px(22.)).m(px(-1.)))
-                            .border_1()
-                            .border_color(rgba(0x00000019)),
-                    ),
+                let link = paper_card::link(
+                    s.name,
+                    format!("New {} note", s.label),
+                    cx,
+                    move |t, _, _| t.visit(format!("/pano/new?color={}", s.name)),
                 )
+                .tooltip(ui::tooltip::title(s.label));
+                palette = palette.child(ui::motion::Hover(
+                    format!("paper-zoom-{}", s.name).into(),
+                    move |t: f32| {
+                        link.child(
+                            swatch(s.swatch, 20. + 2. * t)
+                                .m(px(-t))
+                                .border_1()
+                                .border_color(rgba(0x00000019)),
+                        )
+                    },
+                ))
             }
+            let add = paper_card::link("new-note", "New note", cx, |t, _, _| {
+                t.visit("/pano/new".into())
+            })
+            .flex_col()
+            .gap(px(12.));
+            let add = ui::motion::Hover("new-note-zoom".into(), move |t: f32| {
+                add.child(
+                    row()
+                        .size(px(48. + 2.4 * t))
+                        .m(px(-1.2 * t))
+                        .justify_center()
+                        .rounded(px(12.))
+                        .bg(rgb(0xffdcb5))
+                        .child(icon(PLUS, 24., 0x7a3d06)),
+                )
+                .child(text("New note", 16., 24., p.button).font_weight(FontWeight::BLACK))
+            });
             let new=column().bg(rgba(if dark {0x18181b99} else {0xffffff99})).flex_1().min_w_0().items_center().justify_center().gap(px(12.)).px(px(20.)).h(px(if size<640.{192.}else{288.})).relative().child(ui::rows::dashed_outline(p.rail,6.)).rounded(px(6.))
- .child(paper_card::link("new-note","New note",cx,|t,_,_|t.visit("/pano/new".into())).flex_col().gap(px(12.)).group("new-note").child(row().size(px(48.)).group_hover("new-note",|d|d.size(px(50.)).m(px(-1.))).justify_center().rounded(px(12.)).bg(rgb(0xffdcb5)).child(icon(PLUS,24.,0x7a3d06))).child(text("New note",16.,24.,p.button).font_weight(FontWeight::BLACK)))
+ .child(add)
  .child(text(if n.docs.is_empty(){"Nothing on the Pano yet. Agents post here with the pano tool, or write the first note."}else{"Pick its paper, or press N"},11.,16.5,p.quiet).text_center()).child(palette);
             let empty = !n.docs.is_empty() && shown.is_empty();
             let mut first = Some(new);

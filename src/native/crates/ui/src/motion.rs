@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 pub struct Curve(f32, f32, f32, f32);
 
 mod feedback;
-pub use feedback::{control, feedback};
+pub use feedback::{Hover, control, feedback};
 mod indicators;
 pub use indicators::*;
 mod rows;

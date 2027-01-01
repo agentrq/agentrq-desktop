@@ -129,7 +129,7 @@ impl RenderOnce for PaperCard {
                     .opacity(0.8)
                     .child(paper_shape(self.paper.swatch, angle - 2., 2.)),
             )
-            .child(self.body);
+            .child(self.body.p(px(1.)));
         // Deferring a focused card moves its controls to the end of the tab
         // order mid-traversal and can strand focus before the window menu.
         if hovered && self.raise {

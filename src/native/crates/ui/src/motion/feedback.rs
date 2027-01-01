@@ -10,6 +10,33 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc};
 
+/// For a small control whose contents change size or opacity on hover.
+/// Keep the hit target fixed and reuse the same key while reversing direction.
+#[derive(IntoElement)]
+pub struct Hover<F: FnOnce(f32) -> gpui::Stateful<gpui::Div> + 'static>(pub gpui::ElementId, pub F);
+impl<F: FnOnce(f32) -> gpui::Stateful<gpui::Div> + 'static> RenderOnce for Hover<F> {
+    fn render(self, w: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        w.with_global_id(self.0, |_, w| {
+            let hovered = w.use_keyed_state("hovered", cx, |_, _| false);
+            let amount = super::transition(
+                "opacity-or-scale",
+                f32::from(*hovered.read(cx)),
+                CONTROL,
+                w,
+                cx,
+            );
+            (self.1)(amount).on_hover(move |value, _, cx| {
+                hovered.update(cx, |old, cx| {
+                    if *old != *value {
+                        *old = *value;
+                        cx.notify();
+                    }
+                })
+            })
+        })
+    }
+}
+
 struct Feedback {
     hover: Tween,
     press: Tween,
