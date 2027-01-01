@@ -759,7 +759,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
         .child(text("Two spaces per level. Every item is - agent:name or - event:name, alternating: an event is consumed by agents, and each agent may emit one event.",11.,15.5,o.p.muted).flex_1().min_w_0())
         .child(line().flex_none().child(discard).child(save)))
         .when(!o.error.is_empty() && o.panel.is_empty(), |d|d.child(text(o.error.clone(),12.,18.,0xfb2c36).id("workflow-error").role(Role::Alert).aria_label(o.error.clone())))
-        .child(div().id("workflow-source").border_1().border_color(rgb(if o.p.stage == ui::theme::DARK.stage {o.p.rail} else {o.p.line}))
+        .child(div().id("workflow-source").bg(rgb(o.p.stage)).border_1().border_color(rgb(if o.p.stage == ui::theme::DARK.stage {o.p.rail} else {o.p.line}))
             .in_focus(move |d| d.border_color(rgb(focus))).rounded(px(8.)).py(px(8.)).px(px(12.)).child(field))
 }
 fn dead_ends(data: &Value) -> Vec<String> {

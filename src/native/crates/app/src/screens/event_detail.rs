@@ -1531,11 +1531,11 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             )
                         })
                         .when(!value.is_empty(), |d| {
-                            d.child(o.card().mt(px(12.)).py(px(12.)).child(text(
+                            d.child(o.detail_card().mt(px(12.)).py(px(12.)).child(text(
                                 value.to_owned(),
                                 14.,
                                 20.,
-                                o.p.button,
+                                if o.p.stage == ui::theme::DARK.stage { 0xd4d4d8 } else { 0x364153 },
                             )))
                         }),
                 )

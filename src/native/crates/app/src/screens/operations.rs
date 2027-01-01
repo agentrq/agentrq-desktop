@@ -986,7 +986,9 @@ impl Ops {
         let weak = cx.weak_entity();
         let key = key.into();
         let mut palette = self.p;
-        if key == "Stop" || key == "delete" || key.starts_with("delete-") {
+        if !self.tab.is_empty() && self.tab == key && matches!(self.key, "V006" | "V011" | "V029") {
+            palette.interaction = ui::theme::Interaction::Selected;
+        } else if key == "Stop" || key == "delete" || key.starts_with("delete-") {
             palette.interaction = ui::theme::Interaction::Danger;
         } else if key.starts_with("primary-")
             || (self.key == "V011" && key == "copy")
@@ -1166,6 +1168,14 @@ impl Ops {
             .p(px(16.))
             .gap(px(12.))
             .flex_none()
+    }
+    fn detail_card(&self) -> Div {
+        let dark = self.p.stage == ui::theme::DARK.stage;
+        self.card().bg(rgb(self.p.stage)).border_color(rgb(if dark {
+            self.p.line
+        } else {
+            0xf3f4f6
+        }))
     }
     fn detail_heading(
         &self,

@@ -207,7 +207,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         .child(
             line()
                 .pt(px(4.))
-                .gap(px(8.))
+                .gap_0()
                 .child(
                     o.action("toggle", "", cx, move |o, cx| {
                         save!(
@@ -223,6 +223,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             move |o, _, _| o.data["registration"]["enabled"] = json!(!on)
                         )
                     })
+                    .mr(px(8.))
                     .role(Role::Switch)
                     .debug_selector(|| "hook-switch".to_owned())
                     .aria_label("Receive requests")
@@ -234,24 +235,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                                 .font_weight(FontWeight::BOLD),
                         )
                     })
-                    .child(
-                        line()
-                            .w(px(44.))
-                            .h(px(24.))
-                            .px(px(3.))
-                            .rounded_full()
-                            .bg(rgb(if on { p.accent } else { p.line }))
-                            .border_1()
-                            .border_color(rgb(p.rail))
-                            .when(on, |d| d.justify_end())
-                            .child(div().size(px(16.)).rounded_full().bg(rgb(
-                                if !on && p.stage == ui::theme::DARK.stage {
-                                    0x9f9fa9
-                                } else {
-                                    p.stage
-                                },
-                            ))),
-                    ),
+                    .child(ui::forms::switch_track(on, p)),
                 )
                 .when(module.is_some(), |d| {
                     d.child(
@@ -472,11 +456,6 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     } else {
         token
     };
-    let border = if p.stage == ui::theme::DARK.stage {
-        p.line
-    } else {
-        0xf3f4f6
-    };
     let actions = line()
         .flex_none()
         .child(ui::copy::button("copy", "Copy URL", url.into(), p).form(p))
@@ -506,7 +485,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(actions)
     };
     page = page.child(
-        o.card().border_color(rgb(border)).gap(px(8.))
+        o.detail_card().gap(px(8.))
             .child(ui::rows::tracked("PAYLOAD URL", 11., 1.1, p.quiet, FontWeight::BOLD))
             .child(controls)
             .child(text(if token.is_empty() {
@@ -588,8 +567,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         routes = routes.child(o.note("Nothing routed: requests are logged but fire no event."));
     }
     page.child(
-        o.card()
-            .border_color(rgb(border))
+        o.detail_card()
             .gap(px(16.))
             .when(!o.narrow, |d| d.flex_row())
             .child(inputs)
