@@ -687,6 +687,17 @@ impl Page {
     ) where
         F: Future<Output = client::api::Result<Value>> + Send + 'static,
     {
+        self.execute(true, work, done, cx)
+    }
+    fn execute<F>(
+        &mut self,
+        write: bool,
+        work: impl FnOnce(Api, String) -> F + Send + 'static,
+        done: impl FnOnce(&mut Self, Value, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = client::api::Result<Value>> + Send + 'static,
+    {
         if self.busy {
             return;
         }
@@ -713,6 +724,8 @@ impl Page {
         let account = s(&self.data["user"]["accountId"]).to_owned();
         self.busy = true;
         let route = self.path.clone();
+        let owner = self.desktop.clone();
+        let profile = self.profile.clone();
         cx.spawn(async move |view, cx| {
             let result = cx
                 .background_executor()
@@ -723,6 +736,16 @@ impl Page {
                         .block_on(work(api, account))
                 })
                 .await;
+            if write
+                && route.starts_with('/')
+                && owner
+                    .update(cx, |d, cx| {
+                        d.report_background_save(&profile, &route, &result, cx)
+                    })
+                    .unwrap_or(false)
+            {
+                return;
+            }
             let _ = view.update(cx, |page, cx| {
                 if page.path != route {
                     return;
@@ -837,7 +860,12 @@ impl Page {
             // A read is not an action of the person's: "Saved" stays up while
             // the page it saved loads again.
             let said = self.message.clone();
-            self.run(work, move |page, value, _| page.data[key] = value, cx);
+            self.execute(
+                false,
+                work,
+                move |page, value, _| page.data[key] = value,
+                cx,
+            );
             self.message = said;
         }
         None

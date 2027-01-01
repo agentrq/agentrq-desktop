@@ -292,7 +292,8 @@ fn short_age_boundaries() {
 macro_rules! save {
     ($o:expr,$cx:expr,$request:expr,$done:expr) => {{
         let req = $request;
-        $o.request(
+        $o.execute(
+            true,
             $cx,
             move |api| async move { Ok(json!(req.send(&api).await?)) },
             $done,
@@ -359,6 +360,8 @@ pub(crate) fn page(
         let focus = cx.focus_handle();
         w.focus(&focus, cx);
         let mut page = Ops {
+            profile: profile.to_owned(),
+            route: path.to_owned(),
             token_url: hook_url(handoff, key, &id),
             modal: Default::default(),
             navigation: Default::default(),
@@ -484,6 +487,8 @@ fn one_time_url_belongs_only_to_the_created_registration() {
 }
 
 struct Ops {
+    profile: String,
+    route: String,
     token_url: Option<String>,
     // Collected while rendering a page, mounted outside its scroll area.
     modal: std::cell::RefCell<Option<Div>>,
@@ -595,6 +600,15 @@ impl Ops {
         run: impl FnOnce(Api) -> F + Send + 'static,
         done: impl FnOnce(&mut Self, Value, &mut Cx) + 'static,
     ) {
+        self.execute(false, cx, run, done)
+    }
+    fn execute<F: Future<Output = Result<Value>> + Send + 'static>(
+        &mut self,
+        write: bool,
+        cx: &mut Cx,
+        run: impl FnOnce(Api) -> F + Send + 'static,
+        done: impl FnOnce(&mut Self, Value, &mut Cx) + 'static,
+    ) {
         let quiet = std::mem::take(&mut self.quiet);
         if self.busy {
             return;
@@ -629,8 +643,18 @@ impl Ops {
                 .build()?
                 .block_on(run(api))
         });
+        let receipt = write.then(|| (self.owner.clone(), self.profile.clone(), self.route.clone()));
         cx.spawn(async move |weak, cx| {
             let result = task.await;
+            if let Some((owner, profile, route)) = receipt
+                && owner
+                    .update(cx, |d, cx| {
+                        d.report_background_save(&profile, &route, &result, cx)
+                    })
+                    .unwrap_or(false)
+            {
+                return;
+            }
             let _ = weak.update(cx, |o, cx| {
                 if !o.flight.finish(quiet, started) {
                     return;
@@ -1309,7 +1333,8 @@ impl Ops {
             d.child(
                 text(self.error.clone(), 13., 20., 0xef4444)
                     .id("error")
-                    .role(Role::Alert),
+                    .role(Role::Alert)
+                    .aria_label(self.error.clone()),
             )
         });
         let content = prompt.prompt(

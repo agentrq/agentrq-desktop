@@ -99,7 +99,12 @@ fn answer(p: &mut Page, id: String, accept: bool, cx: &mut Ctx<Page>) {
             if v["gone"] == true {
                 p.mode = "gone".into()
             } else if v["problem"].is_string() {
-                p.data["problem"] = v["problem"].clone();
+                if crate::router::resolve(&p.path).main == "AV003" {
+                    // No organization shares these actions but has no invitation card.
+                    p.error = s(&v["problem"]).to_owned();
+                } else {
+                    p.data["problem"] = v["problem"].clone();
+                }
                 if v["incoming"].is_object() {
                     p.data["incoming"] = v["incoming"].clone();
                     if list(&v["incoming"]["invitations"]).is_empty() {
@@ -222,7 +227,12 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         }
         body = body.child(title(p, "You are invited"));
         if !problem.is_empty() {
-            body = body.child(line(problem, 14., 20., 0xe7000b))
+            body = body.child(
+                line(problem.clone(), 14., 20., 0xe7000b)
+                    .id("answer-error")
+                    .role(gpui::Role::Alert)
+                    .aria_label(problem),
+            )
         }
         let mut rows = col();
         for (index, i) in mine.iter().enumerate() {

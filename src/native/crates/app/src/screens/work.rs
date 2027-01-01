@@ -730,7 +730,7 @@ impl Desktop {
                     None => "Created.".into(),
                 });
             }
-            Err(_) => {}
+            Err(_) => self.toast = Some("Saved.".into()),
         }
     }
 }
@@ -1162,7 +1162,8 @@ mod tests {
                 draft(d);
                 d.toast = None;
                 d.answered_elsewhere("/workspaces/w0/settings", Ok(json!({})));
-                assert!(d.toast.is_none() && kept(d));
+                assert_eq!(d.toast.as_deref(), Some("Saved."));
+                assert!(kept(d));
             })
         });
     }

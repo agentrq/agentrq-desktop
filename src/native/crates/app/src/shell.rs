@@ -641,6 +641,35 @@ impl Desktop {
             self.voice = None;
         }
     }
+    /// A route-local view can disappear while its write is in flight. Report
+    /// the outcome to the same signed-in profile without navigating it back.
+    pub(crate) fn report_background_save(
+        &mut self,
+        profile: &str,
+        route: &str,
+        result: &client::api::Result<serde_json::Value>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.profile != profile || !self.connection.signed || self.path == route {
+            return false;
+        }
+        self.toast = Some(match result {
+            Err(client::api::Error::Network(_) | client::api::Error::Timeout) => {
+                "Connection lost. Check whether your change was saved.".into()
+            }
+            Err(_) => "Not saved. The server refused the change.".into(),
+            Ok(data)
+                if data["error"].is_string()
+                    || data["problem"].is_string()
+                    || data["conflict"] == true =>
+            {
+                "Not saved. Check the form and try again.".into()
+            }
+            Ok(_) => "Saved.".into(),
+        });
+        cx.notify();
+        true
+    }
     pub(crate) fn visit(&mut self, path: String) {
         self.remember_mode();
         self.history.visit(&mut self.path, landing(path));

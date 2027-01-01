@@ -16,6 +16,7 @@ enum State {
     Normal,
     Empty,
     Large,
+    Changed,
     Forbidden,
     Missing,
     Failure,
@@ -75,6 +76,9 @@ impl Data {
                 json!({"workflow":{"id":"created","name":"sweep"}})
             }
             "teams" if req.method == "POST" => json!({"id":"created","name":"sweep"}),
+            "organization-invitations" => {
+                json!({"invitations":[{"id":"invite","invitedByName":"Team","organizationName":"Design","role":"member","email":"u@example.test"}]})
+            }
             "teams/sample/members" => {
                 json!({"members":[{"you":true,"userId":"u","name":"Tester"}]})
             }
@@ -154,6 +158,8 @@ impl Harness {
                 }
                 let (code, message) = match state {
                     Normal | Empty => return data.respond(req, state == Empty),
+                    Changed if req.target.ends_with("/workspaces")=>return reply("200 OK",&[],r#"{"workspaces":[{"id":"w1","name":"Changed remotely"},{"id":"w2","name":"North 2"}]}"#),
+                    Changed=>return data.respond(req,false),
                     Large => return large.respond(req, false),
                     Forbidden => ("403 Forbidden", "Access denied"),
                     Missing => ("404 Not Found", "Not found"),
@@ -216,6 +222,13 @@ impl Harness {
             let mut detail_read = None;
             let update = self.rt.block_on(async {
                 match cmd {
+                    Command::Change(key, change) => {
+                        match actions::submit(api, &key, change).await {
+                            Ok(Some(path)) => Update::Changed(key, path),
+                            Ok(None) => Update::Refresh,
+                            Err(e) => Update::Notice(e.to_string()),
+                        }
+                    }
                     Command::Workspace(serial, id, req) => {
                         Update::Workspace(serial, req.send(api, &id).await)
                     }
@@ -511,7 +524,22 @@ fn route_sweep(cx: &mut TestAppContext) {
 // window's actual tab stops, checking the focused accessibility node.
 fn focus(cx: &mut VisualTestContext, tree: &Value, label: &str) -> bool {
     let count = tree["frame"]["tab_stop_count"].as_u64().unwrap();
+    // Most controls are in paint order. Jump to the likely tab stop first,
+    // verify its name, then walk the remaining stops for nested focus scopes.
+    let chain: Vec<_> = controls(tree)
+        .filter(|a| a["description"] != "Disabled")
+        .collect();
+    let distance = chain.iter().rev().position(|a| a["label"] == label);
     cx.update(|w, cx| {
+        let already = tree["gpui_focus"]
+            .as_str()
+            .is_some_and(|id| tree["nodes"][id]["aria"]["label"] == label);
+        if !already && let Some(jump) = distance {
+            for _ in 0..=jump {
+                w.focus_prev(cx);
+            }
+            w.draw(cx).clear(cx);
+        }
         for _ in 0..=count {
             if let Some(json) = w.debug_a11y_tree_json() {
                 let tree: Value = serde_json::from_str(&json).unwrap();
@@ -528,28 +556,30 @@ fn focus(cx: &mut VisualTestContext, tree: &Value, label: &str) -> bool {
     })
 }
 fn activate(win: &mut VisualTestContext, count: usize) {
+    win.update(|w, cx| press(w, cx, count));
+}
+fn press(w: &mut Window, cx: &mut gpui::App, count: usize) {
     use gpui::InputEvent;
-    win.update(|w, cx| {
-        let key = gpui::Keystroke::parse("enter").unwrap();
-        for _ in 0..count {
-            w.dispatch_event(
-                gpui::KeyDownEvent {
-                    keystroke: key.clone(),
-                    is_held: false,
-                    prefer_character_input: false,
-                }
-                .to_platform_input(),
-                cx,
-            );
-            w.dispatch_event(
-                gpui::KeyUpEvent {
-                    keystroke: key.clone(),
-                }
-                .to_platform_input(),
-                cx,
-            );
-        }
-    });
+
+    let key = gpui::Keystroke::parse("enter").unwrap();
+    for _ in 0..count {
+        w.dispatch_event(
+            gpui::KeyDownEvent {
+                keystroke: key.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            gpui::KeyUpEvent {
+                keystroke: key.clone(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    }
 }
 fn draft(tree: &Value) -> Option<String> {
     controls(tree)
@@ -602,7 +632,9 @@ fn write_sweep(cx: &mut TestAppContext) {
     let h = Harness::new();
     let mut covered = Vec::new();
     let mut missed = std::collections::BTreeSet::new();
-    for path in routes() {
+    let mut departures = 0;
+    let mut cases = routes().map(|p| (p, None)).collect::<Vec<_>>();
+    while let Some((path, leaving)) = cases.pop() {
         h.mode(Normal);
         let (app, win, rx) = h.open(cx, &path, h.board().unwrap());
         let mut tree = h.settle(&app, win, &rx);
@@ -641,10 +673,13 @@ fn write_sweep(cx: &mut TestAppContext) {
             }
         }
         assert!(typed(&tree), "{path} draft not visible {field}");
-        let mut board = h.board().unwrap();
-        board.spaces[0].name = "Changed remotely".into();
+        h.mode(Changed);
+        let board = h.board().unwrap();
+        assert_eq!(board.spaces[0].name, "Changed remotely");
+        h.mode(Normal);
         deliver(&app, win, Update::Board(board));
         deliver(&app, win, Update::Refresh);
+        deliver(&app, win, Update::TeamChanged("sample".into()));
         tree = h.settle(&app, win, &rx);
         assert!(typed(&tree), "{path} draft overwritten");
         let Some(name) = submit(&tree) else {
@@ -653,6 +688,37 @@ fn write_sweep(cx: &mut TestAppContext) {
             win.update(|w, _| w.remove_window());
             continue;
         };
+        if let Some(state) = leaving {
+            assert!(focus(win, &tree, &name));
+            *h.state.lock().unwrap() = (state, true);
+            let start = h.count();
+            win.update(|w, cx| {
+                press(w, cx, 2);
+                app.update(cx, |d, cx| {
+                    d.visit("/tasks/active".into());
+                    cx.notify()
+                });
+                w.draw(cx).clear(cx)
+            });
+            let _ = h.settle(&app, win, &rx);
+            assert_eq!(writes(&h, start).len(), 1, "{path} after departure");
+            win.update(|w, cx| {
+                let d = app.read(cx);
+                assert_eq!(d.path, "/tasks/active", "{path} navigated back");
+                let notice = d.toast.as_deref().unwrap_or_default();
+                assert!(
+                    if state == Normal {
+                        matches!(notice, "Saved." | "Created.")
+                    } else {
+                        notice.starts_with("Not saved")
+                    },
+                    "{path} {state:?} after leaving: {notice}"
+                );
+                w.remove_window();
+            });
+            departures += 1;
+            continue;
+        }
         for state in [Forbidden, Missing, Failure, Offline, Normal] {
             if !focus(win, &tree, &name) {
                 missed.insert(format!("{path}: {name} {state:?}"));
@@ -674,6 +740,7 @@ fn write_sweep(cx: &mut TestAppContext) {
             );
             if state == Normal {
                 covered.push(format!("{path} {name}"));
+                cases.extend([Normal, Forbidden].map(|s| (path.clone(), Some(s))));
                 break;
             }
             assert!(typed(&tree), "{path} {name} lost edit after {state:?}");
@@ -689,5 +756,167 @@ fn write_sweep(cx: &mut TestAppContext) {
         "{} form paths {covered:?}\nControls outside the form pass {missed:?}",
         covered.len()
     );
+    assert_eq!(departures, covered.len() * 2);
     assert!(covered.len() >= 12, "lost a previously reachable form");
+}
+
+// Accessibility roles do not say whether an action sends HTTP. Try mutation
+// verbs, including actions that first mount a confirmation. Use the actual
+// request as the classification, and report actions that never sent.
+fn mutation(a: &Value) -> bool {
+    let label = a["label"].as_str().unwrap_or_default().to_lowercase();
+    let first = label.split_whitespace().next().unwrap_or_default();
+    match a["role"].as_str() {
+        Some("Switch" | "CheckBox") => true,
+        Some("RadioButton") => {
+            label.ends_with('h') && label.starts_with(|c: char| c.is_ascii_digit())
+        }
+        Some("Button") => {
+            matches!(
+                first,
+                "delete"
+                    | "rotate"
+                    | "stop"
+                    | "restart"
+                    | "remove"
+                    | "enable"
+                    | "disable"
+                    | "interrupt"
+                    | "archive"
+                    | "restore"
+                    | "revoke"
+                    | "join"
+                    | "no,"
+                    | "accept"
+                    | "decline"
+            ) || label.starts_with("add machine")
+                || label.starts_with("share with ")
+        }
+        _ => false,
+    }
+}
+fn find_confirmation(tree: &Value) -> Option<String> {
+    if !nodes(tree).any(|a| a["role"] == "Dialog" || a["role"] == "AlertDialog") {
+        return None;
+    }
+    buttons(tree)
+        .filter(|v| {
+            matches!(
+                v.to_lowercase().as_str(),
+                "delete"
+                    | "stop"
+                    | "remove"
+                    | "rotate"
+                    | "confirm"
+                    | "restart"
+                    | "revoke"
+                    | "archive"
+                    | "restore"
+                    | "yes"
+                    | "share"
+            )
+        })
+        .last()
+        .map(str::to_owned)
+}
+#[gpui::test]
+fn button_sweep(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    let mut reached = Vec::new();
+    let mut missed = Vec::new();
+    let mut candidates = std::collections::BTreeSet::new();
+    for path in routes() {
+        let (app, win, rx) = h.open(cx, &path, h.board().unwrap());
+        let tree = h.settle(&app, win, &rx);
+        for a in controls(&tree).filter(|a| mutation(a)) {
+            candidates.insert((
+                path.clone(),
+                a["label"].as_str().unwrap_or_default().to_string(),
+            ));
+        }
+        win.update(|w, _| w.remove_window());
+    }
+    for (path, label) in candidates {
+        h.mode(Normal);
+        let (app, win, rx) = h.open(cx, &path, h.board().unwrap());
+        let mut tree = h.settle(&app, win, &rx);
+        let mut action = label.clone();
+        let mut sent = false;
+        for state in [Forbidden, Missing, Failure, Offline, Normal] {
+            *h.state.lock().unwrap() = (state, true);
+            if !focus(win, &tree, &action) {
+                eprintln!("no focus {path} {action}");
+                break;
+            }
+            let start = h.count();
+            let opens = action == label
+                && ["Delete", "Rotate", "Stop"]
+                    .iter()
+                    .any(|v| label.starts_with(v));
+            activate(win, if opens { 1 } else { 2 });
+            tree = h.settle(&app, win, &rx);
+            if opens {
+                win.update(|w, cx| w.simulate_next_frame(cx));
+                tree = h.settle(&app, win, &rx);
+            }
+            if writes(&h, start).is_empty() {
+                let prompt = nodes(&tree)
+                    .filter(|a| a["role"] == "TextInput")
+                    .filter_map(|a| a["label"].as_str())
+                    .find(|s| s.starts_with("Type ") && s.ends_with(" to confirm."))
+                    .map(str::to_owned);
+                if let Some(prompt) = prompt {
+                    let phrase = prompt
+                        .trim_start_matches("Type ")
+                        .trim_end_matches(" to confirm.");
+                    if focus(win, &tree, &prompt) {
+                        win.simulate_input(phrase);
+                        tree = h.settle(&app, win, &rx);
+                        assert!(
+                            controls(&tree).any(|a| a["label"] == prompt && a["value"] == phrase)
+                        );
+                        if focus(win, &tree, &label) {
+                            activate(win, 2);
+                            tree = h.settle(&app, win, &rx);
+                        }
+                    }
+                } else if let Some(confirm) = find_confirmation(&tree) {
+                    if win.update(|_, cx| app.read(cx).commands.is_some()) {
+                        win.simulate_keystrokes("right");
+                        activate(win, 2);
+                    } else if focus(win, &tree, &confirm) {
+                        action = confirm;
+                        activate(win, 2);
+                    }
+                    tree = h.settle(&app, win, &rx);
+                }
+            }
+            let calls = writes(&h, start);
+            if !sent && calls.is_empty() {
+                break;
+            }
+            sent = true;
+            assert_eq!(calls.len(), 1, "{path} {label} {state:?}");
+            if state != Normal {
+                assert!(
+                    has_message(&tree),
+                    "{path} {label} missing message after {state:?}"
+                );
+                if !buttons(&tree).any(|v| v == action) {
+                    action = label.clone();
+                }
+            } else {
+                reached.push(format!("{path} {label}"));
+            }
+        }
+        if !reached.contains(&format!("{path} {label}")) {
+            missed.push(format!("{path} {label}"));
+        }
+        win.update(|w, _| w.remove_window());
+    }
+    assert!(reached.len() >= 20, "lost button coverage {missed:?}");
+    println!(
+        "{} button paths {reached:?}, unreached candidates {missed:?}",
+        reached.len()
+    );
 }

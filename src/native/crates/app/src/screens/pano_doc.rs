@@ -594,11 +594,16 @@ impl Desktop {
                 self.pages.refresh();
                 if base(&self.path) == key {
                     self.visit(target)
+                } else {
+                    self.toast = Some("Saved.".into());
                 }
             }
             Err(e) => {
                 let (conflict, msg) = classify(&e);
                 a.conflict = conflict;
+                if base(&self.path) != key {
+                    self.toast = Some(format!("Not saved: {msg}"));
+                }
                 a.error = Some(msg)
             }
         }
