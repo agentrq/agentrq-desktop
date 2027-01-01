@@ -108,6 +108,7 @@ impl RenderOnce for Clip {
             loading: false,
             failed: false,
             muted: false,
+            volume: 1.,
             duration: Duration::ZERO,
         });
         entity.update(cx, |a, _| a.clip.p = p);
@@ -136,11 +137,82 @@ struct Audio {
     playing: Option<Playback>,
     duration: Duration,
     muted: bool,
+    volume: f32,
     loading: bool,
     failed: bool,
 }
 fn elapsed(d: Duration) -> String {
     format!("{}:{:02}", d.as_secs() / 60, d.as_secs() % 60)
+}
+/// Where a key takes the volume, a tenth at a time.
+fn volume_key(volume: f32, key: &str) -> Option<f32> {
+    Some(
+        match key {
+            "left" | "down" => volume - 0.1,
+            "right" | "up" => volume + 0.1,
+            "home" => 0.,
+            "end" => 1.,
+            _ => return None,
+        }
+        .clamp(0., 1.),
+    )
+}
+/// A thin bar clicked or dragged along, which says where as a fraction.
+fn slider(
+    id: &'static str,
+    label: &'static str,
+    value: String,
+    fraction: f32,
+    p: Palette,
+    set: impl Fn(f32, &mut App) + 'static,
+) -> Stateful<Div> {
+    let bounds = Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
+    let region = bounds.clone();
+    let set = Rc::new(move |x: Pixels, cx: &mut App| {
+        let b = bounds.get();
+        if b.size.width > px(0.) {
+            set(((x - b.left()) / b.size.width).clamp(0., 1.), cx)
+        }
+    });
+    let drag = set.clone();
+    div()
+        .on_children_prepainted(move |children, _, _| {
+            if let Some(b) = children.first() {
+                region.set(*b)
+            }
+        })
+        .id(id)
+        .h(px(28.))
+        .min_w_0()
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .role(Role::Slider)
+        .aria_label(label)
+        .aria_value(value)
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(ui::rows::focus_ring)
+        .on_mouse_down(MouseButton::Left, move |e, _, cx| set(e.position.x, cx))
+        .on_mouse_move(move |e, _, cx| {
+            if e.pressed_button == Some(MouseButton::Left) {
+                drag(e.position.x, cx)
+            }
+        })
+        .child(
+            div()
+                .w_full()
+                .h(px(4.))
+                .rounded_full()
+                .bg(rgb(p.rail))
+                .child(
+                    div()
+                        .w(relative(fraction))
+                        .h_full()
+                        .rounded_full()
+                        .bg(rgb(p.ink)),
+                ),
+        )
 }
 fn target(duration: Duration, fraction: f32) -> Duration {
     if !fraction.is_finite() {
@@ -191,7 +263,7 @@ impl Audio {
                     a.loading = false;
                     a.failed = playback.is_none();
                     if let Some(ref pb) = playback {
-                        pb.player.set_volume(if a.muted { 0. } else { 1. });
+                        pb.player.set_volume(a.level());
                         a.duration = pb.duration;
                     }
                     a.playing = playback;
@@ -227,6 +299,18 @@ impl Audio {
         })
         .detach();
     }
+    fn level(&self) -> f32 {
+        if self.muted { 0. } else { self.volume }
+    }
+    /// A new volume is heard at once, so it also ends a mute.
+    fn set_volume(&mut self, volume: f32, muted: bool, cx: &mut Context<Self>) {
+        self.volume = volume;
+        self.muted = muted;
+        if let Some(playback) = &self.playing {
+            playback.player.set_volume(self.level())
+        }
+        cx.notify()
+    }
     fn seek(&mut self, pos: Duration, cx: &mut Context<Self>) {
         if let Some(playback) = &self.playing {
             let _ = playback.player.try_seek(pos.min(self.duration));
@@ -245,10 +329,8 @@ impl Render for Audio {
         } else {
             (at.as_secs_f32() / self.duration.as_secs_f32()).min(1.)
         };
-        let bounds = Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
-        let region = bounds.clone();
         let clock = format!("{} / {}", elapsed(at), elapsed(self.duration));
-        let mut bar = row()
+        let bar = row()
             .w_full()
             .min_w_0()
             .gap(px(10.))
@@ -298,28 +380,71 @@ impl Render for Audio {
                 .child(text("Open in attachment preview", 11., 16., p.quiet)),
             );
         }
-        bar=bar.child(div().on_children_prepainted(move |children,_,_|{if let Some(b)=children.first(){region.set(*b)}}).id("position").flex_1().h(px(28.)).min_w_0().flex().items_center()
-            .role(Role::Slider).aria_label("Position").aria_value(clock).focusable().tab_stop(true)
-
-            .on_mouse_down(MouseButton::Left,cx.listener(move|a,e:&MouseDownEvent,_,cx|{
-                let b=bounds.get();
-                if b.size.width>px(0.){a.seek(target(a.duration,(e.position.x-b.left())/b.size.width),cx)}
-            }))
-            .on_key_down(cx.listener(move|a,e:&KeyDownEvent,_,cx|{
-                let pos=match e.keystroke.key.as_str(){
-                    "left"=>at.saturating_sub(Duration::from_secs(5)),
-                    "right"=>at.saturating_add(Duration::from_secs(5)),
-                    "home"=>Duration::ZERO,"end"=>a.duration,_=>return,
-                };
-                a.seek(pos,cx);cx.stop_propagation()
-            }))
-            .child(div().w_full().h(px(4.)).rounded_full().bg(rgb(p.rail)).child(div().w(relative(progress)).h_full().rounded_full().bg(rgb(p.ink)))))
-        .child(button("volume",if self.muted{"Unmute"}else{"Mute"},p,cx.listener(|a,_,_,cx|{
-            a.muted=!a.muted;
-            if let Some(v)=&a.playing{v.player.set_volume(if a.muted{0.}else{1.})}
-            cx.notify()
-        })).size(px(28.)).justify_center().child(icon(if self.muted{r#"<path d="M3 9h4l5-5v16l-5-5H3zM16 9l6 6m0-6l-6 6"/>"#}else{r#"<path d="M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/>"#},16.,p.ink)));
-        bar
+        let seek = cx.weak_entity();
+        let position = slider(
+            "position",
+            "Position",
+            clock,
+            progress,
+            p,
+            move |fraction, cx| {
+                let _ = seek.update(cx, |a, cx| a.seek(target(a.duration, fraction), cx));
+            },
+        )
+        .flex_1()
+        .on_key_down(cx.listener(move |a, e: &KeyDownEvent, _, cx| {
+            let pos = match e.keystroke.key.as_str() {
+                "left" => at.saturating_sub(Duration::from_secs(5)),
+                "right" => at.saturating_add(Duration::from_secs(5)),
+                "home" => Duration::ZERO,
+                "end" => a.duration,
+                _ => return,
+            };
+            a.seek(pos, cx);
+            cx.stop_propagation()
+        }));
+        let level = self.level();
+        let volume = cx.weak_entity();
+        let volume = slider(
+            "level",
+            "Volume",
+            format!("{}%", (level * 100.).round()),
+            level,
+            p,
+            move |fraction, cx| {
+                let _ = volume.update(cx, |a, cx| a.set_volume(fraction, false, cx));
+            },
+        )
+        .w(px(48.))
+        .flex_none()
+        .on_key_down(cx.listener(|a, e: &KeyDownEvent, _, cx| {
+            let Some(volume) = volume_key(a.level(), &e.keystroke.key) else {
+                return;
+            };
+            a.set_volume(volume, false, cx);
+            cx.stop_propagation()
+        }));
+        bar.child(position)
+            .child(
+                button(
+                    "volume",
+                    if self.muted { "Unmute" } else { "Mute" },
+                    p,
+                    cx.listener(|a, _, _, cx| a.set_volume(a.volume, !a.muted, cx)),
+                )
+                .size(px(28.))
+                .justify_center()
+                .child(icon(
+                    if self.muted {
+                        r#"<path d="M3 9h4l5-5v16l-5-5H3zM16 9l6 6m0-6l-6 6"/>"#
+                    } else {
+                        r#"<path d="M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/>"#
+                    },
+                    16.,
+                    p.ink,
+                )),
+            )
+            .child(volume)
     }
 }
 #[std::prelude::v1::test]
@@ -331,4 +456,9 @@ fn playing_time_and_invalid_attachments() {
     assert_eq!(target(minute, 1.25), minute);
     assert_eq!(target(minute, f32::NAN), Duration::ZERO);
     assert!(start(b"not audio".to_vec()).is_none());
+    assert_eq!(volume_key(0.5, "left"), Some(0.4));
+    assert_eq!(volume_key(0.95, "up"), Some(1.));
+    assert_eq!(volume_key(0.5, "home"), Some(0.));
+    assert_eq!(volume_key(0.5, "end"), Some(1.));
+    assert_eq!(volume_key(0.5, "a"), None);
 }
