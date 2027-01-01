@@ -934,7 +934,11 @@ fn button_sweep(cx: &mut TestAppContext) {
         win.update(|w, _| w.remove_window());
     }
     for (path, label) in candidates {
+        // Separate terminal workers from windows opened by previous cases.
+        let isolated = (label == "Stop this session").then(Harness::new);
+        let h = isolated.as_ref().unwrap_or(&h);
         h.mode(Normal);
+        let opened_at = h.count();
         let (app, win, rx) = h.open(cx, &path, h.board().unwrap());
         let mut tree = h.settle(&app, win, &rx);
         let mut action = label.clone();
@@ -956,7 +960,7 @@ fn button_sweep(cx: &mut TestAppContext) {
                 win.update(|w, cx| w.simulate_next_frame(cx));
                 tree = h.settle(&app, win, &rx);
             }
-            if writes(&h, start).is_empty() {
+            if writes(h, start).is_empty() {
                 let prompt = nodes(&tree)
                     .filter(|a| a["role"] == "TextInput")
                     .filter_map(|a| a["label"].as_str())
@@ -991,7 +995,7 @@ fn button_sweep(cx: &mut TestAppContext) {
                     tree = h.settle(&app, win, &rx);
                 }
             }
-            let calls = writes(&h, start);
+            let calls = writes(h, start);
             if !sent && calls.is_empty() {
                 break;
             }
@@ -1007,8 +1011,10 @@ fn button_sweep(cx: &mut TestAppContext) {
             );
             if label == "Stop this session" {
                 assert_eq!(calls[0].method, "DELETE");
+                assert_eq!(calls[0].target, "/api/v1/sessions/w1");
             } else if label == "Restart this session" {
-                assert!(calls[0].target.ends_with("/restart"));
+                assert_eq!(calls[0].method, "POST");
+                assert_eq!(calls[0].target, "/api/v1/sessions/w1/restart");
                 if state == Normal {
                     assert_eq!(
                         win.update(|_, cx| app.read(cx).path.clone()),
@@ -1026,6 +1032,37 @@ fn button_sweep(cx: &mut TestAppContext) {
                 }
             } else {
                 reached.push(format!("{path} {label}"));
+            }
+        }
+        if label == "Stop this session" {
+            // The real terminal thread asks for a ticket after its first receive
+            // timeout, independently of GPUI's clock. Keep the session mounted
+            // until both kinds of request are recorded, even on fast runners.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let requests = h.server.seen.lock().unwrap()[opened_at..].to_vec();
+                let mut stops = 0;
+                let mut tickets = 0;
+                for req in requests {
+                    match (req.method.as_str(), req.target.as_str()) {
+                        ("GET" | "HEAD", _) => (),
+                        ("DELETE", "/api/v1/sessions/w1") => stops += 1,
+                        ("POST", "/api/v1/sessions/w1/terminal/ticket") => tickets += 1,
+                        pair => panic!("unexpected session request {pair:?}"),
+                    }
+                }
+                assert_eq!(stops, 5, "one Stop for each outcome");
+                if tickets > 0 {
+                    println!(
+                        "Stop request trace: {stops} DELETEs, {tickets} background ticket POSTs"
+                    );
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "terminal never asked for a ticket"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
         if !reached.contains(&format!("{path} {label}")) {
