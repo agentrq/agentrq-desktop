@@ -1641,7 +1641,13 @@ impl Render for TargetPicker {
                         label,
                         14.,
                         20.,
-                        if selected.is_some() { p.ink } else { p.muted },
+                        if selected.is_some() {
+                            p.ink
+                        } else if p.stage == ui::theme::DARK.stage {
+                            0x52525c
+                        } else {
+                            0x99a1af
+                        },
                     )
                     .flex_1()
                     .min_w_0()
@@ -1722,7 +1728,7 @@ impl Render for TargetPicker {
                     ui::rows::tracked(
                         &item.group.to_uppercase(),
                         10.,
-                        1.,
+                        0.5,
                         p.muted,
                         FontWeight::BOLD,
                     )
@@ -1756,7 +1762,13 @@ impl Render for TargetPicker {
                         cx.notify()
                     }
                 }))
-                .when(self.picker.active == Some(pos), |d| d.bg(rgb(p.hover)))
+                .when(self.picker.active == Some(pos), |d| {
+                    d.bg(rgb(if p.stage == ui::theme::DARK.stage {
+                        0x27272a
+                    } else {
+                        0xf3f4f6
+                    }))
+                })
                 .child(div().size(px(14.)).flex_none().when(checked, |d| {
                     d.child(icon(
                         r#"<path stroke-width="2.5" d="M5 13l4 4L19 7"/>"#,

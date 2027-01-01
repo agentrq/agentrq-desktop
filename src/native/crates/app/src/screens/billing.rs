@@ -2120,9 +2120,20 @@ pub(super) fn panel(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 .bg(rgb(if p.dark { 0x202023 } else { 0xf9fafb }))
                 .child(info)
                 .child(
-                    p.action(Action::Secondary, false, "Answer", cx, |p, _, cx| {
-                        p.go("/organization-invitation?list=1", cx)
-                    }),
+                    Action::Secondary
+                        .render(
+                            "answer-invitations",
+                            "Answer",
+                            p.p,
+                            p.busy,
+                            cx.listener(|p, _, _, cx| {
+                                if !p.busy {
+                                    p.go("/organization-invitation?list=1", cx);
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .when(p.tight, |d| d.w_full()),
                 ),
         )
     }
