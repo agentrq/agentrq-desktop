@@ -97,6 +97,7 @@ impl Desktop {
                 cx.new(|cx| {
                     let mut field = Editor::secret("Root access token", p, cx);
                     field.placeholder = Some("Paste access token...");
+                    field.centered = true;
                     field.inline = Some(ui::editor::Inline {
                         size: 16.,
                         weight: FontWeight::NORMAL,
@@ -368,6 +369,11 @@ impl Desktop {
             if let Some(notice) = sign_in_notice(&config, any) {
                 form = form.child(
                     text(notice, 14., 20., p.quiet)
+                        .p(px(16.))
+                        .border_1()
+                        .border_color(rgb(if dark { p.rail } else { p.line }))
+                        .rounded(px(16.))
+                        .text_center()
                         .id("provider-notice")
                         .role(Role::Alert),
                 )

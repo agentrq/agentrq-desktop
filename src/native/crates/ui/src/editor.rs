@@ -79,6 +79,8 @@ pub struct Editor {
     pub placeholder: Option<&'static str>,
     pub disabled: bool,
     pub masked: bool,
+    /// Align the field contents, caret, selection and hit testing together.
+    pub centered: bool,
     pub numeric: bool,
     /// Optional transformation of inserted text before it enters undo history.
     pub input_filter: Option<fn(&str) -> String>,
@@ -129,6 +131,7 @@ impl Editor {
             inline: None,
             disabled: false,
             masked: false,
+            centered: false,
             numeric: false,
             input_filter: None,
             grow_to: None,
@@ -771,10 +774,16 @@ impl Render for Editor {
                 .max(caret.y + px(line_height) - height);
         }
         self.scroll.y = self.scroll.y.clamp(px(0.), (total - height).max(px(0.)));
-        self.scroll.x = if multi || !focus || self.rows[0].line.width < width {
+        self.scroll.x = if self.centered && !multi && self.rows[0].line.width < width {
+            (self.rows[0].line.width - width) / 2.
+        } else if multi || !focus || self.rows[0].line.width < width {
             px(0.)
         } else {
-            self.scroll.x.min(caret.x).max(caret.x + px(1.) - width)
+            self.scroll
+                .x
+                .max(px(0.))
+                .min(caret.x)
+                .max(caret.x + px(1.) - width)
         };
         self.autoscroll(w, cx);
         let view = cx.entity();
@@ -888,7 +897,9 @@ impl Render for Editor {
                             hint,
                             self.inline.map_or(14., |v| v.size),
                             line_height,
-                            if self.toolbar {
+                            if self.centered {
+                                0x6a7282
+                            } else if self.toolbar {
                                 if p.stage == DARK.stage {
                                     0x71717b
                                 } else {
@@ -900,6 +911,7 @@ impl Render for Editor {
                                 p.muted
                             },
                         )
+                        .when(self.centered, |d| d.text_center())
                         .absolute()
                         .inset_0(),
                     )
@@ -1276,4 +1288,32 @@ fn composer_sends_only_with_the_command_key(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-enter");
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(*sent.borrow(), ["first\n\n", "first\n\n"]);
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn centered_secret_uses_the_same_origin_for_hits_and_caret(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|w, cx| {
+        let mut field = Editor::secret("Token", crate::theme::LIGHT, cx);
+        field.centered = true;
+        field.set_value("éa", cx);
+        w.focus(&field.handle, cx);
+        field
+    });
+    cx.simulate_resize(size(px(320.), px(64.)));
+    for _ in 0..2 {
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    cx.update(|w, app| {
+        view.update(app, |v, cx| {
+            let left = v.bounds_for_range(0..0, v.bounds, w, cx).unwrap().left();
+            let right = v.bounds_for_range(2..2, v.bounds, w, cx).unwrap().left();
+            assert!(((left + right) / 2. - v.bounds.center().x).abs() < px(1.));
+            assert_eq!(v.hit(point(left, v.bounds.top())), 0);
+            assert_eq!(v.hit(point(right, v.bounds.top())), 3);
+            v.set_value(&"x".repeat(100), cx);
+        })
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.update(|_, app| assert!(view.read(app).scroll.x >= px(0.)));
 }

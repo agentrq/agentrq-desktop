@@ -361,7 +361,13 @@ impl Page {
             return self.help("The admin of this server has switched this export off. Ask them if you need your data.");
         }
         let team = team.map(str::to_string);
-        self.button(
+        self.action(
+            if team.is_some() {
+                ui::forms::Action::Primary
+            } else {
+                ui::forms::Action::Export
+            },
+            false,
             if team.is_some() {
                 "Export the team"
             } else {
@@ -803,7 +809,7 @@ impl Page {
                     }))
                 });
         }
-        body.child(self.action(
+        let action = self.action(
             ui::forms::Action::Import,
             self.busy || matches!(status, "running" | "queued"),
             if self.busy {
@@ -855,7 +861,17 @@ impl Page {
                 })
                 .detach()
             },
-        ))
+        );
+        if !team && !self.tight {
+            gpui::div()
+                .flex()
+                .items_center()
+                .gap(px(24.))
+                .child(body.flex_1().min_w_0().gap(px(8.)))
+                .child(action)
+        } else {
+            body.child(action.when(!team, |d| d.justify_end()))
+        }
     }
 }
 #[test]

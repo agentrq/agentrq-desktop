@@ -5,7 +5,8 @@
 //! V005 · Account-wide preferences and server-provided settings tabs.
 use super::{account::*, account_delete, account_notifications, account_organization, billing};
 use crate::shell::AccountClock;
-use gpui::{FontWeight, rgb};
+use gpui::{FontWeight, HighlightStyle, StyledText, div, rgb};
+use ui::typography::Style;
 const ORG: &str = "addon-authn-organization";
 const BILLING: &str = "addon-stripe-billing";
 fn tabs(user: &Value, connections: bool, member: bool) -> Vec<(&'static str, &'static str)> {
@@ -387,45 +388,110 @@ fn connections(p: &Page, cx: &Ctx<Page>) -> View {
 }
 fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let user = &p.data["user"];
-    let mut b = col().gap(px(12.));
-    for (label, val) in [
-        ("Name", &user["name"]),
-        ("Email", &user["email"]),
-        ("Region", &user["region"]["name"]),
-    ] {
-        if let Some(value) = val.as_str() {
-            b = b.child(p.heading(label)).child(
-                line(value.to_owned(), 14., 20., p.p.ink)
-                    .id(label)
-                    .when(label == "Region", |d| {
-                        d.tooltip(ui::tooltip::title(value.to_owned()))
-                    })
-                    .p(px(10.))
-                    .bg(rgb(p.p.hover))
-                    .rounded(px(8.)),
+    let field = |label: &'static str, value: &Value| {
+        let value = s(value).to_owned();
+        col()
+            .gap(px(8.))
+            .min_w_0()
+            .when(!p.small, |d| d.flex_1())
+            .child(Style::Label.text(label, p.p))
+            .child(
+                line(
+                    value.clone(),
+                    14.,
+                    20.,
+                    if p.dark { 0xf4f4f5 } else { p.p.ink },
+                )
+                .id(label)
+                .tooltip(ui::tooltip::title(value))
+                .border_1()
+                .border_color(rgb(p.p.rail))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .truncate()
+                .bg(rgb(if p.dark { 0x09090b } else { p.p.hover })),
             )
-        }
-    }
+    };
+    let grid = || div().flex().gap(px(24.)).when(p.small, |d| d.flex_col());
+    let mut identity = col()
+        .gap(px(16.))
+        .child(
+            grid()
+                .child(field("Name", &user["name"]))
+                .child(field("Email", &user["email"])),
+        )
+        .child(Style::Help.text("As your sign-in provider gives them.", p.p));
     if user["region"].is_object() {
-        b = b.child(p.help(
-            "Your account and its data stay in this region. They can't be moved to another.",
-        ));
+        identity=identity.child(grid().mt(px(16.)).child(field("Region",&user["region"]["name"])
+            .child(Style::Help.text("Your account and its data stay in this region. They can't be moved to another.",p.p)))
+            .when(!p.small,|d|d.child(div().flex_1())));
     }
-    b=b.child(p.help("As your sign-in provider gives them.")).child(p.heading("Your Data"))
- .child(p.help("A gzipped JSON file of your account's settings, presets, workspaces (archived ones too), memories, Pano docs, skills, events with their triggers and workflows, and every task with its conversation."));
-    if let Some(name) = user["organizationName"].as_str() {
-        b = b.child(p.help(format!(
+    let mut description=col().gap(px(12.)).min_w_0().when(!p.tight,|d|d.flex_1())
+        .child(p.help("A gzipped JSON file of your account's settings, presets, workspaces (archived ones too), memories, Pano docs, skills, events with their triggers and workflows, and every task with its conversation."));
+    if let Some(name) = user["organizationName"].as_str().filter(|s| !s.is_empty()) {
+        let words = StyledText::new(format!(
             "It is of {name}, the organization you are working in."
-        )))
+        ))
+        .with_highlights([(
+            9..9 + name.len(),
+            HighlightStyle {
+                font_weight: Some(FontWeight::BOLD),
+                ..Default::default()
+            },
+        )]);
+        description = description.child(
+            div()
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(rgb(p.p.ink))
+                .child(words),
+        );
     }
-    b = b.child(p.export(None, cx));
+    let export_off = list(&user["exportsOff"]).iter().any(|v| v == "account");
+    let export = div()
+        .flex()
+        .when_else(
+            p.tight || export_off,
+            |d| d.flex_col().gap(px(12.)),
+            |d| d.items_center().gap(px(24.)),
+        )
+        .child(description)
+        .child(
+            p.export(None, cx)
+                .when(p.tight && !export_off, |d| d.justify_end()),
+        );
     let open = p.checked("left-behind", false);
-    b = b.child(p.toggle(
-        "left-behind",
-        "What does not come along, and what to do about it",
-        open,
-        cx,
-    ));
+    let label = "What does not come along, and what to do about it";
+    let disclosure = ui::rows::pressable("left-behind", label, p.p)
+        .aria_expanded(open)
+        .child(
+            line(
+                format!("{}  {label}", if open { "▼" } else { "▶" }),
+                12.,
+                16.,
+                if p.dark { 0xd4d4d8 } else { 0x4a5565 },
+            )
+            .font_weight(FontWeight::SEMIBOLD),
+        )
+        .on_click(cx.listener(move |p, _, _, cx| {
+            p.choices.insert("left-behind".into(), (!open).to_string());
+            cx.notify()
+        }));
+    let mut b = col()
+        .gap(px(12.))
+        .border_t_1()
+        .border_color(rgb(if p.dark { 0x202023 } else { 0xf3f4f6 }))
+        .pt(px(24.))
+        .child(ui::rows::tracked(
+            "YOUR DATA",
+            10.,
+            1.,
+            p.p.muted,
+            FontWeight::BOLD,
+        ))
+        .child(export)
+        .child(disclosure);
     if open {
         for (title, body) in [
             (
@@ -447,7 +513,7 @@ fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     if user["closed"].is_null() {
         b = b.child(p.import(false, cx))
     }
-    b
+    col().gap(px(32.)).child(identity).child(b)
 }
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let user = p.data["user"].clone();
