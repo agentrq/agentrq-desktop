@@ -137,6 +137,7 @@ fn supervisor_is_ensured_once_per_visit_even_if_a_fork_has_that_name() {
 #[derive(Default)]
 pub(super) struct Notes {
     supervisor_attempt: Option<u64>,
+    deleting: HashSet<String>,
     pub docs: Vec<Doc>,
     pub loaded: bool,
     pub loading: bool,
@@ -672,20 +673,20 @@ pub(super) fn layout(
 impl Desktop {
     pub(super) fn delete_note(&mut self, doc: Doc, p: Palette, w: &mut Window, cx: &mut Cx) {
         let id = doc.id.unwrap_or_default();
-        self.choose(
-            &format!(
-                "Delete “{}” with all its files and comments?",
+        if self.pages.notes.deleting.contains(&id) {
+            return;
+        }
+        self.ask(
+            "Delete Doc",
+            format!(
+                "Delete '{}' with its files and comments? Every workspace loses it. This cannot be undone.",
                 doc.title.unwrap_or_default()
             ),
-            vec!["Cancel".into(), "Delete".into()],
-            None,
+            "Delete",
             p,
             w,
             cx,
-            move |t, i, _, cx| {
-                if i != 1 {
-                    return;
-                }
+            move |t, cx| {
                 let id = id.clone();
                 let clear = |t: &mut Desktop, id: &str| {
                     t.pages
@@ -703,14 +704,23 @@ impl Desktop {
                     clear(t, &id);
                     return;
                 }
+                if !t.pages.notes.deleting.insert(id.clone()) {
+                    return;
+                }
                 let req = r::delete_pano_id(&id);
                 run(
                     t.profile.clone(),
                     cx,
                     move |api| async move { req.send(&api).await },
-                    move |t, res, _| match res {
-                        Ok(_) => clear(t, &id),
-                        Err(e) => t.toast = Some(failure(&e)),
+                    move |t, res, _| {
+                        t.pages.notes.deleting.remove(&id);
+                        match res {
+                            Ok(_) => {
+                                clear(t, &id);
+                                t.toast = Some("Doc deleted".into());
+                            }
+                            Err(e) => t.toast = Some(failure(&e)),
+                        }
                     },
                 )
             },

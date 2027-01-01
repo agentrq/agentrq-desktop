@@ -2724,3 +2724,82 @@ fn related_task_labels() {
         assert_eq!(related_status(status), label)
     }
 }
+
+#[tokio::test]
+async fn personal_note_round_trip_and_refusals() {
+    use crate::shell::actions::test_server::{TestServer, reply};
+    let server = TestServer::start(|req| {
+        let (status, body) = match (req.method.as_str(), req.target.as_str()) {
+            ("GET", "/api/v1/pano") => ("200 OK", r#"{"docs":[{"id":"d"}]}"#),
+            ("POST", "/api/v1/pano") | ("GET", "/api/v1/pano/d") => (
+                "200 OK",
+                r#"{"doc":{"id":"d","title":"Plan","markdown":"- [ ] Review","version":7}}"#,
+            ),
+            ("PUT", "/api/v1/pano/d") => {
+                let data: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+                if data["version"] == 7 && data["markdown"] == "- [x] Review" {
+                    ("200 OK", r#"{"doc":{"id":"d","version":8}}"#)
+                } else {
+                    ("409 Conflict", "{}")
+                }
+            }
+            ("POST", "/api/v1/pano/d/comments") => ("200 OK", r#"{"comment":{"body":"Ready"}}"#),
+            ("GET", "/api/v1/pano/d/files/f") => ("200 OK", "contents"),
+            ("GET", "/api/v1/pano/d/shares") => ("200 OK", r#"{"shares":[{"teamId":"t"}]}"#),
+            ("PUT", "/api/v1/pano/d/shares/t") => ("200 OK", r#"{"teamId":"t"}"#),
+            ("DELETE", "/api/v1/pano/d/shares/t?version=4") => ("200 OK", "{}"),
+            ("DELETE", "/api/v1/pano/d") => ("204 No Content", ""),
+            _ => ("403 Forbidden", r#"{"error":{"message":"Access denied"}}"#),
+        };
+        reply(status, &[], body)
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap();
+    let draft = r::SavePanoDocRequest {
+        title: Some("Plan".into()),
+        markdown: Some("- [ ] Review".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        save(&api, "new", draft).await.unwrap().id.as_deref(),
+        Some("d")
+    );
+    let list = r::get_pano().send(&api).await.unwrap().docs.unwrap();
+    let id = list[0].id.as_deref().unwrap();
+    let d = read(&api, id).await.unwrap();
+    let item = items(d.markdown.as_deref().unwrap()).remove(0);
+    apply_item(&api, id, d.clone(), item, ItemEdit::Toggle, None, true)
+        .await
+        .unwrap();
+    assert!(classify(&save(&api, id, body(&d)).await.unwrap_err()).0);
+    comment(&api, id, "Ready".into()).await.unwrap();
+    assert_eq!(
+        r::get_pano_id_files_file_id(id, "f")
+            .send(&api)
+            .await
+            .unwrap(),
+        b"contents"
+    );
+    share(&api, id, "t", 3, false).await.unwrap();
+    let shares = r::get_pano_id_shares(id)
+        .send(&api)
+        .await
+        .unwrap()
+        .shares
+        .unwrap();
+    assert_eq!(shares[0].team_id.as_deref(), Some("t"));
+    share(&api, id, "t", 4, true).await.unwrap();
+    for err in [
+        comment(&api, "private", "Draft".into()).await.unwrap_err(),
+        r::delete_pano_id("private").send(&api).await.unwrap_err(),
+    ] {
+        assert_eq!(failure(&err), "Access denied");
+    }
+    r::delete_pano_id(id).send(&api).await.unwrap();
+    let seen = server.requests();
+    assert_eq!(seen.len(), 14);
+    let payload = |i: usize| serde_json::from_slice::<serde_json::Value>(&seen[i].body).unwrap();
+    assert_eq!(payload(0)["title"], "Plan");
+    assert_eq!(payload(6)["body"], "Ready");
+    assert_eq!(payload(8)["version"], 3);
+}
