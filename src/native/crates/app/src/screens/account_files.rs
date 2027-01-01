@@ -687,30 +687,31 @@ impl Page {
                     }))
                 }
             }
-            return body.child(
-                row()
-                    .child(self.button("Cancel", cx, |p, _, _| {
-                        if p.busy {
-                            return;
-                        }
-                        p.choices
-                            .retain(|k, _| !k.starts_with("text-") && k != "texts");
-                        p.upload_bytes = None;
-                        p.data.as_object_mut().unwrap().remove("import");
-                    }))
-                    .child(self.action(
-                        ui::forms::Action::Primary,
-                        self.busy,
-                        if self.busy { "Starting…" } else { "Import" },
-                        cx,
-                        move |p, _, cx| {
-                            // A checked archive with no agent work has an empty approval.
-                            if p.busy {
-                                return;
-                            }
-                            p.upload(team, bytes.clone(), Some(approval.clone()), cx)
-                        },
-                    )),
+            return ui::confirmation::Confirmation::new(
+                ui::confirmation::Variant::Neutral,
+                if team { "Import a team" } else { "Import data" },
+                self.p,
+                self.tight,
+            )
+            .prompt(
+                body,
+                if self.busy { "Starting…" } else { "Import" },
+                self.busy,
+                cx,
+                |p, _| {
+                    if p.busy {
+                        return;
+                    }
+                    p.choices
+                        .retain(|k, _| !k.starts_with("text-") && k != "texts");
+                    p.upload_bytes = None;
+                    p.data.as_object_mut().unwrap().remove("import");
+                },
+                move |p, cx| {
+                    if !p.busy {
+                        p.upload(team, bytes.clone(), Some(approval.clone()), cx)
+                    }
+                },
             );
         }
 

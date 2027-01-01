@@ -682,34 +682,19 @@ impl Desktop {
             format!("Merge into {}", m.parent_name)
         };
         let color = if self.dark { 0xd4d4d8 } else { 0x364153 };
-        let line = if self.dark { p.line } else { 0xf3f4f6 };
         let mark = if fork {
             icons::FORK.to_owned()
         } else {
             format!(r#"<g transform="rotate(180 12 12)">{}</g>"#, icons::FORK)
         };
-        let leading = row()
-            .size(px(40.))
-            .flex_none()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(rgb(if self.dark { p.rail } else { line }))
-            .bg(rgb(p.hover))
-            .justify_center()
-            .child(icon(&mark, 20., color));
-        let mut body = column()
-            .flex_1()
-            .min_w_0()
-            .when(narrow, |d| d.flex_none().w_full())
-            .child(
-                text(title.clone(), 20., 32., p.ink)
-                    .font_weight(FontWeight::BOLD)
-                    .pr(px(24.)),
-            )
-            .text_size(px(14.))
-            .line_height(px(22.75))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(p.quiet));
+        let prompt = ui::confirmation::Confirmation::new(
+            ui::confirmation::Variant::Neutral,
+            title.clone(),
+            p,
+            narrow,
+        )
+        .icon(icon(&mark, 20., color));
+        let mut body = column().min_w_0();
         let mut disabled = m.busy || m.loading;
         if let Some(field) = &m.field {
             disabled |= sidebar::sidebar_name(field.read(cx).value()).is_empty();
@@ -720,16 +705,14 @@ impl Desktop {
             );
             body = body
                 .child(
-                    div()
-                        .mt(px(8.))
-                        .child(gpui::StyledText::new(message).with_highlights([(
-                            intro.len()..intro.len() + m.name.len(),
-                            gpui::HighlightStyle {
-                                font_weight: Some(FontWeight::SEMIBOLD),
-                                color: Some(rgb(p.accent).into()),
-                                ..Default::default()
-                            },
-                        )])),
+                    div().child(gpui::StyledText::new(message).with_highlights([(
+                        intro.len()..intro.len() + m.name.len(),
+                        gpui::HighlightStyle {
+                            font_weight: Some(FontWeight::SEMIBOLD),
+                            color: Some(rgb(p.accent).into()),
+                            ..Default::default()
+                        },
+                    )])),
                 )
                 .child(
                     text("Name", 12., 16., p.button)
@@ -739,7 +722,7 @@ impl Desktop {
                 )
                 .child(field.clone());
         } else {
-            body = body.child(div().mt(px(8.)).child(m.message()));
+            body = body.child(m.message());
             if !m.directory.is_empty() {
                 let label = "Delete the fork's folder on the machine";
                 body = body.child(
@@ -784,17 +767,8 @@ impl Desktop {
             (false, false) => "Merge",
             (false, true) => "Merging…",
         };
-        let footer = row()
-            .justify_end()
-            .gap(px(12.))
-            .px(px(20.))
-            .py(px(12.))
-            .border_t_1()
-            .border_color(rgb(line))
-            .bg(rgba(if self.dark { 0x09090b66 } else { 0xf9fafb99 }))
-            .when(narrow, |d| {
-                d.flex_col_reverse().items_stretch().gap(px(8.)).px(px(16.))
-            })
+        let footer = prompt
+            .footer()
             .child(Button::Cancel.render(
                 "cancel-workspace",
                 "Cancel",
@@ -834,31 +808,14 @@ impl Desktop {
                 t.popup = None;
                 cx.notify()
             }))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(16.))
-                    .p(px(32.))
-                    .pb(px(28.))
-                    .flex_none()
-                    .when(narrow, |d| d.flex_col().px(px(24.)).pt(px(28.)).pb(px(24.)))
-                    .child(leading)
-                    .child(body),
-            )
-            .child(footer.flex_none())
-            .child(
-                button("close-workspace", "Close", p, cx, |t, _, _| t.popup = None)
-                    .absolute()
-                    .top(px(if narrow { 30. } else { 34. }))
-                    .right(px(if narrow { 16. } else { 20. }))
-                    .p(px(6.))
-                    .child(icon(
-                        r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#,
-                        16.,
-                        p.muted,
-                    )),
-            );
+            .child(prompt.render(
+                body,
+                footer,
+                cx.listener(|t, _, _, cx| {
+                    t.popup = None;
+                    cx.notify()
+                }),
+            ));
         column()
             .absolute()
             .inset_0()

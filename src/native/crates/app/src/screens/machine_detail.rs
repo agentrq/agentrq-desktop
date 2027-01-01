@@ -2723,7 +2723,13 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
         } else {
             machines::offline_label(&machine)
         };
-        let mut card=o.card().border_color(rgb(0xf59e0b)).child("Confirm this machine").child(o.note("Somebody left this account. New work and terminals are paused until you say this machine is yours. Agents that are already running may go on; you can stop them. Do not confirm it if you do not recognise where it connects from. If somebody else could have copied this machine's login, delete the machine and add it again."));
+        let prompt = ui::confirmation::Confirmation::new(
+            ui::confirmation::Variant::Warning,
+            "Confirm this machine",
+            o.p,
+            o.narrow,
+        );
+        let mut card=col().gap(px(8.)).child(o.note("Somebody left this account. New work and terminals are paused until you say this machine is yours. Agents that are already running may go on; you can stop them. Do not confirm it if you do not recognise where it connects from. If somebody else could have copied this machine's login, delete the machine and add it again."));
         if machine["tokenNotKept"] == true {
             card=card.child(o.note("It could not save its new login. Free disk space there, or let agentrqd write to its folder, then try again.").text_color(rgb(0xef4444)))
         }
@@ -2731,40 +2737,44 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
             card=card.child(o.note("This agentrqd is too old to get a new login. Confirm it, then update it now, or it asks again.").text_color(rgb(0xef4444)))
         }
         let seen = s(&machine["connectedFrom"]).to_owned();
-        page = page.child(
-            card.child(format!("{title} · connects from {addr} · {state}"))
-                .child(
-                    o.primary(
-                        if machine["tokenNotKept"] == true {
-                            "Try again"
+        let body = card.child(format!("{title} · connects from {addr} · {state}"));
+        let footer = prompt.footer().child(
+            o.primary(
+                if machine["tokenNotKept"] == true {
+                    "Try again"
+                } else {
+                    "It is mine"
+                },
+                cx,
+                move |o, cx| {
+                    if !online {
+                        return;
+                    }
+                    let req = MachineConfirmation {
+                        connected_from: Some(seen.clone()),
+                        ..Default::default()
+                    };
+                    save!(o, cx, post_machines_id_confirm(&o.id, &req), |o, d, cx| {
+                        let message = if o.data["machine"]["needsUpdate"] == true {
+                            "Confirmed. Now update agentrqd there"
                         } else {
-                            "It is mine"
-                        },
-                        cx,
-                        move |o, cx| {
-                            if !online {
-                                return;
-                            }
-                            let req = MachineConfirmation {
-                                connected_from: Some(seen.clone()),
-                                ..Default::default()
-                            };
-                            save!(o, cx, post_machines_id_confirm(&o.id, &req), |o, d, cx| {
-                                let message = if o.data["machine"]["needsUpdate"] == true {
-                                    "Confirmed. Now update agentrqd there"
-                                } else {
-                                    "Confirmed. The new login comes with its next connection"
-                                };
-                                let _ = o.owner.update(cx, |t, cx| {
-                                    t.toast = Some(message.into());
-                                    cx.notify()
-                                });
-                                o.saved(d, cx)
-                            })
-                        },
-                    )
-                    .when(!online, |d| d.opacity(0.5)),
-                ),
+                            "Confirmed. The new login comes with its next connection"
+                        };
+                        let _ = o.owner.update(cx, |t, cx| {
+                            t.toast = Some(message.into());
+                            cx.notify()
+                        });
+                        o.saved(d, cx)
+                    })
+                },
+            )
+            .when(!online, |d| d.opacity(0.5)),
+        );
+        page = page.child(
+            o.card()
+                .p_0()
+                .border_color(rgb(0xf59e0b))
+                .child(prompt.persistent(body, footer)),
         )
     } else if machine["credentialStale"] == true {
         page=page.child(o.note(if machine["needsUpdate"]==true{"This agentrqd is too old to get a new login. Update it now, or it asks again: with Update daemon here when it is offered, or with agentrqd update on that machine."}else{"Somebody left this account and this machine still has its old token. It gets a new one at its next report; if this stays, update agentrqd there."}))

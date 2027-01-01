@@ -97,6 +97,22 @@ impl Confirmation {
         footer: Div,
         close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Div {
+        let p = self.p;
+        let narrow = self.narrow;
+        let dismiss = button("close-confirmation", "Close", p, close)
+            .absolute()
+            .right(px(if narrow { 10. } else { 14. }))
+            .top(px(if narrow { 24. } else { 28. }))
+            .p(px(6.))
+            .child(icon(r#"<path d="M6 6l12 12m0-12L6 18"/>"#, 16., p.muted));
+        self.surface(body, footer, Some(dismiss))
+    }
+
+    /// Inline ownership checks must stay visible until the server clears them.
+    pub fn persistent(self, body: impl IntoElement, footer: Div) -> Div {
+        self.surface(body, footer, None)
+    }
+    fn surface(self, body: impl IntoElement, footer: Div, dismiss: Option<Stateful<Div>>) -> Div {
         let Self {
             variant,
             title,
@@ -149,14 +165,7 @@ impl Confirmation {
                             .child(body),
                     ),
             )
-            .child(
-                button("close-confirmation", "Close", p, close)
-                    .absolute()
-                    .right(px(if narrow { 10. } else { 14. }))
-                    .top(px(if narrow { 24. } else { 28. }))
-                    .p(px(6.))
-                    .child(icon(r#"<path d="M6 6l12 12m0-12L6 18"/>"#, 16., p.muted)),
-            );
+            .children(dismiss);
         div()
             .w_full()
             .flex()
