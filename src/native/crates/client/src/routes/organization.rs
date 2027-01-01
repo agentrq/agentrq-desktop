@@ -56,6 +56,7 @@ record!(Unsubscribed {
     name: String,
     url: String,
 });
+record!(MoveWorkspaceRequest { account_id: String });
 record!(RoleRequest { role: String });
 record!(InvitationsResponse {
     invite_people: bool,
@@ -116,6 +117,15 @@ pub fn delete_organization(body: &DeleteRequest) -> Request<Operation> {
 /// GET /api/v1/organizations — fetchWorkplaces
 pub fn get_organizations() -> Request<WorkplacesResponse> {
     Request::new(Method::GET, "/api/v1/organizations", &[])
+}
+/// POST /api/v1/organization/workspaces/{id}/move — moveWorkspace
+pub fn post_organization_workspaces_id_move(id: &str, body: &MoveWorkspaceRequest) -> Request<()> {
+    Request::new(
+        Method::POST,
+        "/api/v1/organization/workspaces/{id}/move",
+        &[id],
+    )
+    .json(body)
 }
 /// PUT /api/v1/organization/members/{id} — setMemberRole
 pub fn put_organization_members_id(id: &str, body: &RoleRequest) -> Request<OrganizationResponse> {

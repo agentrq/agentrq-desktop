@@ -1391,3 +1391,53 @@ fn team_invitation_retains_the_address_on_refusal(cx: &mut TestAppContext) {
         win.update(|w, _| w.remove_window());
     }
 }
+
+#[gpui::test]
+fn organization_move_needs_confirmation_and_keeps_a_refused_workspace(cx: &mut TestAppContext) {
+    let path = "/workspaces/w1/settings?tab=addon-authn-organization";
+    for reject in [true, false] {
+        let h = Harness::new();
+        h.mode(Choices);
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(1100.)));
+        h.settle(&app, win, &rx);
+        select(win, "Move to another organization", "South", 0, reject);
+        let from = h.count();
+        activate_named(win, "Move workspace");
+        activate_named(win, "Cancel");
+        assert!(writes(&h, from).is_empty());
+        activate_named(win, "Move workspace");
+        if reject {
+            *h.state.lock().unwrap() = (Forbidden, true);
+        }
+        let center = win.debug_bounds("confirmation-submit").unwrap().center();
+        win.simulate_click(center, Default::default());
+        let tree = h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        assert_eq!(calls[0].method, "POST");
+        assert!(
+            calls[0]
+                .target
+                .ends_with("/organization/workspaces/w1/move")
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&calls[0].body).unwrap(),
+            json!({"accountId":"south"})
+        );
+        if reject {
+            assert_eq!(calls.len(), 1);
+            assert!(nodes(&tree).any(|a| a["role"] == "Alert" && a["label"] == "Access denied."));
+            win.update(|_, cx| assert_eq!(app.read(cx).path, path));
+        } else {
+            assert_eq!(calls.len(), 2);
+            assert!(calls[1].target.ends_with("/auth/refresh/account"));
+            win.update(|_, cx| {
+                assert_eq!(
+                    app.read(cx).connection.moved_workspace,
+                    Some(("sweep".into(), "south".into(), "w1".into()))
+                )
+            });
+        }
+        win.update(|w, _| w.remove_window());
+    }
+}

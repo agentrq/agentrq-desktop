@@ -744,14 +744,20 @@ fn only_joined_accounts_need_initial_workspaces() {
         assert_eq!(joined(&u), want)
     }
 }
-async fn ensure_joined_account(api: Api) -> Result<bool> {
+pub(crate) async fn ensure_joined_account(api: Api, moved: Option<&str>) -> Result<bool> {
     // An archived workspace is a deliberate choice. A failed or incomplete
     // listing is not evidence that this account is empty.
     let found = r::get_workspaces()
         .query("archived", true)
         .send(&api)
         .await?;
-    if found.workspaces.is_some_and(|spaces| spaces.is_empty()) {
+    if found.workspaces.is_some_and(|spaces| {
+        spaces.iter().all(|w| {
+            moved.is_some_and(|id| {
+                w.id.as_deref() == Some(id) || w.fork_of_id.as_deref() == Some(id)
+            })
+        })
+    }) {
         r::post_workspaces_supervisor().send(&api).await?;
         return Ok(true);
     }

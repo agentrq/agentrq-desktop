@@ -617,6 +617,9 @@ impl Data {
             "auth/config" => {
                 json!({"rootLoginEnabled":true,"oauth2Providers":[{"id":"test","name":"Test"}]})
             }
+            "organization/workspaces/w1/move" if state == Choices && req.method == "POST" => {
+                return reply("204 No Content", &[], "");
+            }
             "organizations" if state == Choices => {
                 json!({"accounts":[{"accountId":"u","name":"North","role":"admin"},{"accountId":"south","name":"South","role":"member"}]})
             }

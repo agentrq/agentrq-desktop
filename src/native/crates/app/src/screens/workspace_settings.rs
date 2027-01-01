@@ -6,6 +6,8 @@
 use super::*;
 #[path = "workspace_settings/danger.rs"]
 mod danger;
+#[path = "workspace_settings/organization.rs"]
+mod organization;
 #[path = "workspace_settings/preferences.rs"]
 mod preferences;
 #[path = "workspace_settings/storage.rs"]
@@ -73,6 +75,11 @@ pub(super) const TABS: &[(&str, &str, &str)] = &[
         "storage",
         "Local Storage",
         r#"<path stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"/>"#,
+    ),
+    (
+        organization::TAB,
+        "Organization",
+        r#"<path stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>"#,
     ),
     (
         "addon-webhook-webhooks",
@@ -647,6 +654,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
     };
     let extra = &data["extra"];
     match tab {
+        organization::TAB => organization::render(t, id, &data["workspace"], p, cx),
         "presets" => {
             let ws = id.to_owned();
             watch_list(
@@ -924,6 +932,13 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
 // also work when one of them is the first page opened after sign-in.
 fn tab_available(t: &Desktop, key: &str) -> bool {
     match key {
+        organization::TAB => {
+            t.has_addon("authn")
+                && t.work
+                    .places
+                    .as_ref()
+                    .is_some_and(|places| places.len() > 1)
+        }
         "sharing" => t.demo || t.has_addon("teams"),
         "addon-webhook-webhooks" => t.demo || t.has_addon("webhook"),
         "git" => t.work.git_enabled == Some(true),
@@ -991,6 +1006,7 @@ pub(super) fn render(
         .map_or("general", |entry| entry.0);
     let home = format!("/workspaces/{id}");
     check_git(t, cx);
+    organization::check(t, cx);
     let header = header(t, &id, "Settings", p, small, cx);
     // A bookmarked tab cannot enable an integration disabled by the server.
     let mut panel = if t.demo || tab_available(t, tab) {

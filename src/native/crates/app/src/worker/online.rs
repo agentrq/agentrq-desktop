@@ -22,7 +22,7 @@ pub(super) async fn online(
     let mut maintenance = false;
     let mut setup = tokio::task::JoinSet::new();
     if organization {
-        setup.spawn(ensure_joined_account(api.clone()));
+        setup.spawn(ensure_joined_account(api.clone(), None));
     }
     let live = Live::paged(api.clone())?;
     let mut events = live.subscribe();
