@@ -142,7 +142,7 @@ impl Popup {
             Self::Workspace => "Workspace actions",
             Self::Fork => "Fork workspace",
             Self::Merge => "Merge fork",
-            Self::Task => "Task actions",
+            Self::Task | Self::TaskContext(_) => "Task actions",
             Self::Move => "Move task",
             Self::Delete => "Delete task",
             Self::Rename => "Rename task",

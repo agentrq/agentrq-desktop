@@ -12,6 +12,94 @@ use client::{
 use gpui::{MouseButton, MouseDownEvent, Pixels, Point};
 use ui::editor::{Editor, EditorEvent, Mode};
 
+fn context_position(
+    anchor: Point<Pixels>,
+    viewport: gpui::Size<Pixels>,
+    width: Pixels,
+    height: Pixels,
+) -> (Pixels, Pixels) {
+    let left = anchor.x.min(viewport.width - width - px(8.)).max(px(8.));
+    let top = if anchor.y + height > viewport.height - px(8.) {
+        (anchor.y - height).max(px(8.))
+    } else {
+        anchor.y
+    };
+    (left, top)
+}
+
+#[test]
+fn context_menu_fits_the_window() {
+    let place = |x, y| {
+        context_position(
+            gpui::point(px(x), px(y)),
+            gpui::size(px(470.), px(860.)),
+            px(160.),
+            px(42.5),
+        )
+    };
+    assert_eq!(place(510., 850.), (px(302.), px(807.5)));
+    assert_eq!(place(1., 33.), (px(8.), px(33.)));
+    assert_eq!(place(90., 140.), (px(90.), px(140.)));
+}
+
+impl Desktop {
+    // Pointer menus follow the list and board. Shift+F10 still offers the
+    // complete keyboard action list, including actions normally behind hover.
+    pub(super) fn task_context(
+        &self,
+        at: Point<Pixels>,
+        scope: &FocusHandle,
+        p: Palette,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let viewport = w.viewport_size();
+        let width = px(160.).min(viewport.width - px(16.));
+        let (left, top) = context_position(at, viewport, width, px(42.5));
+        let menu = column()
+            .id("task-context")
+            .role(Role::Menu)
+            .aria_label("Task actions")
+            .track_focus(scope)
+            .occlude()
+            .w(width)
+            .py(px(4.))
+            .rounded(px(8.))
+            .bg(rgb(p.stage))
+            .border_1()
+            .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+            .shadow(theme::shadow_2xl())
+            .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                t.popup = None;
+                cx.notify()
+            }))
+            .child(
+                button("context-move", "Move Task", p, cx, move |t, w, cx| {
+                    cx.stop_propagation();
+                    t.move_dialog(false, p, w, cx);
+                })
+                .role(Role::MenuItem)
+                .w_full()
+                .px(px(12.))
+                .h(px(32.5))
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(if self.dark { 0xd4d4d8 } else { 0x364153 }))
+                .group("context-action")
+                .child(
+                    div()
+                        .group_hover("context-action", move |d| d.text_color(rgb(p.accent)))
+                        .child("Move Task"),
+                ),
+            );
+        div()
+            .absolute()
+            .left(left)
+            .top(top)
+            .child(ui::overlay::menu(menu, width))
+    }
+}
+
 pub(crate) enum Request {
     Archived,
     Restore,
@@ -570,16 +658,7 @@ impl Desktop {
                 .iter()
                 .map(|item| if item.detail.is_empty() { 32.5 } else { 49.5 })
                 .sum::<f32>());
-        let left = state
-            .anchor
-            .x
-            .min(viewport.width - width - px(8.))
-            .max(px(8.));
-        let top = if state.anchor.y + height > viewport.height - px(8.) {
-            (state.anchor.y - height).max(px(8.))
-        } else {
-            state.anchor.y
-        };
+        let (left, top) = context_position(state.anchor, viewport, width, height);
         let color = if self.dark { 0xd4d4d8 } else { 0x364153 };
         let line = if self.dark { p.line } else { 0xf3f4f6 };
         let mut menu = column()

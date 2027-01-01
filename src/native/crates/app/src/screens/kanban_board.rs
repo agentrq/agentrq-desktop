@@ -1723,11 +1723,18 @@ impl Desktop {
                     t.picked = Some(moving.clone());
                     t.move_dialog(false, p, w, cx);
                 };
-            let keyboard = choose_workspace.clone();
+            let keyboard = choose_workspace;
+            let picked = t.clone();
             item = item
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |t, _, w, cx| choose_workspace(t, w, cx)),
+                    cx.listener(move |t, e: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        t.selected = picked.key.clone();
+                        t.picked = Some(picked.clone());
+                        t.popup = Some(Popup::TaskContext(e.position));
+                        cx.notify();
+                    }),
                 )
                 .on_key_down(cx.listener(move |t, e: &KeyDownEvent, w, cx| {
                     let k = &e.keystroke;

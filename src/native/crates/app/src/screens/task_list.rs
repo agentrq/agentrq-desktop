@@ -598,6 +598,78 @@ impl Desktop {
         options
     }
 
+    pub(super) fn task_switcher(
+        &self,
+        suffix: &str,
+        board: bool,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let team = !self.team().is_empty();
+        let filter = filter(&self.path);
+        let mut switch = bar(p)
+            .id("views")
+            .role(Role::TabList)
+            .aria_label("Task views");
+        for (index, (id, svg)) in VIEWS
+            .into_iter()
+            .filter(|(id, _)| (!team || *id != "pending") && (board || *id != "kanban"))
+            .enumerate()
+        {
+            let path = if id == "kanban" {
+                format!("{}/kanban{suffix}", self.team())
+            } else {
+                format!("{}/tasks/{id}{suffix}", self.team())
+            };
+            switch = switch.child(
+                button(
+                    id,
+                    if id == "kanban" {
+                        "Kanban board"
+                    } else {
+                        label(id)
+                    },
+                    p.on(if id == filter {
+                        theme::Interaction::Selected
+                    } else {
+                        theme::Interaction::Tab
+                    }),
+                    cx,
+                    move |t, _, _| t.visit(path.clone()),
+                )
+                .role(Role::Tab)
+                .aria_selected(id == filter)
+                .hint(
+                    if id == "kanban" {
+                        "Kanban board"
+                    } else {
+                        label(id)
+                    },
+                    Side::Bottom,
+                    p,
+                )
+                .on_key_down(ui::rows::tab_arrows(
+                    index,
+                    VIEWS.len() - usize::from(team) - usize::from(!board),
+                ))
+                .w(px(30.))
+                .rounded(px(4.))
+                .h(px(28.))
+                .justify_center()
+                .when(id == filter, |d| {
+                    d.bg(rgb(if self.dark { p.rail } else { p.stage }))
+                        .shadow(ui::theme::shadow_sm())
+                })
+                .child(icon(
+                    svg,
+                    14.,
+                    if id == filter { p.accent } else { p.quiet },
+                )),
+            );
+        }
+        switch
+    }
+
     pub(super) fn tasks(&mut self, p: Palette, narrow: bool, cx: &Context<Self>) -> Div {
         let team = !self.team().is_empty();
         let member = screens::account::query(&self.path, "member");
@@ -620,11 +692,15 @@ impl Desktop {
         let mut toolbar = row().gap(px(8.));
         if narrow {
             for (id, svg, popup) in [
-                ("Search", SEARCH, Popup::Find),
+                ("Search Tasks", SEARCH, Popup::Find),
                 ("Filters", FILTERS, Popup::Filters),
             ] {
                 toolbar = toolbar.child(
                     button(id, id, p, cx, move |t, _, _| t.popup = Some(popup))
+                        .tooltip(ui::tooltip::title(id))
+                        .when(popup == Popup::Filters, |d| {
+                            d.aria_expanded(self.popup == Some(popup))
+                        })
                         .size(px(32.))
                         .rounded(px(8.))
                         .justify_center()
@@ -632,67 +708,23 @@ impl Desktop {
                         .shadow(ui::theme::shadow_sm())
                         .border_1()
                         .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-                        .child(icon(svg, 14., p.quiet)),
+                        .when(self.popup == Some(popup), |d| {
+                            d.bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                                .border_color(rgb(p.accent))
+                        })
+                        .child(icon(
+                            svg,
+                            14.,
+                            if self.popup == Some(popup) {
+                                p.accent
+                            } else {
+                                p.quiet
+                            },
+                        )),
                 );
             }
         } else {
-            let mut switch = bar(p)
-                .id("views")
-                .role(Role::TabList)
-                .aria_label("Task views");
-            for (index, (id, svg)) in VIEWS
-                .into_iter()
-                .filter(|(id, _)| !team || *id != "pending")
-                .enumerate()
-            {
-                let path = if id == "kanban" {
-                    format!("{}/kanban{suffix}", self.team())
-                } else {
-                    format!("{}/tasks/{id}{suffix}", self.team())
-                };
-                switch = switch.child(
-                    button(
-                        id,
-                        if id == "kanban" {
-                            "Kanban board"
-                        } else {
-                            label(id)
-                        },
-                        p.on(if id == filter {
-                            theme::Interaction::Selected
-                        } else {
-                            theme::Interaction::Tab
-                        }),
-                        cx,
-                        move |t, _, _| t.visit(path.clone()),
-                    )
-                    .role(Role::Tab)
-                    .aria_selected(id == filter)
-                    .hint(
-                        if id == "kanban" {
-                            "Kanban board"
-                        } else {
-                            label(id)
-                        },
-                        Side::Bottom,
-                        p,
-                    )
-                    .on_key_down(ui::rows::tab_arrows(index, VIEWS.len() - usize::from(team)))
-                    .w(px(30.))
-                    .rounded(px(4.))
-                    .h(px(28.))
-                    .justify_center()
-                    .when(id == filter, |d| {
-                        d.bg(rgb(if self.dark { p.rail } else { p.stage }))
-                            .shadow(ui::theme::shadow_sm())
-                    })
-                    .child(icon(
-                        svg,
-                        14.,
-                        if id == filter { p.accent } else { p.quiet },
-                    )),
-                );
-            }
+            let switch = self.task_switcher(&suffix, true, p, cx);
             toolbar = toolbar.child(switch)
         }
         if team {
@@ -820,13 +852,23 @@ impl Desktop {
         };
         let mut left = TEAM_PAGE + self.team_extra;
         let mut more = false;
+        let order = if team {
+            None
+        } else {
+            self.board.page_order.get(filter).map(|v| v.as_ref())
+        };
         for &status in groups(filter) {
             let mut rows: Vec<_> = tasks
                 .iter()
                 .enumerate()
                 .filter(|(_, t)| {
                     if status == "pending" {
+                        // A human assignment also has a yellow dot. Only the
+                        // pending-approval window tells us it has a card.
                         t.pending
+                            && (t.status != "notstarted"
+                                || !t.human
+                                || order.is_none_or(|page| page.contains_key(&t.key.id)))
                     } else {
                         work::listed_as(&t.status, &t.schedule) == status
                     }
@@ -838,11 +880,6 @@ impl Desktop {
                 })
                 .map(|(i, _)| i)
                 .collect();
-            let order = if team {
-                None
-            } else {
-                self.board.page_order.get(filter).map(|v| v.as_ref())
-            };
             sort_rows(&mut rows, tasks, filter, status, order);
             if team {
                 more |= page_rows(&mut rows, &mut left);
@@ -981,14 +1018,29 @@ impl Desktop {
                                     .px(px(6.))
                                     .h(px(19.))
                                     .rounded(px(4.))
-                                    .bg(rgb(p.hover))
+                                    .bg(if this.dark {
+                                        rgba(0x27272a80)
+                                    } else {
+                                        rgba(0xf9fafbff)
+                                    })
+                                    .group_hover("task-row", move |d| {
+                                        d.bg(rgb(if p.stage == theme::DARK.stage {
+                                            p.rail
+                                        } else {
+                                            0xf3f4f6
+                                        }))
+                                    })
                                     .font_weight(FontWeight::MEDIUM)
                             })
                             .child(
                                 (if narrow {
                                     text(name.to_owned(), 11., 16., p.quiet)
                                 } else {
-                                    ui::typography::Style::Workspace.text(name.to_uppercase(), p)
+                                    ui::typography::Style::Workspace
+                                        .text(name.to_uppercase(), p)
+                                        .group_hover("task-row", move |d| {
+                                            d.text_color(rgb(p.accent))
+                                        })
                                 })
                                 .min_w_0()
                                 .truncate()
@@ -1022,8 +1074,6 @@ impl Desktop {
                                 .when(task.status != "completed", |d| {
                                     d.group_hover("task-row", move |d| d.text_color(rgb(p.accent)))
                                 })
-                                .id("full-title")
-                                .tooltip(ui::tooltip::title(task.title.clone()))
                                 .flex_1()
                                 .min_w_0()
                                 .truncate(),
@@ -1084,18 +1134,14 @@ impl Desktop {
                                         p.quiet,
                                         FontWeight::MEDIUM,
                                     ))
-                            })
-                            .id("exact-time")
-                            .when_some(task.created, |d, stamp| {
-                                d.tooltip(ui::tooltip::title(
-                                    stamp.with_timezone(&chrono::Local).to_rfc2822(),
-                                ))
                             }),
                         );
                     let selected = task.key.clone();
                     let context = selected.clone();
                     let swipe = task.key.clone();
                     let menu_key = task.key.clone();
+                    let can_review =
+                        status == "pending" && !team && space.is_some_and(|s| s.connected);
                     let review = task.key.clone();
                     let row_focus = this.navigation.target(&path).cloned();
 
@@ -1153,9 +1199,10 @@ impl Desktop {
                                     ))
                                     .on_mouse_down(
                                         gpui::MouseButton::Right,
-                                        cx.listener(move |t, _, _, cx| {
+                                        cx.listener(move |t, e: &gpui::MouseDownEvent, _, cx| {
                                             t.selected = selected.clone();
-                                            t.popup = Some(Popup::Task);
+                                            t.picked = None;
+                                            t.popup = Some(Popup::TaskContext(e.position));
                                             cx.notify();
                                         }),
                                     )
@@ -1175,7 +1222,7 @@ impl Desktop {
                                     )
                                 }),
                             )
-                            .when(status == "pending" && this.team().is_empty(), |d| {
+                            .when(can_review, |d| {
                                 d.child(
                                     button(
                                         format!("review-{}", task.key.id),
@@ -1202,7 +1249,7 @@ impl Desktop {
                                         },
                                     )
                                     .absolute()
-                                    .right(px(if status == "pending" { 62. } else { 0. }))
+                                    .right(px(if can_review { 62. } else { 0. }))
                                     .size(px(24.))
                                     .bg(rgb(p.stage))
                                     .opacity(0.)

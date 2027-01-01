@@ -74,6 +74,7 @@ enum Popup {
     Fork,
     Merge,
     Task,
+    TaskContext(gpui::Point<gpui::Pixels>),
     Move,
     Delete,
     Rename,
@@ -1392,6 +1393,7 @@ impl Desktop {
             .child(text(s, 13., 18., p.button).truncate())
         };
         match popup {
+            Popup::TaskContext(at) => return self.task_context(at, scope, p, w, cx),
             Popup::Workspace => return self.workspace_context(scope, p, w, cx),
             Popup::Fork | Popup::Merge => return self.workspace_dialog(scope, p, w, cx),
             Popup::Task | Popup::Move | Popup::Delete | Popup::Rename => {
@@ -1618,22 +1620,18 @@ impl Desktop {
                 panel = panel.child(self.team_options(by, p, cx));
             }
             Popup::Filters => {
-                for id in [
-                    "active",
-                    "notstarted",
-                    "pending",
-                    "ongoing",
-                    "completed",
-                    "scheduled",
-                ] {
-                    if id == "pending" && !self.team().is_empty() {
-                        continue;
-                    }
-                    panel = panel.child(link(
-                        label(id).into(),
-                        format!("{}/tasks/{id}", self.team()),
-                    ))
-                }
+                let board = w.viewport_size().width >= px(1024.);
+                let switch = self
+                    .task_switcher("", board, p, cx)
+                    .track_focus(scope)
+                    .occlude()
+                    .border_color(rgb(if self.dark { p.accent } else { p.ink }))
+                    .shadow(theme::shadow_xl())
+                    .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                        t.popup = None;
+                        cx.notify();
+                    }));
+                return div().absolute().top(px(70.)).right(px(16.)).child(switch);
             }
             Popup::Find | Popup::New | Popup::Workspaces | Popup::Machines => {
                 panel = panel.child("Loading…")
@@ -1885,7 +1883,9 @@ impl Render for Desktop {
             .on_scroll(cx.listener(|this, _, _, cx| {
                 if matches!(
                     this.popup,
-                    Some(Popup::Workspace | Popup::Projects | Popup::ProTeam)
+                    Some(
+                        Popup::Workspace | Popup::TaskContext(_) | Popup::Projects | Popup::ProTeam
+                    )
                 ) {
                     this.popup = None;
                     cx.notify()

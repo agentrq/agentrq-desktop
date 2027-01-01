@@ -1358,6 +1358,20 @@ fn pointer_sweep(cx: &mut TestAppContext) {
             if menu {
                 win.simulate_mouse_down(row, Right, Default::default());
                 win.simulate_mouse_up(row, Right, Default::default());
+                h.settle(&app, win, &rx);
+                assert!(win.debug_bounds("Move Task").is_some());
+                win.simulate_keystrokes("escape");
+                // Reorder and approval live on the full keyboard menu.
+                win.update(|w, cx| {
+                    let focus = cx.focus_handle();
+                    app.update(cx, |d, _| {
+                        d.navigation
+                            .keep(format!("{path}/w1/t{row_id}"), focus.clone())
+                    });
+                    w.draw(cx).clear(cx);
+                    w.focus(&focus, cx);
+                });
+                win.simulate_keystrokes("shift-f10");
             }
             let tree = h.settle(&app, win, &rx);
             let pos = win

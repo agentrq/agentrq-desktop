@@ -1222,10 +1222,10 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                             .when(!readonly, |d| {
                                 d.on_mouse_down(
                                     gpui::MouseButton::Right,
-                                    cx.listener(move |t, _, _, cx| {
+                                    cx.listener(move |t, e: &gpui::MouseDownEvent, _, cx| {
                                         t.selected = picked.key.clone();
                                         t.picked = Some(picked.clone());
-                                        t.popup = Some(Popup::Task);
+                                        t.popup = Some(Popup::TaskContext(e.position));
                                         cx.notify()
                                     }),
                                 )

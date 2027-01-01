@@ -922,6 +922,36 @@ fn click_task_button(cx: &mut gpui::VisualTestContext, label: &'static str) {
 }
 
 #[gpui::test]
+fn task_pointer_menu_and_compact_filters(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new("/tasks/active".into(), true, false);
+        d.board.tasks = vec![ongoing("First", 0.), ongoing("Second", 1.)];
+        d
+    });
+    cx.simulate_resize(size(px(470.), px(860.)));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let pos = cx.debug_bounds("Second").unwrap().center();
+    cx.simulate_mouse_down(pos, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(pos, gpui::MouseButton::Right, Default::default());
+    cx.update(|_, cx| assert!(app.read(cx).popup == Some(Popup::TaskContext(pos))));
+    click_task_button(cx, "Move Task");
+    cx.update(|_, cx| {
+        assert_eq!(app.read(cx).selected.id, "Second");
+        assert!(app.read(cx).popup == Some(Popup::Move));
+    });
+    cx.simulate_keystrokes("escape");
+    click_task_button(cx, "Filters");
+    assert!(cx.debug_bounds("Kanban board").is_none());
+    let tab = cx.debug_bounds("Completed").unwrap();
+    assert_eq!(tab.size, size(px(30.), px(28.)));
+    click_task_button(cx, "Completed");
+    cx.update(|_, cx| {
+        assert_eq!(app.read(cx).path, "/tasks/completed");
+        assert!(app.read(cx).popup.is_none());
+    });
+}
+
+#[gpui::test]
 fn each_task_menu_item_is_bound_to_the_right_row(cx: &mut TestAppContext) {
     use actions::Change;
     for (label, status, change) in [
@@ -961,9 +991,19 @@ fn each_task_menu_item_is_bound_to_the_right_row(cx: &mut TestAppContext) {
             w.draw(cx).clear(cx);
             key
         });
-        let pos = cx.debug_bounds("Item 1").expect("task row").center();
-        cx.simulate_mouse_down(pos, gpui::MouseButton::Right, Default::default());
-        cx.simulate_mouse_up(pos, gpui::MouseButton::Right, Default::default());
+        // Focus the same row for the full keyboard action menu.
+        cx.update(|w, cx| {
+            let focus = cx.focus_handle();
+            app.update(cx, |d, _| {
+                d.navigation.keep(
+                    key.path("/tasks/active") + if status == "cron" { "/instances" } else { "" },
+                    focus.clone(),
+                )
+            });
+            w.draw(cx).clear(cx);
+            w.focus(&focus, cx);
+        });
+        cx.simulate_keystrokes("shift-f10");
         cx.update(|_, cx| {
             let d = app.read(cx);
             assert!(d.popup == Some(Popup::Task), "{label}");
@@ -1099,6 +1139,33 @@ fn a_link_cancels_the_previous_pages_confirmation(cx: &mut TestAppContext) {
         w.draw(cx).clear(cx);
         assert_eq!(app.read(cx).path, "/tasks/active");
     });
+}
+
+#[gpui::test]
+fn pending_window_distinguishes_assignments_from_cards(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new("/tasks/pending".into(), true, false);
+        d.board.spaces[0].connected = false;
+        d.board.tasks = ["Card", "Assignment"]
+            .into_iter()
+            .map(|id| Task {
+                pending: true,
+                human: true,
+                status: "notstarted".into(),
+                ..ongoing(id, 0.)
+            })
+            .collect();
+        d.board.page_order.insert(
+            "pending".into(),
+            std::sync::Arc::new(std::collections::HashMap::from([("Card".into(), 0)])),
+        );
+        d
+    });
+    cx.simulate_resize(size(px(1280.), px(860.)));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("Card").is_some());
+    assert!(cx.debug_bounds("Assignment").is_none());
+    assert!(cx.debug_bounds("Review").is_none());
 }
 
 #[gpui::test]
