@@ -306,7 +306,12 @@ impl Desktop {
                     cx.set_global(AccountClock::new(&format));
                 }
             }
+            Update::StreamToast(toast) => self.add_toast(toast, cx),
+            Update::Presence(id, old, new, muted) => self.presence(id, old, new, muted, cx),
             Update::SignedOut(expired) => {
+                self.toasts.clear();
+                self.disconnects.clear();
+                self.toast = None;
                 self.connection.pictures.clear(cx);
                 self.connection.user.clear();
                 self.connection.people.clear();

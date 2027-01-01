@@ -54,6 +54,8 @@ pub enum Command {
     Terminal(Key, String, u64),
 }
 pub enum Update {
+    StreamToast(ui::overlay::Toast),
+    Presence(String, Option<bool>, bool, bool),
     People(Vec<r::GetWorkspacesIdTasksTaskIdPeopleReplyPeopleItem>),
     Picture((String, String), Option<Arc<gpui::RenderImage>>),
     Workspace(u64, Result<WorkspaceReply>),
@@ -915,7 +917,52 @@ async fn online(
                 {
                     live.open_task(&k.space, &k.id);
                 }
+                // Read presence before applying this batch, including rapid
+                // disconnect/reconnect pairs delivered in the same frame.
+                let mut changes = HashMap::new();
                 for event in &frame.events {
+                    let space = event.payload["workspaceId"].as_str().unwrap_or_default();
+                    if event.kind == "agent.connected"
+                        && let Some(on) = event.payload["connected"].as_bool()
+                    {
+                        let before = changes.insert(space, on).or_else(|| {
+                            latest
+                                .as_ref()?
+                                .state
+                                .workspaces
+                                .get(space)?
+                                .agent_connected
+                        });
+                        let _ = out
+                            .send(Update::Presence(
+                                space.into(),
+                                before,
+                                on,
+                                muted.iter().any(|m| m == space),
+                            ))
+                            .await;
+                    } else if let Some(mut toast) =
+                        crate::shell::stream_toast(&event.kind, &event.payload)
+                    {
+                        let rule = match toast.kind {
+                            "permission" => "agent.needsInput",
+                            "failed" => "agent.connection",
+                            _ => &event.kind,
+                        };
+                        if !crate::screens::account_notifications::muted(&session.id, rule)
+                            && (toast.kind == "failed" || !muted.iter().any(|m| m == space))
+                        {
+                            if toast.kind != "failed" {
+                                toast.workspace = frame
+                                    .state
+                                    .workspaces
+                                    .get(space)
+                                    .and_then(|w| w.name.clone())
+                                    .unwrap_or_default();
+                            }
+                            let _ = out.send(Update::StreamToast(toast)).await;
+                        }
+                    }
                     if event.kind == "toolCall.activity"
                         && state.team.is_empty()
                         && let Some(k) = &state.current
