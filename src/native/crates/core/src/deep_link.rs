@@ -23,7 +23,14 @@ pub const DEEP_LINK_SCHEME_TAURI: &str = "agentrq-tauri";
 
 /// Top-level sections a link may address. These mirror the route table in
 /// `frontend/src/app.js`; a link outside them has no destination.
-pub const LINKABLE_SECTIONS: [&str; 4] = ["workspaces", "tasks", "events", "workflows"];
+pub const LINKABLE_SECTIONS: [&str; 6] = [
+    "workspaces",
+    "tasks",
+    "events",
+    "workflows",
+    "pano",
+    "analytics",
+];
 
 fn is_identifier(segment: &str) -> bool {
     !segment.is_empty()
@@ -67,6 +74,17 @@ pub fn parse_deep_link(url: &str, scheme: &str) -> Option<String> {
     // has no business reaching the router.
     if !segments[1..].iter().all(|segment| is_identifier(segment)) {
         return None;
+    }
+
+    let rest = &segments[1..];
+    match section.as_str() {
+        "analytics" if !rest.is_empty() => return None,
+        "pano" => match rest {
+            [] | [_] => {}
+            [chat, _, _] | [_, chat, _, _] if chat == "chat" => {}
+            _ => return None,
+        },
+        _ => {}
     }
 
     let search = match parsed.query() {
@@ -190,9 +208,36 @@ mod tests {
     fn accepts_every_section_the_route_table_exposes() {
         for section in LINKABLE_SECTIONS {
             assert_eq!(
-                parse(&format!("agentrq://{section}/abc")),
-                Some(format!("/{section}/abc"))
+                parse(&format!("agentrq://{section}")),
+                Some(format!("/{section}"))
             );
+        }
+    }
+
+    #[test]
+    fn opens_only_pinned_pano_and_analytics_paths() {
+        for path in [
+            "pano/new?color=blue",
+            "pano/d?edit=1",
+            "pano/chat/w/t",
+            "pano/d/chat/w/t",
+            "analytics",
+        ] {
+            for scheme in [DEEP_LINK_SCHEME, DEEP_LINK_SCHEME_TAURI] {
+                assert_eq!(
+                    parse_deep_link(&format!("{scheme}://{path}"), scheme),
+                    Some(format!("/{path}"))
+                );
+            }
+        }
+        for path in [
+            "analytics/d",
+            "pano/d/files",
+            "pano/d/chat/w",
+            "pano/a%2Fb",
+            "pano/d/other/w/t",
+        ] {
+            assert_eq!(parse(&format!("agentrq://{path}")), None);
         }
     }
 
