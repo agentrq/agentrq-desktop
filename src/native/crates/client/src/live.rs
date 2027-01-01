@@ -252,6 +252,11 @@ enum Command {
 }
 pub struct Live(Sender);
 impl Live {
+    fn command(&self, command: Command) {
+        // A closed receiver means the worker has already stopped.
+        let _ = self.0.send(command);
+    }
+
     pub fn start(api: Api) -> std::io::Result<Self> {
         Self::launch(api, false)
     }
@@ -260,7 +265,7 @@ impl Live {
         Self::launch(api, true)
     }
     pub fn page(&self, filter: String, offset: usize) {
-        let _ = self.0.send(Command::Page(filter, offset));
+        self.command(Command::Page(filter, offset));
     }
     fn launch(api: Api, paged: bool) -> std::io::Result<Self> {
         let (tx, rx) = mpsc::unbounded_channel();
@@ -275,30 +280,30 @@ impl Live {
     }
     pub fn subscribe(&self) -> Subscription {
         let (tx, rx) = mpsc::unbounded_channel();
-        let _ = self.0.send(Command::Subscribe(tx));
+        self.command(Command::Subscribe(tx));
         rx
     }
     pub fn open_task(&self, workspace: &str, id: &str) {
-        let _ = self.0.send(Command::Open(workspace.into(), id.into()));
+        self.command(Command::Open(workspace.into(), id.into()));
     }
     /// Stop refetching a closed thread on each reconciliation.
     pub fn close_task(&self, id: &str) {
-        let _ = self.0.send(Command::Closed(id.into()));
+        self.command(Command::Closed(id.into()));
     }
     /// Publish Settings::queued after loading, editing or delivering a queue.
     pub fn set_queued(&self, id: &str, n: usize) {
-        let _ = self.0.send(Command::Queue(id.into(), n));
+        self.command(Command::Queue(id.into(), n));
     }
     pub fn reload(&self) {
-        let _ = self.0.send(Command::Resync);
+        self.command(Command::Resync);
     }
     pub fn mark_read(&self, id: &str) {
-        let _ = self.0.send(Command::Read(id.into()));
+        self.command(Command::Read(id.into()));
     }
 }
 impl Drop for Live {
     fn drop(&mut self) {
-        let _ = self.0.send(Command::Stop);
+        self.command(Command::Stop);
     }
 }
 
@@ -316,6 +321,17 @@ struct Store {
     windows: HashMap<String, usize>,
 }
 impl Store {
+    fn frame(&mut self, events: Vec<Event>, errors: Vec<Error>) -> Arc<Frame> {
+        let state = self.state.clone();
+        self.state.changed.clear();
+        self.state.detail_reads.clear();
+        Arc::new(Frame {
+            state,
+            events,
+            errors,
+        })
+    }
+
     fn thread(&mut self, id: &str) -> &mut Thread {
         self.state.changed.insert(id.into());
         self.touched.insert(id.into(), self.revision);
@@ -340,60 +356,7 @@ impl Store {
             "workspaces.changed" => gap = true,
             "agent.connected" | "agent.asking" | "agent.agents" | "agent.models"
             | "agent.effort" | "agent.mode" | "agent.commands" | "agent.noAnswer" => {
-                let Some(id) = p["workspaceId"].as_str() else {
-                    return Ok(gap);
-                };
-                let Some(workspace) = self.state.workspaces.get_mut(id) else {
-                    return Ok(true);
-                };
-                let w = Arc::make_mut(workspace);
-                match e.kind.as_str() {
-                    "agent.connected" => {
-                        w.agent_connected = p["connected"].as_bool();
-                        if p["agentClient"].is_object() {
-                            w.additional
-                                .insert("agentClient".into(), p["agentClient"].clone());
-                        }
-                        if w.agent_connected == Some(false) {
-                            w.agent_asking = Some(false);
-                            w.agent_models = None;
-                            w.agent_effort = None;
-                            // The sidebar keeps the last client's logo. A disconnected
-                            // workspace has no attached agents or available commands.
-                            for key in ["agents", "agentCommands", "agentMode"] {
-                                w.additional.remove(key);
-                            }
-                        }
-                    }
-                    "agent.asking" => w.agent_asking = p["asking"].as_bool(),
-                    "agent.models" => w.agent_models = Some(Deserialize::deserialize(p)?),
-                    "agent.effort" => w.agent_effort = Some(Deserialize::deserialize(p)?),
-                    "agent.mode" => {
-                        w.additional.insert(
-                            "agentMode".into(),
-                            serde_json::json!({"modes":p["modes"],"currentMode":p["currentMode"]}),
-                        );
-                    }
-                    "agent.commands" => {
-                        w.additional.insert(
-                            "agentCommands".into(),
-                            serde_json::json!({"commands":p["commands"]}),
-                        );
-                    }
-                    "agent.agents" => {
-                        w.agent_supports_stop = p["supportsStop"].as_bool();
-                        w.agent_ends_turns = p["endsTurns"].as_bool();
-                    }
-                    "agent.noAnswer" => {
-                        w.no_answer_since = p["noAnswerSince"].as_str().map(str::to_owned);
-                        w.no_answer_task_ids = Deserialize::deserialize(&p["noAnswerTaskIds"])?;
-                    }
-                    _ => {}
-                }
-                if p["agents"].is_array() {
-                    w.additional.insert("agents".into(), p["agents"].clone());
-                }
-                self.workspace_changes.insert(id.into(), self.revision);
+                gap |= self.agent_event(&e.kind, p)?;
             }
             "workspace.updated" => {
                 if let Some(id) = id {
@@ -481,6 +444,65 @@ impl Store {
         }
         Ok(gap)
     }
+    // Return true when this event needs a fresh workspace list.
+    fn agent_event(&mut self, kind: &str, p: &Value) -> serde_json::Result<bool> {
+        let Some(id) = p["workspaceId"].as_str() else {
+            return Ok(false);
+        };
+        let Some(workspace) = self.state.workspaces.get_mut(id) else {
+            return Ok(true);
+        };
+        let w = Arc::make_mut(workspace);
+        match kind {
+            "agent.connected" => {
+                w.agent_connected = p["connected"].as_bool();
+                if p["agentClient"].is_object() {
+                    w.additional
+                        .insert("agentClient".into(), p["agentClient"].clone());
+                }
+                if w.agent_connected == Some(false) {
+                    w.agent_asking = Some(false);
+                    w.agent_models = None;
+                    w.agent_effort = None;
+                    // The sidebar keeps the last client's logo. A disconnected
+                    // workspace has no attached agents or available commands.
+                    for key in ["agents", "agentCommands", "agentMode"] {
+                        w.additional.remove(key);
+                    }
+                }
+            }
+            "agent.asking" => w.agent_asking = p["asking"].as_bool(),
+            "agent.models" => w.agent_models = Some(Deserialize::deserialize(p)?),
+            "agent.effort" => w.agent_effort = Some(Deserialize::deserialize(p)?),
+            "agent.mode" => {
+                w.additional.insert(
+                    "agentMode".into(),
+                    serde_json::json!({"modes":p["modes"],"currentMode":p["currentMode"]}),
+                );
+            }
+            "agent.commands" => {
+                w.additional.insert(
+                    "agentCommands".into(),
+                    serde_json::json!({"commands":p["commands"]}),
+                );
+            }
+            "agent.agents" => {
+                w.agent_supports_stop = p["supportsStop"].as_bool();
+                w.agent_ends_turns = p["endsTurns"].as_bool();
+            }
+            "agent.noAnswer" => {
+                w.no_answer_since = p["noAnswerSince"].as_str().map(str::to_owned);
+                w.no_answer_task_ids = Deserialize::deserialize(&p["noAnswerTaskIds"])?;
+            }
+            _ => {}
+        }
+        if p["agents"].is_array() {
+            w.additional.insert("agents".into(), p["agents"].clone());
+        }
+        self.workspace_changes.insert(id.into(), self.revision);
+        Ok(false)
+    }
+
     fn reconcile(&mut self, rev: u64, workspaces: Vec<Workspace>, tasks: Vec<Task>) {
         self.keep(rev, &tasks, false);
         self.merge_page(rev, tasks);
@@ -577,6 +599,7 @@ impl Store {
         self.plan_reads.insert(id.clone(), rev);
         let (api, tx) = (api.clone(), tx.clone());
         tokio::spawn(async move {
+            // An absent or unavailable plan must not fail the history read.
             let plan = routes::get_workspaces_id_tasks_task_id_plan(&w, &id)
                 .send(&api)
                 .await
@@ -607,6 +630,49 @@ impl Store {
         t.plan = plan;
         self.state.changed.insert(id.into());
     }
+    fn apply_detail(
+        &mut self,
+        id: String,
+        rev: u64,
+        result: Result<Box<routes::TaskDetailEnvelope>>,
+    ) -> Result<()> {
+        if self.reads.get(&id) != Some(&rev) {
+            return Ok(());
+        }
+        let mut detail = match result {
+            Ok(detail) => detail,
+            Err(error) => {
+                self.reads.remove(&id);
+                if matches!(error, Error::Http(404, _)) {
+                    self.opened.remove(&id);
+                    self.remove(&id);
+                }
+                self.state
+                    .detail_reads
+                    .insert(id, DetailRead::failure(&error));
+                return Err(error);
+            }
+        };
+        let Some(task) = detail.task.take() else {
+            self.reads.remove(&id);
+            self.state.detail_reads.insert(id, DetailRead::Gone);
+            return Err(Error::Invalid("missing task"));
+        };
+        self.answer(&id, rev, task);
+        if let Some(t) = self.state.tasks.get_mut(&id) {
+            let t = Arc::make_mut(t);
+            if t.draft_revision <= rev {
+                t.draft = detail.agent_draft;
+            }
+            t.blocked_by = detail.blocked_by.unwrap_or_default();
+            t.blocks = detail.blocks.unwrap_or_default();
+            t.pano_docs = detail.pano_docs.unwrap_or_default();
+            t.transitions = detail.state_transitions.unwrap_or_default();
+        }
+        self.state.detail_reads.insert(id, DetailRead::Loaded);
+        Ok(())
+    }
+
     fn answer(&mut self, id: &str, rev: u64, mut task: Task) {
         if self.reads.get(id) != Some(&rev) {
             return;
@@ -649,24 +715,7 @@ fn page_filter(filter: &str) -> (&'static str, &'static str) {
 // The first `rows` tasks of a filter. Read from the top each time: a task
 // finished since the last page moves those below it up, past an offset.
 async fn window(api: &Api, filter: String, rows: usize) -> Result<Window> {
-    let (key, value) = page_filter(&filter);
-    let mut tasks = Vec::new();
-    while tasks.len() < rows {
-        let limit = (rows - tasks.len()).min(50);
-        let part = routes::get_tasks()
-            .query(key, value)
-            .query("offset", tasks.len())
-            .query("limit", limit)
-            .send(api)
-            .await?
-            .tasks
-            .ok_or(Error::Invalid("no task list"))?;
-        let short = part.len() < limit;
-        tasks.extend(part);
-        if short {
-            break;
-        }
-    }
+    let tasks = task_pages(api, Some((&filter, rows))).await?;
     Ok(Window {
         filter,
         rows,
@@ -677,6 +726,33 @@ struct Window {
     filter: String,
     rows: usize,
     tasks: Vec<Task>,
+}
+
+// A full reconciliation has neither a filter nor a row limit.
+async fn task_pages(api: &Api, window: Option<(&str, usize)>) -> Result<Vec<Task>> {
+    let mut tasks = Vec::new();
+    let rows = window.map_or(usize::MAX, |(_, rows)| rows);
+    while tasks.len() < rows {
+        let limit = (rows - tasks.len()).min(50);
+        let mut request = routes::get_tasks();
+        if let Some((filter, _)) = window {
+            let (key, value) = page_filter(filter);
+            request = request.query(key, value);
+        }
+        let page = request
+            .query("offset", tasks.len())
+            .query("limit", limit)
+            .send(api)
+            .await?
+            .tasks
+            .ok_or(Error::Invalid("no task list"))?;
+        let short = page.len() < limit;
+        tasks.extend(page);
+        if short {
+            break;
+        }
+    }
+    Ok(tasks)
 }
 
 async fn sync(
@@ -693,27 +769,13 @@ async fn sync(
     let ws = reply.workspaces.ok_or(Error::Invalid("no workspaces"))?;
     if paged {
         loaded.entry("active".into()).or_insert(PAGE);
-        let mut windows = Vec::new();
+        let mut windows = Vec::with_capacity(loaded.len());
         for (filter, rows) in loaded {
             windows.push(window(api, filter, rows).await?);
         }
         return Ok((has_archived, ws, windows));
     }
-    let mut tasks = Vec::new();
-    loop {
-        let page = routes::get_tasks()
-            .query("offset", tasks.len())
-            .query("limit", 50)
-            .send(api)
-            .await?
-            .tasks
-            .ok_or(Error::Invalid("no task list"))?;
-        let n = page.len();
-        tasks.extend(page);
-        if n < 50 {
-            break;
-        }
-    }
+    let tasks = task_pages(api, None).await?;
     let all = Window {
         filter: String::new(),
         rows: 0,
@@ -755,25 +817,19 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         let cmd = tokio::select! {
-            _=tick.tick(),if dirty=>{
-                let frame=Arc::new(Frame{
-                    state:store.state.clone(),
-                    events:std::mem::take(&mut events),
-                    errors:std::mem::take(&mut errors),
-                });
-                subscriptions.retain(|s:&mpsc::UnboundedSender<_>|s.send(frame.clone()).is_ok());
-                store.state.changed=HashSet::new();
-                store.state.detail_reads=HashMap::new();
+            _ = tick.tick(), if dirty => {
+                let frame = store.frame(std::mem::take(&mut events), std::mem::take(&mut errors));
+                subscriptions.retain(|s: &mpsc::UnboundedSender<_>| s.send(Arc::clone(&frame)).is_ok());
                 tick.reset();
-                dirty=false;
+                dirty = false;
                 continue;
             }
-            _=reconcile.tick(),if !paged && store.state.status==Status::Online=>Some(Command::Resync),
-            _=sleep_until(retry.unwrap_or_else(Instant::now)),if retry.is_some()=>{
-                retry=None;
+            _ = reconcile.tick(), if !paged && store.state.status == Status::Online => Some(Command::Resync),
+            _ = sleep_until(retry.unwrap_or_else(Instant::now)), if retry.is_some() => {
+                retry = None;
                 Some(Command::Resync)
             }
-            cmd=rx.recv()=>cmd,
+            cmd = rx.recv() => cmd,
         };
         dirty = true;
         match cmd {
@@ -859,44 +915,11 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                 thread.queued = thread.queued - thread.local_queue + n;
                 thread.local_queue = n;
             }
-            Some(Command::Detail(id, rev, result)) => match result {
-                Ok(mut detail) if store.reads.get(&id) == Some(&rev) => {
-                    if let Some(task) = detail.task.take() {
-                        store.answer(&id, rev, task);
-                        store
-                            .state
-                            .detail_reads
-                            .insert(id.clone(), DetailRead::Loaded);
-                        if let Some(t) = store.state.tasks.get_mut(&id) {
-                            let t = Arc::make_mut(t);
-                            if t.draft_revision <= rev {
-                                t.draft = detail.agent_draft;
-                            }
-                            t.blocked_by = detail.blocked_by.unwrap_or_default();
-                            t.blocks = detail.blocks.unwrap_or_default();
-                            t.pano_docs = detail.pano_docs.unwrap_or_default();
-                            t.transitions = detail.state_transitions.unwrap_or_default();
-                        }
-                    } else {
-                        store.reads.remove(&id);
-                        store.state.detail_reads.insert(id, DetailRead::Gone);
-                        errors.push(Error::Invalid("missing task"));
-                    }
+            Some(Command::Detail(id, rev, result)) => {
+                if let Err(error) = store.apply_detail(id, rev, result) {
+                    errors.push(error);
                 }
-                Err(e) if store.reads.get(&id) == Some(&rev) => {
-                    store.reads.remove(&id);
-                    store
-                        .state
-                        .detail_reads
-                        .insert(id.clone(), DetailRead::failure(&e));
-                    if matches!(e, Error::Http(404, _)) {
-                        store.opened.remove(&id);
-                        store.remove(&id);
-                    }
-                    errors.push(e);
-                }
-                _ => {}
-            },
+            }
             Some(Command::Sync(rev, result)) => {
                 syncing = false;
                 match result {
@@ -941,7 +964,7 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
 async fn stream(api: Api, tx: Sender) {
     let mut delay = sse::INITIAL_RECONNECT_DELAY;
     loop {
-        let err = connect(&api, &tx, &mut delay).await.unwrap_err();
+        let Err(err) = connect(&api, &tx, &mut delay).await;
         let stop = matches!(err, Error::Expired);
         if tx.send(Command::Down(err)).is_err() || stop {
             return;
@@ -950,7 +973,7 @@ async fn stream(api: Api, tx: Sender) {
         delay = sse::next_reconnect_delay(delay);
     }
 }
-async fn connect(api: &Api, tx: &Sender, delay: &mut u64) -> Result<()> {
+async fn connect(api: &Api, tx: &Sender, delay: &mut u64) -> Result<std::convert::Infallible> {
     let mut retried = false;
     let network = |e: reqwest::Error| Error::Network(e.without_url().to_string());
     let mut response = loop {

@@ -520,3 +520,31 @@ fn filtered_pages_are_partial_and_keep_concurrent_changes() {
     assert_eq!(store.state.tasks.len(), 3);
     assert_eq!(store.state.tasks["a"].task.title.as_deref(), Some("live"));
 }
+
+#[test]
+fn only_current_detail_reads_reach_the_next_frame() {
+    let mut store = Store::default();
+    store.reads.insert("t".into(), 2);
+    store
+        .apply_detail("t".into(), 1, Err(Error::Timeout))
+        .unwrap();
+    assert!(store.state.detail_reads.is_empty());
+    assert!(matches!(
+        store.apply_detail("t".into(), 2, Ok(Box::default())),
+        Err(Error::Invalid("missing task"))
+    ));
+    let frame = store.frame(vec![], vec![]);
+    assert_eq!(frame.state.detail_reads["t"], DetailRead::Gone);
+    assert!(store.state.detail_reads.is_empty());
+
+    store.thread("t");
+    store.opened.insert("t".into(), "w".into());
+    store.reads.insert("t".into(), 3);
+    assert!(matches!(
+        store.apply_detail("t".into(), 3, Err(Error::Http(404, Value::Null))),
+        Err(Error::Http(404, _))
+    ));
+    assert!(!store.opened.contains_key("t"));
+    assert!(!store.state.tasks.contains_key("t"));
+    assert_eq!(store.state.detail_reads["t"], DetailRead::Gone);
+}
