@@ -625,7 +625,20 @@ mod tests {
                             "{context}"
                         );
                         assert!(button.right() <= px(width) + gpui::px(1.), "{context}");
-                        if let Some((_, after)) = lines.iter().find(|(at, _)| *at == end) {
+                        let parent = if source.starts_with("##") {
+                            em * 1.15
+                        } else if source.starts_with('|') {
+                            em * 0.92
+                        } else {
+                            em
+                        };
+                        let actual = code.line_layout_for_index(0).unwrap().font_size();
+                        assert!(
+                            (actual - px(parent * 0.84)).abs() < gpui::px(0.001),
+                            "{context} size={actual:?}"
+                        );
+                        if !text.plain[end..].is_empty() && !text.plain[end..].starts_with('\n') {
+                            let (_, after) = lines.iter().find(|(at, _)| *at == end).expect(source);
                             let next = after.position_for_index(0).unwrap();
                             assert!(
                                 next.y >= button.bottom() || next.x >= button.right(),

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Markdown parsing with incremental updates for streaming messages.
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::{
     ops::Range,
     sync::{
@@ -55,31 +55,48 @@ impl Line {
         Some((Line::plain(marker), body))
     }
     fn prose(&mut self, text: &str, style: &Style) {
-        static URL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            regex::Regex::new(r#"(?i)\bhttps?://[^\s<>"']+"#).expect("static URL pattern")
+        // Match the pinned GFM reader's bare addresses. Explicit links and
+        // code already have their own targets and must never be linked again.
+        static ADDRESS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(concat!(
+                r#"\b(?:(?i:https?://)|www\.)[a-zA-Z0-9-][^\s<>"'`]*"#,
+                r"|[a-zA-Z0-9._+-]+@[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]*[a-zA-Z0-9])+\b",
+            ))
+            .expect("static address pattern")
         });
-        if style.link.is_some() || style.mono || !text.contains("://") {
+        if style.link.is_some()
+            || style.mono
+            || !(text.contains("://") || text.contains("www.") || text.contains('@'))
+        {
             return self.push(text, style);
         }
         let mut start = 0;
-        for found in URL.find_iter(text) {
-            let url = found
+        for found in ADDRESS.find_iter(text) {
+            let mut label = found
                 .as_str()
-                .trim_end_matches(['.', ',', ':', ';', '!', '?']);
-            let url = if url.matches(')').count() > url.matches('(').count() {
-                url.trim_end_matches(')')
+                .trim_end_matches(['.', ',', ':', ';', '!', '?', '*', '_', '~']);
+            let extra = label
+                .matches(')')
+                .count()
+                .saturating_sub(label.matches('(').count());
+            let remove = extra.min(label.len() - label.trim_end_matches(')').len());
+            label = &label[..label.len() - remove];
+            let href = if label.contains("://") {
+                label.to_owned()
+            } else if label.starts_with("www.") {
+                format!("http://{label}")
             } else {
-                url
+                format!("mailto:{label}")
             };
             self.push(&text[start..found.start()], style);
             self.push(
-                url,
+                label,
                 &Style {
-                    link: Some(url.into()),
+                    link: Some(href),
                     ..style.clone()
                 },
             );
-            start = found.start() + url.len();
+            start = found.start() + label.len();
         }
         self.push(&text[start..], style);
     }
@@ -183,12 +200,14 @@ impl Document {
                 blocks.push((at, Arc::new(std::mem::take(b))));
             }
         };
-        for (e, r) in Parser::new_ext(
+        // An underscore, escape or entity can split one bare address into
+        // several text events. Keep offsets for incremental reparsing.
+        let events = Parser::new_ext(
             &source[start..],
             Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
         )
-        .into_offset_iter()
-        {
+        .into_offset_iter();
+        for (e, r) in pulldown_cmark::TextMergeWithOffset::new(events) {
             if depth == 0 {
                 origin = start + r.start
             }
@@ -201,6 +220,14 @@ impl Document {
             block.quote = quote;
             block.indent = lists.len();
             match e {
+                Event::Start(Tag::Paragraph) if depth == 1 => {
+                    // Preserve the leading spaces in the message's selectable text.
+                    let before = &source[start..origin];
+                    let indent = before.rsplit('\n').next().unwrap_or_default();
+                    if !indent.is_empty() && indent.bytes().all(|b| b == b' ') {
+                        block.line.push(indent, &style);
+                    }
+                }
                 Event::Start(Tag::Heading { level, .. }) => block.kind = Kind::Heading(level as u8),
                 Event::Start(Tag::BlockQuote(_)) => {
                     flush(&mut block, origin, &mut blocks);
@@ -234,6 +261,11 @@ impl Document {
                 Event::End(TagEnd::Emphasis) => style.italic = false,
                 Event::Start(Tag::Strikethrough) => style.strike = true,
                 Event::End(TagEnd::Strikethrough) => style.strike = false,
+                Event::Start(Tag::Link {
+                    link_type: LinkType::Email,
+                    dest_url,
+                    ..
+                }) => style.link = Some(format!("mailto:{dest_url}")),
                 Event::Start(Tag::Link { dest_url, .. }) => {
                     style.link = target(&dest_url)
                         .or_else(|| resolve(&dest_url, false).and_then(|v| target(&v)))
@@ -281,7 +313,15 @@ impl Document {
                     flush(&mut block, origin, &mut blocks)
                 }
                 Event::Text(s) => block.line.prose(&s, &style),
-                Event::Html(s) | Event::InlineHtml(s) => block.line.push(&s, &style),
+                Event::InlineHtml(s) => block.line.push(&s, &style),
+                Event::Html(s) => {
+                    // Block events include the source line ending. It separates
+                    // lines within a literal block, not the following paragraph.
+                    if !block.line.text.is_empty() {
+                        block.line.push("\n", &style);
+                    }
+                    block.line.push(s.trim_end_matches(['\n', '\r']), &style)
+                }
                 Event::Code(s) => block.line.push(
                     &s,
                     &Style {
