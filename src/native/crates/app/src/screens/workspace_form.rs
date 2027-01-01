@@ -129,14 +129,21 @@ pub(super) fn directory(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx)
 }
 pub(super) fn placeholder(input: Entity<Editor>, label: &'static str, p: Palette, cx: &Cx) -> Div {
     let empty = input.read(cx).value().is_empty();
+    let is_name = label == "my-saas-backend";
+    let is_path = label.starts_with('/') || label.starts_with("C:");
     fill().relative().child(input).when(empty, |d| {
-        d.child(
-            text(label, 14., 20., p.muted)
-                .absolute()
-                .top(px(11.))
-                .left(px(13.))
-                .truncate(),
-        )
+        let mut prompt = row().absolute().top(px(11.)).left(px(13.)).right(px(10.)).gap(px(12.));
+        if is_name || is_path {
+            let shape = if is_name {
+                r#"<path stroke-width="2" d="M5 8h14a1 1 0 011 1v10a1 1 0 01-1 1H5a1 1 0 01-1-1V9a1 1 0 011-1ZM9 13v2m6-2v2M4 14H1m19 0h3M12 8V4H8"/>"#
+            } else {
+                r#"<path stroke-width="2" d="M3 6a2 2 0 012-2h4l3 3h7a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>"#
+            };
+            prompt=prompt.child(icon(shape,16.,p.muted));
+        }
+        d.child(prompt.child(text(label,14.,20.,p.muted).min_w_0().truncate()
+            .when(is_name, |d| d.font_weight(FontWeight::BOLD))
+            .when(is_path, |d| d.font_family(ui::fonts::system_mono()))))
     })
 }
 fn pick(t: &mut Desktop, mission: &str, cx: &mut Cx) {
@@ -392,7 +399,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         let k=&e.keystroke;
         if k.key=="enter"&&(k.modifiers.control||k.modifiers.platform){submit(t,cx);cx.stop_propagation();cx.notify()}
     })).child(header("Workspaces","New Workspace","/".into(),p,cx))
-    .child(scroll("create-workspace").items_center().px(px(if small{12.}else{16.})).pt(px(if small{24.}else{56.}))
+    .child(scroll("create-workspace").items_center().px(px(if small{12.}else{16.})).pr(px(if small{18.}else{16.})).pt(px(if small{24.}else{56.}))
         .child(column().w_full().max_w(px(if stack{768.}else{1024.})).flex_shrink_0()
         .child(column().text_center().px(px(8.)).gap(px(8.)).mb(px(if small{24.}else{32.}))
             .child(text("What are you building?",if small{20.}else{30.},if small{28.}else{36.},p.button).font_weight(FontWeight::BLACK))
