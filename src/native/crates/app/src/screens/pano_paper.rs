@@ -5,9 +5,7 @@
 //! A note's surface owns hover. Links inside it must leave its ink and paper intact.
 use super::*;
 use gpui::{App, Bounds, BoxShadow, IntoElement, PathBuilder, Pixels, canvas, point};
-use ui::motion::{DEFAULT, Timing, mix, transition};
-
-const PAPER: Timing = Timing(200, DEFAULT);
+use ui::motion::{PAPER, mix, transition};
 
 #[derive(Clone, Copy)]
 pub(in super::super) enum Board {

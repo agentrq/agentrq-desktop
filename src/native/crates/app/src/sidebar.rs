@@ -351,7 +351,7 @@ impl Render for WorkspaceList {
         self.desktop
             .update(cx, |d, cx| {
                 let (list, height) = d.workspace_rows(w, cx);
-                self.layout = d.folding.is_empty().then(|| (d.workspace_style(w), height));
+                self.layout = Some((d.workspace_style(w), height));
                 list
             })
             .unwrap_or_else(|_| div())
@@ -398,16 +398,6 @@ impl Desktop {
         for group in groups {
             let (parent, current, tone) = self.board.member(group[0]);
             let folded = self.folded.contains(&parent.id);
-            let target = f32::from(!folded);
-            let reveal = if let Some(tween) = self.folding.get_mut(&parent.id) {
-                let value = tween.advance(target, ui::motion::FADE, window, cx);
-                if value == target {
-                    self.folding.remove(&parent.id);
-                }
-                value
-            } else {
-                target
-            };
             let height = if group.len() > 1 { 38. } else { 28. };
             let active = current.filter(|t| matches!(t.status.as_str(), "ongoing" | "blocked"));
             let nested_task = active.is_some_and(|task| {
@@ -499,9 +489,6 @@ impl Desktop {
                             p,
                             cx,
                             move |t, _, cx| {
-                                t.folding
-                                    .entry(id.clone())
-                                    .or_insert_with(|| ui::motion::Tween::new(f32::from(!folded)));
                                 if !t.folded.remove(&id) {
                                     t.folded.insert(id.clone());
                                 }
@@ -516,14 +503,13 @@ impl Desktop {
                         .size(px(18.))
                         .justify_center()
                         .flex_none()
-                        .child(icon(
-                            if folded {
-                                r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#
-                            } else {
-                                r#"<path stroke-width="2.5" d="m19 9-7 7-7-7"/>"#
-                            },
-                            12.,
-                            p.muted,
+                        .child(ui::motion::Chevron(
+                            icon(
+                                r#"<path stroke-width="2.5" d="m19 9-7 7-7-7"/>"#,
+                                12.,
+                                p.muted,
+                            ),
+                            if folded { -0.25 } else { 0. },
                         )),
                     )
                 });
@@ -542,12 +528,10 @@ impl Desktop {
             }
 
             let start = usize::from(active.is_none());
-            let end = if reveal > 0. { group.len() } else { 1 };
+            let end = if !folded { group.len() } else { 1 };
             let children = &group[start..end];
             for (i, &member) in children.iter().enumerate() {
-                let fraction = if start + i == 0 { 1. } else { reveal };
-                let full = if i == 0 { 30. } else { 29. };
-                let height = full * fraction;
+                let height = if i == 0 { 30. } else { 29. };
                 y += height;
                 if y < top - 48. || y - height > bottom {
                     skipped += height;
@@ -586,9 +570,11 @@ impl Desktop {
                         })
                         .child(match tone {
                             Tone::Ongoing => ui::motion::spin(icons::mark(tone, p, 0, false)),
-                            Tone::Stalled => {
-                                ui::motion::pulse(icons::mark(tone, p, 0, false), 2000, 0.5)
-                            }
+                            Tone::Stalled => ui::motion::pulse(
+                                icons::mark(tone, p, 0, false),
+                                ui::motion::PULSE_MS,
+                                0.5,
+                            ),
                             _ => icons::mark(tone, p, 0, false).into(),
                         }),
                     cx.listener(move |t, _, _, cx| {
@@ -612,16 +598,7 @@ impl Desktop {
                 let member =
                     Self::workspace_row(active_menu, member, w, fork.then_some(4.), phone, p, cx);
                 let member = member.mt(px(if i == 0 { 2. } else { 1. }));
-                nav = nav.child(if fraction == 1. {
-                    member
-                } else {
-                    div()
-                        .flex_none()
-                        .h(ui::motion::height(px(full), fraction))
-                        .overflow_hidden()
-                        .opacity(fraction)
-                        .child(member)
-                });
+                nav = nav.child(member);
             }
             skipped += 6.;
             y += 6.;
@@ -641,7 +618,6 @@ impl Desktop {
         let cached = view.read(cx).layout.as_ref().and_then(|(key, height)| {
             // Rebuild the accessibility tree when assistive technology is active.
             (!window.is_a11y_active()
-                && self.folding.is_empty()
                 && self.families.is_current(&self.board)
                 && *key == self.workspace_style(window))
             .then_some(*height)

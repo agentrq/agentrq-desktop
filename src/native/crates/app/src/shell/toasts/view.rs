@@ -6,7 +6,111 @@
 //! beside the cached desktop so a countdown never lays out the page.
 use super::*;
 use gpui::WeakEntity;
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+use ui::motion::{TOAST_MOVE, TOAST_OUT};
+
+// Keep only the text and last measured height after a dismissal. The live
+// card and its countdown can be released immediately, even on eviction.
+struct Slot {
+    id: usize,
+    toast: Toast,
+    height: Rc<Cell<gpui::Pixels>>,
+    removed: Option<Instant>,
+}
+
+fn exit_progress(elapsed: Duration) -> (f32, f32) {
+    let opacity = 1. - TOAST_OUT.progress(elapsed);
+    let remaining =
+        1. - TOAST_MOVE.progress(elapsed.saturating_sub(Duration::from_millis(TOAST_OUT.0)));
+    (opacity, remaining)
+}
+
+#[test]
+fn toast_leaves_before_its_neighbours_move() {
+    let at = |ms| exit_progress(Duration::from_millis(ms));
+    assert_eq!(at(0), (1., 1.));
+    assert!(at(100).0 < 1.);
+    assert_eq!(at(200), (0., 1.));
+    assert!(at(350).1 > 0. && at(350).1 < 1.);
+    assert_eq!(at(500), (0., 0.));
+}
+
+fn stack_contents(desktop: &Desktop, w: &mut Window, cx: &gpui::App) -> Vec<gpui::AnyElement> {
+    if cx.reduce_motion() || !ui::motion::presented(w) {
+        return desktop
+            .toasts
+            .iter()
+            .map(|(_, _, card)| card.clone().into_any_element())
+            .collect();
+    }
+    let now = cx.background_executor().now();
+    w.with_global_id("toast-slots".into(), |key, w| {
+        w.with_element_state(key, |old: Option<Vec<Slot>>, w| {
+            let mut slots = old.unwrap_or_default();
+            for (id, toast, _) in &desktop.toasts {
+                if !slots.iter().any(|s| s.id == *id) {
+                    slots.push(Slot {
+                        id: *id,
+                        toast: toast.clone(),
+                        height: Default::default(),
+                        removed: None,
+                    });
+                }
+            }
+            let mut cards = Vec::new();
+            slots.retain_mut(|s| {
+                if let Some((_, _, card)) = desktop.toasts.iter().find(|(id, _, _)| *id == s.id) {
+                    let height = s.height.clone();
+                    cards.push(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .child(card.clone())
+                            .child(
+                                gpui::canvas(
+                                    move |b, _, _| height.set(b.size.height),
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            .into_any_element(),
+                    );
+                    return true;
+                }
+                let elapsed = now.saturating_duration_since(*s.removed.get_or_insert(now));
+                let (opacity, space) = exit_progress(elapsed);
+                if space == 0. || s.height.get() == px(0.) {
+                    return false;
+                }
+                w.request_animation_frame();
+                let slot = div()
+                    .relative()
+                    .flex_none()
+                    .h(s.height.get() * space)
+                    .mt(-px(12.) * (1. - space));
+                cards.push(
+                    slot.when(opacity > 0., |d| {
+                        d.child(
+                            s.toast
+                                .card(s.id, theme::palette(desktop.dark), true, |_, _, _| {})
+                                .opacity(opacity)
+                                .left(px(24.) * (1. - opacity))
+                                .child(div().absolute().inset_0().occlude()),
+                        )
+                    })
+                    .into_any_element(),
+                );
+                true
+            });
+            (cards, slots)
+        })
+    })
+}
 
 const STEP: Duration = Duration::from_millis(50);
 
@@ -16,14 +120,15 @@ impl Render for DesktopWindow {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let desktop = self.0.read(cx);
         let frame = div().relative().size_full();
-        if desktop.toasts.is_empty() {
+        let cards = stack_contents(desktop, w, cx);
+        if cards.is_empty() {
             return frame.child(self.0.clone());
         }
         let stack = ui::overlay::toast_stack(w)
             .font_family(ui::fonts::SANS)
             .text_size(px(12.))
             .line_height(px(16.))
-            .children(desktop.toasts.iter().map(|(_, _, view)| view.clone()));
+            .children(cards);
         // Cached scene replay omits accessibility nodes. Keep the page's
         // fields and actions available while an assistive client is attached.
         let frame = if w.is_a11y_active() {
@@ -165,9 +270,11 @@ impl Render for Card {
                         .w(gpui::relative(fraction)),
                 )
             })
-            .with_animation(("toast-in", id), ui::motion::PANEL.animation(), |d, t| {
-                d.opacity(t).top(ui::motion::slide(12., t))
-            })
+            .with_animation(
+                ("toast-in", id),
+                ui::motion::TOAST_IN.animation(),
+                |d, t| d.opacity(t).top(ui::motion::slide(12., t)),
+            )
             .into_any_element()
     }
 }

@@ -412,11 +412,7 @@ fn bar_title(
     p: Palette,
 ) -> Stateful<Div> {
     let dark = p.stage == theme::DARK.stage;
-    let arrow = if open {
-        r#"<path stroke-width="2" d="M5 15l7-7 7 7"/>"#
-    } else {
-        r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#
-    };
+    let arrow = r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#;
     toggle
         .aria_expanded(open)
         .flex_none()
@@ -466,7 +462,12 @@ fn bar_title(
                     ),
             )
         })
-        .when(!folded, |d| d.child(icon(arrow, 12., p.muted).flex_none()))
+        .when(!folded, |d| {
+            d.child(ui::motion::Chevron(
+                icon(arrow, 12., p.muted).flex_none(),
+                if open { 0.5 } else { 0. },
+            ))
+        })
 }
 
 const SMILE: &str = r#"<g stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/></g>"#;
@@ -1255,17 +1256,11 @@ impl Desktop {
                 let collapsed = thread.chat.collapsed.contains(&fold);
                 // Folded it keeps the title and bar; open it takes up to 45%
                 // of the window, and scrolls past that.
-                let limit = ui::motion::transition(
-                    fold.clone(),
-                    if collapsed {
-                        72.
-                    } else {
-                        ui::scale::units(w.viewport_size().height) * 0.45
-                    },
-                    ui::motion::FADE,
-                    w,
-                    cx,
-                );
+                let limit = if collapsed {
+                    72.
+                } else {
+                    ui::scale::units(w.viewport_size().height) * 0.45
+                };
                 pinned = Some(
                     column()
                         .relative()
@@ -1337,8 +1332,7 @@ impl Desktop {
                 t.chat.map.cancel_jump()
             }
         }));
-        let motion = self.threads[&key].motion.clone();
-        let leaving = motion.frame(cx, p, pad);
+
         let feed = list(
             list_state.clone(),
             cx.processor(move |this, index, w, cx| {
@@ -1346,13 +1340,7 @@ impl Desktop {
                     return div().h(px(0.)).into_any_element();
                 }
                 let row = this.message(&key, index, p, layout, pos.shown, false, w, cx);
-                if let Some(message) = this.threads[&key].messages.get(index) {
-                    motion
-                        .row(index, &message.text, row, w, cx)
-                        .into_any_element()
-                } else {
-                    row.into_any_element()
-                }
+                row.into_any_element()
             }),
         )
         .flex_1()
@@ -1389,7 +1377,6 @@ impl Desktop {
                     .flex_1()
                     .relative()
                     .child(feed)
-                    .children(leaving)
                     .children(map)
                     .children(overlay),
             )

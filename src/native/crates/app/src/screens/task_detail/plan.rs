@@ -351,18 +351,16 @@ impl Desktop {
                 plan.count,
                 p,
             ));
-        let amount = ui::motion::transition("plan-open", f32::from(open), ui::motion::FADE, w, cx);
-        if !open && amount == 0. {
+        if !open {
             return Some(panel);
         }
         let disabled = !self.team().is_empty() || !self.board.replies(key, false).can_send;
         let mut body = column()
             .id("task-plan-body")
-            .max_h(ui::motion::height(w.viewport_size().height * 0.45, amount))
-            .opacity(amount)
+            .max_h(w.viewport_size().height * 0.45)
             .overflow_y_scroll()
             .px(px(12.))
-            .py(px(12. * amount))
+            .py(px(12.))
             .gap(px(6.));
         let comment = |value: &str| {
             text(value.to_owned(), 11., 16.5, secondary(p))

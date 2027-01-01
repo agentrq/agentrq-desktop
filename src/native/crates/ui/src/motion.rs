@@ -18,8 +18,6 @@ mod feedback;
 pub use feedback::{Hover, control, feedback};
 mod indicators;
 pub use indicators::*;
-mod rows;
-pub use rows::Rows;
 
 pub const DEFAULT: Curve = Curve(0.4, 0., 0.2, 1.);
 pub const IN: Curve = Curve(0.4, 0., 1., 1.);
@@ -53,14 +51,34 @@ impl Curve {
 
 #[derive(Clone, Copy)]
 pub struct Timing(pub u64, pub Curve);
+// Surface timings from the pinned desktop frontend. Only these surfaces
+// opt into transitions. Previews, menus other than the account menu, drawers,
+// tabs, page/theme changes, rows, messages and group bodies mount directly.
+// CONTROL, PAPER, SIDEBAR and PROGRESS interpolate in both directions.
+// MODAL and FADE are the card and backdrop on entry only. PALETTE fades
+// both ways for command, workspace and machine search.
 pub const CONTROL: Timing = Timing(150, DEFAULT);
-pub const MENU: Timing = Timing(150, OUT);
-pub const MENU_EXIT: Timing = Timing(100, IN);
+pub const ACCOUNT_IN: Timing = Timing(150, OUT);
+pub const ACCOUNT_OUT: Timing = Timing(100, IN);
 pub const PALETTE: Timing = Timing(180, EASE);
 pub const FADE: Timing = Timing(200, EASE);
-pub const PANEL: Timing = Timing(300, DEFAULT);
+pub const SIDEBAR: Timing = Timing(300, DEFAULT);
+pub const PAPER: Timing = Timing(200, DEFAULT);
+pub const TOAST_IN: Timing = Timing(300, DEFAULT);
+pub const TOAST_OUT: Timing = Timing(200, EASE);
+pub const TOAST_MOVE: Timing = Timing(300, EASE);
 pub const MODAL: Timing = Timing(300, RISE);
 pub const PROGRESS: Timing = Timing(500, DEFAULT);
+pub const UPDATE: Timing = Timing(250, EASE);
+pub const DOWNLOAD: Timing = Timing(300, OUT);
+pub const SWEEP: Timing = Timing(1400, Curve(0.42, 0., 0.58, 1.));
+
+// Repeating indicators use full periods (ms), including both halves of a pulse.
+pub const SPIN_MS: u64 = 1000;
+pub const PULSE_MS: u64 = 2000;
+pub const RUN_MS: u64 = 2400;
+pub const TOAST_LIVE_MS: u64 = 1600;
+pub const TOAST_NEW_MS: u64 = 2000;
 
 impl Timing {
     /// Convert this timing into a GPUI animation.
@@ -185,6 +203,66 @@ pub fn transition(
     })
 }
 
+// Keep a dismissed surface just long enough to paint its exit. Its owner
+// has already restored focus and handled the action. A replacement cancels
+// the old exit, as does switching on reduced motion.
+struct Exit<T> {
+    item: T,
+    start: Option<Instant>,
+}
+
+impl<T> Exit<T> {
+    fn sample(&mut self, now: Instant, timing: Timing) -> f32 {
+        let start = *self.start.get_or_insert(now);
+        1. - timing.progress(now.saturating_duration_since(start))
+    }
+}
+
+/// Return the outgoing item and its remaining opacity only during dismissal.
+pub fn leaving<T: Clone + 'static>(
+    id: &'static str,
+    current: Option<T>,
+    timing: Timing,
+    w: &mut Window,
+    cx: &App,
+) -> Option<(T, f32)> {
+    if cx.reduce_motion() || !foreground(w) {
+        return None;
+    }
+    w.with_global_id(id.into(), |id, w| {
+        w.with_element_state(id, |last: Option<Option<Exit<T>>>, w| {
+            if let Some(item) = current {
+                return (None, Some(Exit { item, start: None }));
+            }
+            if let Some(mut exit) = last.flatten() {
+                let opacity = exit.sample(Instant::now(), timing);
+                if opacity > 0. {
+                    w.request_animation_frame();
+                    return (Some((exit.item.clone(), opacity)), Some(exit));
+                }
+            }
+            (None, None)
+        })
+    })
+}
+
+#[test]
+fn exit_clock_starts_at_dismissal_and_stops_at_the_surface_duration() {
+    let now = Instant::now();
+    for timing in [ACCOUNT_OUT, PALETTE, TOAST_OUT] {
+        let mut exit = Exit {
+            item: (),
+            start: None,
+        };
+        assert_eq!(exit.sample(now, timing), 1.);
+        assert!(exit.sample(now + Duration::from_millis(timing.0 - 1), timing) > 0.);
+        assert_eq!(
+            exit.sample(now + Duration::from_millis(timing.0), timing),
+            0.
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,7 +283,7 @@ mod tests {
         assert_eq!(slide(12., 0.25), px(9.));
         assert_eq!(height(px(40.), 0.5), px(20.));
         assert_eq!(zoom(px(100.), 0.96, 0.5), px(98.));
-        assert_eq!(MENU.animation().duration, Duration::from_millis(150));
+        assert_eq!(ACCOUNT_IN.animation().duration, Duration::from_millis(150));
     }
 
     #[test]

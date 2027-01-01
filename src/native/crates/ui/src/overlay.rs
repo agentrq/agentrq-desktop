@@ -15,14 +15,29 @@ pub fn dialog(card: Stateful<Div>) -> impl IntoElement {
     })
 }
 
-/// Animate a menu at its measured width.
-pub fn menu(card: Stateful<Div>, width: Pixels) -> impl IntoElement {
-    card.with_animation("menu-show", motion::MENU.animation(), move |d, t| {
+/// Ordinary popovers are already placed at their final bounds.
+pub fn menu(card: Stateful<Div>, width: Pixels) -> Stateful<Div> {
+    card.w(width)
+}
+
+/// Only the sidebar account popover has a transition.
+pub fn account_menu(card: Stateful<Div>, width: Pixels, exit: Option<f32>) -> AnyElement {
+    if let Some(t) = exit {
+        return card
+            .relative()
+            .top(motion::slide(4., t))
+            .w(motion::zoom(width, 0.95, t))
+            .opacity(t)
+            .child(div().absolute().inset_0().occlude())
+            .into_any_element();
+    }
+    card.with_animation("menu-show", motion::ACCOUNT_IN.animation(), move |d, t| {
         d.relative()
             .top(motion::slide(4., t))
             .w(motion::zoom(width, 0.95, t))
             .opacity(t)
     })
+    .into_any_element()
 }
 
 /// Fade in the supplied overlay content.
@@ -230,6 +245,7 @@ fn workspace_row(
 }
 
 pub struct Overlay {
+    exit_opacity: Option<f32>,
     workspaces: Option<(Vec<WorkspaceResult>, String)>,
     search_results: Option<(Vec<SearchResult>, String)>,
     menu_style: MenuStyle,
@@ -304,6 +320,7 @@ impl Overlay {
             None
         };
         Self {
+            exit_opacity: None,
             search_results: None,
             workspaces: None,
             menu_style: MenuStyle::Standard,
@@ -338,6 +355,12 @@ impl Overlay {
         self.icons = icons.collect();
         self
     }
+    /// Apply opacity inside the deferred layer after focus and actions have
+    /// returned to the owner. This entity is discarded at the end of the fade.
+    pub fn fade_out(&mut self, opacity: f32) {
+        self.exit_opacity = Some(opacity);
+    }
+
     /// Report whether this overlay is a searchable command palette.
     pub fn is_palette(&self) -> bool {
         self.options.kind == Kind::Palette
@@ -611,7 +634,7 @@ impl Render for Overlay {
                 ))
                 .into_any_element();
         }
-        let mut placement = None;
+
         card = match kind {
             Kind::Menu(anchor) => {
                 let area = self.menu_style.area(anchor, viewport, self.matches.len());
@@ -620,7 +643,7 @@ impl Render for Overlay {
                         card.shadow(vec![])
                             .border_color(rgb(if dark { p.rail } else { p.line }));
                 }
-                placement = Some(area);
+
                 card.absolute()
                     .left(area.left())
                     .top(area.top())
@@ -1021,30 +1044,19 @@ impl Render for Overlay {
             _ => crate::Layer::Dialog,
         };
         let surface = match kind {
-            Kind::Menu(_) => {
-                let area = placement.expect("menus have an anchor and a computed placement");
-                backdrop
-                    .child(
-                        card.with_animation("menu", motion::MENU.animation(), move |d, t| {
-                            d.opacity(t)
-                                .top(area.top() + motion::slide(4., t))
-                                .w(motion::zoom(area.size.width, 0.95, t))
-                        }),
-                    )
-                    .into_any_element()
-            }
+            Kind::Menu(_) | Kind::Drawer => backdrop.child(card).into_any_element(),
+            Kind::Palette if self.exit_opacity.is_some() => backdrop
+                .opacity(self.exit_opacity.unwrap())
+                .child(card)
+                .child(div().absolute().inset_0().occlude())
+                .into_any_element(),
             Kind::Palette => backdrop
                 .child(card)
                 .with_animation("palette-show", motion::PALETTE.animation(), |d, t| {
                     d.opacity(t)
                 })
                 .into_any_element(),
-            Kind::Drawer => fade(backdrop.child(card.with_animation(
-                "drawer",
-                motion::PANEL.animation(),
-                |d, t| d.right(-motion::slide(420., t)),
-            )))
-            .into_any_element(),
+
             _ => {
                 let width = (viewport.width - px(32.)).max(px(0.)).min(px(448.));
                 fade(backdrop.child(card.with_animation(

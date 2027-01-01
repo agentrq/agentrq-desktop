@@ -156,7 +156,7 @@ fn run_icon(status: &str, p: Palette) -> Div {
     if matches!(status, "ongoing" | "processing" | "routed") {
         mark.child(glyph(shape, "")).child(ui::motion::pulse(
             glyph("", inner).absolute().inset_0(),
-            2400,
+            ui::motion::RUN_MS,
             0.45,
         ))
     } else {

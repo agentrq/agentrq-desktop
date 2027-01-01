@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Paint behind the label. Never resize a button's hitbox or defer its action.
-use super::{CONTROL, MENU_EXIT, Tween};
+use super::{CONTROL, Tween};
 use crate::scale::px;
 use gpui::{
     HitboxBehavior, MouseButton, MouseDownEvent, MouseUpEvent, canvas, fill, prelude::*, rgb,
@@ -90,7 +90,7 @@ fn layers(color: u32, alpha: f32, pressed: u32, radius: f32) -> impl IntoElement
                             f.down.set(false)
                         }
                         let hover = f.hover.advance(f32::from(hovered), CONTROL, w, cx);
-                        let press = f.press.advance(f32::from(f.down.get()), MENU_EXIT, w, cx);
+                        let press = f.press.advance(f32::from(f.down.get()), CONTROL, w, cx);
                         if hover > 0. || press > 0. {
                             w.paint_quad(
                                 fill(bounds.inset(px(press)), rgb(color).alpha(alpha * hover))

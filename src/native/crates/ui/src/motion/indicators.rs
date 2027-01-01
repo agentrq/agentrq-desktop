@@ -91,9 +91,10 @@ impl RenderOnce for Indicator {
         // Sampling a one-second revolution once per second would look frozen.
         let scale = u64::from(FPS / fps);
         let timing = match motion {
-            Motion::Spin => {
-                TimedTransformation::rotation(Duration::from_secs(scale), Transformation::default())
-            }
+            Motion::Spin => TimedTransformation::rotation(
+                Duration::from_millis(super::SPIN_MS * scale),
+                Transformation::default(),
+            ),
             Motion::Pulse(period, low) => {
                 TimedTransformation::new(Duration::from_millis(period * scale))
                     .to(Transformation::alpha(low))
@@ -119,7 +120,7 @@ pub fn pulse_dot(diameter: f32, color: u32) -> Indicator {
             diameter,
             color,
         ),
-        2000,
+        super::PULSE_MS,
         0.5,
     )
 }
@@ -146,7 +147,7 @@ pub fn placeholder(color: u32) -> Indicator {
             12.,
             color,
         ),
-        2000,
+        super::PULSE_MS,
         0.5,
     )
 }
@@ -157,6 +158,20 @@ fn bounce(seconds: f32, dot: usize) -> f32 {
         super::Curve(0.8, 0., 1., 1.).at(2. * t) - 1.
     } else {
         -super::Curve(0., 0., 0.2, 1.).at(2. * t - 1.)
+    }
+}
+
+/// Only the chevron turns when a disclosure opens. The body changes immediately.
+#[derive(IntoElement)]
+pub struct Chevron(pub Svg, pub f32);
+
+impl RenderOnce for Chevron {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        let turns = transition("chevron", self.1, CONTROL, w, cx);
+        self.0
+            .with_transformation(Transformation::rotate(gpui::Radians(
+                turns * std::f32::consts::TAU,
+            )))
     }
 }
 

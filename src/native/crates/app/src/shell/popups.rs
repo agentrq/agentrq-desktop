@@ -192,7 +192,7 @@ impl Desktop {
         .detach();
         self.commands = Some(overlay);
     }
-    fn machine_switcher(
+    pub(super) fn machine_switcher(
         &self,
         scope: &FocusHandle,
         p: Palette,
@@ -232,10 +232,12 @@ impl Desktop {
             .border_1()
             .border_color(rgb(p.line))
             .shadow(ui::theme::shadow_2xl())
-            .on_mouse_down_out(cx.listener(|t, _, _, cx| {
-                t.dismiss();
-                cx.notify()
-            }))
+            .when(self.popup == Some(Popup::Machines), |d| {
+                d.on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                    t.dismiss();
+                    cx.notify()
+                }))
+            })
             .capture_key_down(cx.listener(move |t, event: &KeyDownEvent, _, cx| {
                 match event.keystroke.key.as_str() {
                     "escape" => t.dismiss(),
@@ -440,6 +442,74 @@ impl Desktop {
             self.dispatch(Command::Status(key.clone(), status.into()));
         }
     }
+    pub(super) fn profile_popover(
+        &self,
+        scope: &FocusHandle,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        exit: Option<f32>,
+    ) -> Div {
+        let panel = column()
+            .id("popup")
+            .role(Role::Menu)
+            .aria_label(Popup::Profile.title())
+            .track_focus(scope)
+            .occlude()
+            .max_w_full()
+            .max_h_full()
+            .overflow_y_scroll()
+            .bg(rgb(p.stage))
+            .border_1()
+            .when(exit.is_none(), |d| {
+                d.on_mouse_down_out(cx.listener(|this, _, w, cx| {
+                    this.close_menu(&(), w, cx);
+                    this.dismiss();
+                }))
+            });
+        let rail = self.collapsed && !self.menu;
+        let menu_width = if rail {
+            256.
+        } else if self.menu {
+            232.
+        } else {
+            224.
+        };
+        column()
+            .absolute()
+            .inset_0()
+            .justify_end()
+            .pl(px(if self.collapsed && !self.menu {
+                56.
+            } else if self.menu {
+                24.
+            } else {
+                16.
+            }))
+            .pb(px(if rail { 16. } else { 60. }))
+            .pt(px(8.))
+            .child(ui::overlay::account_menu(
+                panel
+                    .p(px(4.))
+                    .gap_0()
+                    .w(px(menu_width))
+                    .border_color(rgb(if self.dark { 0x343438 } else { 0xeaecf0 }))
+                    .shadow(vec![
+                        gpui::BoxShadow::new(
+                            px(0.),
+                            px(12.),
+                            rgba(if self.dark { 0x00000099 } else { 0x0000002e }).into(),
+                        )
+                        .blur_radius(px(16.))
+                        .spread_radius(px(-8.)),
+                    ])
+                    .rounded(px(12.))
+                    .child(self.account_menu(p, w, cx)),
+                px(menu_width),
+                exit,
+            ))
+    }
+
     pub(super) fn overlay(
         &self,
         popup: Popup,
@@ -589,48 +659,7 @@ impl Desktop {
                         px(288.),
                     ));
             }
-            Popup::Profile => {
-                let rail = self.collapsed && !self.menu;
-                let menu_width = if rail {
-                    256.
-                } else if self.menu {
-                    232.
-                } else {
-                    224.
-                };
-                return column()
-                    .absolute()
-                    .inset_0()
-                    .justify_end()
-                    .pl(px(if self.collapsed && !self.menu {
-                        56.
-                    } else if self.menu {
-                        24.
-                    } else {
-                        16.
-                    }))
-                    .pb(px(if rail { 16. } else { 60. }))
-                    .pt(px(8.))
-                    .child(ui::overlay::menu(
-                        panel
-                            .p(px(4.))
-                            .gap_0()
-                            .w(px(menu_width))
-                            .border_color(rgb(if self.dark { 0x343438 } else { 0xeaecf0 }))
-                            .shadow(vec![
-                                gpui::BoxShadow::new(
-                                    px(0.),
-                                    px(12.),
-                                    rgba(if self.dark { 0x00000099 } else { 0x0000002e }).into(),
-                                )
-                                .blur_radius(px(16.))
-                                .spread_radius(px(-8.)),
-                            ])
-                            .rounded(px(12.))
-                            .child(self.account_menu(p, w, cx)),
-                        px(menu_width),
-                    ));
-            }
+            Popup::Profile => return self.profile_popover(scope, p, w, cx, None),
             Popup::RemoveProfile => {
                 return column()
                     .absolute()
@@ -827,7 +856,14 @@ impl Desktop {
             .bg(rgba(if centered { 0x10182899 } else { 0x00000044 }))
             .when(popup != Popup::Task, |d| d.occlude())
             .child(
-                if matches!(popup, Popup::Delete | Popup::Rename | Popup::Move) {
+                if matches!(
+                    popup,
+                    Popup::Delete
+                        | Popup::Rename
+                        | Popup::Move
+                        | Popup::GiveSkill
+                        | Popup::CloneTask
+                ) {
                     ui::overlay::dialog(panel.max_w(px(width))).into_any_element()
                 } else {
                     ui::overlay::menu(panel, px(400.)).into_any_element()

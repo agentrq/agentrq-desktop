@@ -462,21 +462,44 @@ fn preview_has_final_bounds_on_first_draw_and_disappears_on_close(cx: &mut TestA
         cx.set_reduce_motion(false);
         w.draw(cx).clear(cx);
     });
-    let page = view.debug_bounds("content-card").unwrap();
-    for (name, selector) in [("image.png", "guest-card"), ("note.md", "preview-dialog")] {
+    // Inspect the painted frame itself. A transparent animation wrapper can
+    // leave the layout bounds unchanged while hiding the footer entirely.
+    let footer = |w: &gpui::Window| {
+        w.painted_quads().iter().any(|q| {
+            q.background.as_solid() == Some(gpui::rgb(0x18181b).into())
+                && q.bounds.size.width.0 == 1280. * w.scale_factor()
+                && q.bounds.bottom().0 == 720. * w.scale_factor()
+        })
+    };
+    for name in [
+        "image.png",
+        "note.md",
+        "page.html",
+        "file.pdf",
+        "clip.mp3",
+        "graph.dot",
+        "note.txt",
+        "raw.bin",
+    ] {
         view.update(|w, cx| {
             app.update(cx, |d, cx| {
                 d.present_file(crate::attachment::open(
                     name.into(),
                     "",
-                    b"preview".to_vec(),
+                    match name {
+                        "graph.dot" => b"digraph { a -> b }".to_vec(),
+                        "raw.bin" => vec![0, 1],
+                        _ => b"preview".to_vec(),
+                    },
                 ));
                 cx.notify();
             });
             w.draw(cx).clear(cx);
+            assert!(
+                footer(w),
+                "{name} should be fully visible on the opening frame"
+            );
         });
-        let file = view.debug_bounds(selector).unwrap();
-        assert_eq!((file.left(), file.right()), (px(0.), px(1280.)));
         view.update(|w, cx| {
             app.update(cx, |d, cx| {
                 d.preview = None;
@@ -484,8 +507,13 @@ fn preview_has_final_bounds_on_first_draw_and_disappears_on_close(cx: &mut TestA
                 cx.notify();
             });
             w.draw(cx).clear(cx);
+            assert!(!footer(w), "{name} should disappear on the closing frame");
+            assert!(
+                w.painted_quads()
+                    .iter()
+                    .all(|q| q.bounds.size.width.0 < 1280. * w.scale_factor()
+                        || q.background.as_solid() != Some(gpui::rgb(0).into()))
+            );
         });
-        assert!(view.debug_bounds(selector).is_none());
-        assert_eq!(view.debug_bounds("content-card").unwrap(), page);
     }
 }

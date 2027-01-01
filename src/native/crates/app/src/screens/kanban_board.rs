@@ -9,7 +9,7 @@ mod cards;
 #[path = "kanban_board/header.rs"]
 mod header;
 use crate::agent_picker::{self, Picker, Purpose};
-use gpui::{AnimationExt, MouseButton, Render};
+use gpui::{MouseButton, Render};
 use ui::forms::{Action, Choice, Select, SelectKind};
 
 const LANES: [(&str, &str, u32); 5] = [
@@ -376,10 +376,6 @@ impl Render for Drag {
             .bg(rgb(self.2.hover))
             .rounded(px(12.))
             .shadow(ui::theme::shadow_md())
-            .with_animation("lift", ui::motion::MENU.animation(), |d, t| {
-                d.w(ui::motion::zoom(px(180.), 0.96, t))
-                    .opacity(0.8 + 0.2 * t)
-            })
     }
 }
 impl Desktop {
@@ -584,12 +580,11 @@ impl Desktop {
                 )
                 .child(fill())
                 .child(badge(cards.len(), p));
-            let motion = self.list_rows[&lane_id].motion.clone();
-            let leaving = motion.frame(cx, p, 16.);
+
             let lane_scope = scope.clone();
             let list = gpui::list(
                 handle.clone(),
-                cx.processor(move |this, index: usize, w, cx| {
+                cx.processor(move |this, index: usize, _, cx| {
                     let slot = column()
                         .w_full()
                         .min_w_0()
@@ -606,9 +601,7 @@ impl Desktop {
                             (handle.clone(), index),
                             cx,
                         ));
-                        motion
-                            .row(index, &this.pages.board.cards[card].task.title, item, w, cx)
-                            .into_any_element()
+                        item.into_any_element()
                     } else if index == 0 {
                         slot.child(
                             text("No tasks", 11., 16.5, p.muted)
@@ -648,14 +641,7 @@ impl Desktop {
                     .h_full()
                     .rounded(px(12.))
                     .child(head)
-                    .child(
-                        column()
-                            .relative()
-                            .min_h_0()
-                            .flex_1()
-                            .child(list)
-                            .children(leaving),
-                    )
+                    .child(column().relative().min_h_0().flex_1().child(list))
                     .when(i > 0 && scope.team.is_empty(), |d| {
                         d.drag_over::<Drag>(move |style, _, _, _| style.bg(rgb(p.hover)))
                             .on_drop(
@@ -1211,7 +1197,7 @@ impl Desktop {
                     }
                 }),
             ));
-        Some(layer.child(ui::overlay::dialog(card.child(actions))))
+        Some(layer.child(card.child(actions)))
     }
     fn run_spin(&mut self, signed: bool, cx: &mut Context<Self>) {
         let Some(spin) = self.pages.board.spin.as_ref() else {

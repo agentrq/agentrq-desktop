@@ -433,9 +433,11 @@ impl Controls {
                         (crate::theme::Tone::Ongoing, true) => {
                             crate::motion::spin(mark(tone, p, 0, false))
                         }
-                        (crate::theme::Tone::Stalled, true) => {
-                            crate::motion::pulse(mark(tone, p, 0, false), 2000, 0.5)
-                        }
+                        (crate::theme::Tone::Stalled, true) => crate::motion::pulse(
+                            mark(tone, p, 0, false),
+                            crate::motion::PULSE_MS,
+                            0.5,
+                        ),
                         _ => mark(tone, p, 0, reduced).into(),
                     }),
             );

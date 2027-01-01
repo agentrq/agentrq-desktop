@@ -168,27 +168,16 @@ impl Render for Desktop {
         } else {
             // A breakpoint change is a new layout, not a request to open the
             // menu. Do not leave offscreen navigation in the tab order.
-            let target = if compact && sidebar {
-                280.
+            let inset = if attachment || compact {
+                if sidebar { 280. } else { 0. }
             } else {
-                sidebar_width
-            };
-            let inset = if attachment {
-                0.
-            } else {
-                ui::motion::transition(
-                    ("sidebar-motion", usize::from(compact)),
-                    target,
-                    ui::motion::PANEL,
-                    w,
-                    cx,
-                )
+                ui::motion::transition("sidebar-motion", sidebar_width, ui::motion::SIDEBAR, w, cx)
             };
             if sidebar {
                 // The phone menu takes input across its full width at once.
                 let content = self.sidebar(p, w, cx);
                 frame = frame.child(if compact {
-                    content.opacity(inset / target)
+                    content
                 } else {
                     div()
                         .flex_none()
@@ -197,16 +186,6 @@ impl Render for Desktop {
                         .w(px(inset))
                         .child(content)
                 });
-            } else if inset > 0. {
-                frame = frame.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .w(px(inset))
-                        .h_full()
-                        .bg(rgb(p.stage))
-                        .opacity(inset / 280.),
-                );
             }
             let mut panel_inset = inset;
             let card = guest::CardInsets::new(compact, tabs);
@@ -411,16 +390,8 @@ impl Render for Desktop {
                         .child(page),
                 )
             }
-            let open = self.guest.is_some();
-            // An attachment replaces the page. Skip the browser tween entirely
-            // so there is no residual panel to draw on the first frame after close.
-            let fraction = if attachment {
-                1.
-            } else {
-                ui::motion::transition("guest-motion", f32::from(open), ui::motion::PANEL, w, cx)
-            };
             if let Some(panel) = &self.guest {
-                self.panel_width = panel.read(cx).layout_width((width - panel_inset).max(0.));
+                let panel_width = panel.read(cx).layout_width((width - panel_inset).max(0.));
                 panel.update(cx, |panel, cx| {
                     panel.layout(
                         panel_inset,
@@ -440,17 +411,8 @@ impl Render for Desktop {
                         .flex()
                         .h_full()
                         .flex_none()
-                        .w(px(self.panel_width * fraction))
+                        .w(px(panel_width))
                         .child(panel.clone()),
-                );
-            } else if fraction > 0. {
-                frame = frame.child(
-                    div()
-                        .flex_none()
-                        .w(px(self.panel_width * fraction))
-                        .h_full()
-                        .bg(rgb(p.stage))
-                        .opacity(fraction),
                 );
             }
             if compact && self.menu && !attachment {
@@ -511,8 +473,22 @@ impl Render for Desktop {
             }
         }
         let mut frame = root.pt(height).child(frame).children(bar).children(menus);
-        if let Some(notice) = cx.try_global::<system::updates::Notice>().cloned() {
-            frame = frame.child(Self::update_banner(notice, height, p, cx));
+        let update = cx.try_global::<system::updates::Notice>().cloned();
+        let closing = ui::motion::leaving("update-exit", update.clone(), ui::motion::UPDATE, w, cx);
+        if let Some(notice) = update {
+            let banner = Self::update_banner(notice, height, p, w, cx);
+            frame = frame.child(banner.with_animation(
+                "update-enter",
+                ui::motion::UPDATE.animation(),
+                move |d, t| d.opacity(t).top(height - ui::motion::slide(44., t)),
+            ));
+        } else if let Some((notice, t)) = closing {
+            frame = frame.child(
+                Self::update_banner(notice, height, p, w, cx)
+                    .opacity(t)
+                    .top(height - ui::motion::slide(44., t))
+                    .child(div().absolute().inset_0().occlude()),
+            );
         }
         if self.popup != Some(Popup::Help) {
             self.help_scroll.set_offset(Default::default());
@@ -529,7 +505,7 @@ impl Render for Desktop {
         );
         if let (Some(card), Some(focus)) = (work_confirmation, scope.as_ref()) {
             frame = frame.child(
-                ui::Layer::Confirmation.wrap(
+                ui::Layer::Confirmation.wrap(ui::overlay::fade(
                     column()
                         .id("work-confirmation-layer")
                         .absolute()
@@ -553,22 +529,45 @@ impl Render for Desktop {
                             cx.notify()
                         }))
                         .child(card),
-                ),
+                )),
             );
         }
         frame = self.show_preview(frame, scope.as_ref(), width, height, p, cx);
+        let account = ui::motion::leaving(
+            "account-exit",
+            scope.clone().filter(|_| self.popup == Some(Popup::Profile)),
+            ui::motion::ACCOUNT_OUT,
+            w,
+            cx,
+        );
+        let machines = ui::motion::leaving(
+            "machines-exit",
+            scope
+                .clone()
+                .filter(|_| self.popup == Some(Popup::Machines)),
+            ui::motion::PALETTE,
+            w,
+            cx,
+        );
         if let (Some(popup), Some(scope)) = (self.popup, scope) {
             let layer = self.overlay(popup, height, &scope, p, w, cx);
-            frame = if matches!(
+            frame = if popup == Popup::Machines {
+                frame.child(ui::Layer::Dialog.wrap(layer.with_animation(
+                    "machines-in",
+                    ui::motion::PALETTE.animation(),
+                    |d, t| d.opacity(t),
+                )))
+            } else if matches!(
                 popup,
-                Popup::Machines
-                    | Popup::RemoveProfile
+                Popup::RemoveProfile
                     | Popup::Merge
                     | Popup::Fork
                     | Popup::Report
                     | Popup::Help
                     | Popup::Delete
                     | Popup::Rename
+                    | Popup::GiveSkill
+                    | Popup::CloneTask
                     | Popup::Move
             ) {
                 let surface =
@@ -580,6 +579,24 @@ impl Render for Desktop {
                 frame.child(surface.wrap(ui::overlay::fade(layer)))
             } else {
                 frame.child(ui::Layer::Popup.wrap(layer))
+            }
+        } else if self.commands.is_none() && self.preview.is_none() && !attachment {
+            if let Some((scope, opacity)) = account {
+                frame = frame.child(ui::Layer::Popup.wrap(self.profile_popover(
+                    &scope,
+                    p,
+                    w,
+                    cx,
+                    Some(opacity),
+                )));
+            } else if let Some((scope, opacity)) = machines {
+                frame = frame.child(
+                    ui::Layer::Dialog.wrap(
+                        self.machine_switcher(&scope, p, w, cx)
+                            .opacity(opacity)
+                            .child(div().absolute().inset_0().occlude()),
+                    ),
+                );
             }
         }
         if let Some((path, _)) = &self.saved {
@@ -670,7 +687,6 @@ impl Desktop {
             frame = frame.child(
                 column()
                     .id("preview-dialog")
-                    .debug_selector(|| "preview-dialog".into())
                     .role(Role::Dialog)
                     .aria_label(name.clone())
                     .when_some(scope.filter(|_| self.popup.is_none()), |d, focus| {
@@ -755,6 +771,13 @@ impl Desktop {
         if let Some(layer) = self.spin_layer(p, w, cx) {
             frame = frame.child(layer)
         }
+        let exiting = ui::motion::leaving(
+            "palette-exit",
+            self.commands.clone().filter(|c| c.read(cx).is_palette()),
+            ui::motion::PALETTE,
+            w,
+            cx,
+        );
         if let Some(commands) = &self.commands {
             // Palette offsets are relative to the page. Anchored menus already
             // use window coordinates, including the application menu bar.
@@ -769,6 +792,19 @@ impl Desktop {
             } else {
                 frame.child(commands.clone())
             };
+        } else if let Some((palette, opacity)) = exiting
+            && self.popup.is_none()
+            && self.preview.is_none()
+            && self.guest.is_none()
+        {
+            palette.update(cx, |panel, _| panel.fade_out(opacity));
+            frame = frame.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .when(!self.titlebar.mac, |d| d.top(height))
+                    .child(palette),
+            );
         }
         if let Some(notice) = &self.maintenance {
             let (scope, _) = self

@@ -75,7 +75,7 @@ impl Toast {
             .rounded_full()
             .when(new, |d| d.bg(rgb(pick(0xe8f2ea, 0x2a342b))))
             .child(div().absolute().inset_0().child(if new && !paused {
-                motion::pulse(ring, 1000, 0.45)
+                motion::pulse(ring, motion::TOAST_NEW_MS, 0.45)
             } else {
                 ring.into()
             }))
@@ -97,7 +97,7 @@ impl Toast {
                     d.child(if paused || kind == "disconnected" {
                         dot.into()
                     } else {
-                        motion::pulse(dot, 800, 0.45)
+                        motion::pulse(dot, motion::TOAST_LIVE_MS, 0.45)
                     })
                 },
             )

@@ -149,8 +149,6 @@ pub struct Desktop {
     titlebar: titlebar::TitleBar,
     families: Families,
     folded: HashSet<String>,
-    folding: HashMap<String, ui::motion::Tween>,
-    panel_width: f32,
     toasts: Vec<(usize, Toast, Entity<toasts::view::Card>)>,
     toast_serial: usize,
     plain_toast: Option<usize>,
@@ -204,10 +202,9 @@ pub struct Desktop {
 #[derive(Default)]
 struct ListRows {
     keys: Vec<String>,
-    motion: ui::motion::Rows,
 }
 
-// Compare borrowed IDs on scroll. Only materialize the motion and anchoring
+// Compare borrowed IDs on scroll. Only materialize the scroll anchoring
 // snapshot if a row was inserted, removed or moved.
 #[derive(Clone, Copy, PartialEq)]
 enum RowKey<'a> {
@@ -275,12 +272,7 @@ fn keyed_list_state<'a>(
         .zip(rows[head..].iter().rev())
         .take_while(|(a, b)| a == b)
         .count();
-    records.motion.change(
-        &state,
-        head,
-        old[head..].iter().map(String::as_str),
-        rows[head..].iter().map(String::as_str),
-    );
+
     state.splice(head..old.len() - tail, rows.len() - head - tail);
     if top.item_ix > 0 || top.offset_in_item > px(0.) {
         let places: HashMap<&String, usize> = rows.iter().zip(0..).collect();
@@ -556,8 +548,6 @@ impl Desktop {
             },
             families: Default::default(),
             folded: HashSet::new(),
-            folding: HashMap::new(),
-            panel_width: 0.,
             toasts: vec![],
             toast_serial: 0,
             plain_toast: None,

@@ -759,11 +759,10 @@ impl Desktop {
             self.path.clone(),
             names,
         );
-        let motion = self.list_rows[&self.path].motion.clone();
-        let leaving = motion.frame(cx, p, pad + 16.);
+
         let list = list(
             state,
-            cx.processor(move |this, index: usize, w, cx| {
+            cx.processor(move |this, index: usize, _, cx| {
                 let order = items.clone();
                 let links = paths.clone();
                 let navigate = cx.listener(move |t, e: &KeyDownEvent, w, cx| {
@@ -1153,8 +1152,7 @@ impl Desktop {
                         );
                     }
                 }
-                let label = task.map_or("", |i| this.search_tasks()[i].title.as_str());
-                motion.row(index, label, section, w, cx)
+                section.into_any_element()
             }),
         )
         .min_h_0()
@@ -1243,8 +1241,7 @@ impl Desktop {
                 .flex_1()
                 .min_h_0()
                 .relative()
-                .child(list)
-                .children(leaving),
+                .child(list),
         )
     }
 }

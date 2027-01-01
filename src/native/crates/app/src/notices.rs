@@ -14,7 +14,8 @@ impl Desktop {
         notice: Notice,
         top: gpui::Pixels,
         p: Palette,
-        cx: &Context<Self>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Div {
         let bar = row()
             .absolute()
@@ -29,7 +30,11 @@ impl Desktop {
             .font_weight(FontWeight::MEDIUM)
             .occlude()
             .shadow(theme::shadow_lg())
-            .child(icon(UPDATE, 14., 0x4ade80));
+            .child(if matches!(notice, Notice::Progress { .. }) {
+                ui::motion::spin(icon(UPDATE, 14., 0x4ade80))
+            } else {
+                icon(UPDATE, 14., 0x4ade80).into()
+            });
         match notice {
             Notice::Offer(sender) => {
                 let decline = sender.clone();
@@ -57,19 +62,41 @@ impl Desktop {
                     .child(icon(CLOSE, 14., 0x9ca3af)),
                 )
             }
-            Notice::Progress { label, percent } => bar
-                .child(div().flex_1().truncate().child(label))
-                .when_some(percent, |d, percent| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .h(px(2.))
-                            .w(gpui::relative(percent as f32 / 100.))
-                            .bg(rgb(0x4ade80)),
-                    )
-                }),
+            Notice::Progress { label, percent } => {
+                let fill = div().h_full().bg(rgb(0x4ade80));
+                let progress = if let Some(value) = percent {
+                    let fraction = ui::motion::transition(
+                        "update-percent",
+                        f32::from(value) / 100.,
+                        ui::motion::DOWNLOAD,
+                        w,
+                        cx,
+                    );
+                    fill.w(gpui::relative(fraction)).into_any_element()
+                } else if cx.reduce_motion() {
+                    fill.w(gpui::relative(1. / 3.)).into_any_element()
+                } else {
+                    fill.relative()
+                        .w(gpui::relative(1. / 3.))
+                        .with_animation(
+                            "update-sweep",
+                            ui::motion::SWEEP.animation().repeat(),
+                            |d, t| d.left(gpui::relative((4. * t - 1.) / 3.)),
+                        )
+                        .into_any_element()
+                };
+                bar.child(div().flex_1().truncate().child(label)).child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .w_full()
+                        .h(px(2.))
+                        .overflow_hidden()
+                        .bg(rgba(0xffffff26))
+                        .child(progress),
+                )
+            }
         }
     }
 
@@ -152,6 +179,7 @@ fn update_decision_and_download_timeout(cx: &mut gpui::TestAppContext) {
     for (x, accept) in [(1025., false), (967., true)] {
         let (tx, rx) = async_channel::bounded(1);
         cx.update(|w, cx| {
+            cx.set_reduce_motion(true);
             cx.set_global(Notice::Offer(tx));
             w.draw(cx).clear(cx);
         });

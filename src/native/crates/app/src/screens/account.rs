@@ -333,6 +333,7 @@ impl Render for Page {
         } else {
             px(0.)
         };
+        let animate = !(billing_dialog && self.demo && self.query("demo") == "quote");
         let overlay = modal.map(|(content, close)| {
             let opening = self.dialog_focus.is_none();
             let (focus, _) = self
@@ -490,15 +491,22 @@ impl Render for Page {
                             },
                         )
                         .child(content);
-                    if billing_dialog && self.demo && self.query("demo") == "quote" {
+                    if !animate {
                         card.into_any_element()
                     } else {
                         ui::overlay::dialog(card).into_any_element()
                     }
                 });
+            let backdrop = |layer: gpui::Div| {
+                if animate {
+                    ui::overlay::fade(layer).into_any_element()
+                } else {
+                    layer.into_any_element()
+                }
+            };
             if team_title.is_some() && !confirmation && !large_team_form {
                 ui::Layer::Dialog
-                    .wrap(overlay.absolute().inset_0().size_full())
+                    .wrap(backdrop(overlay.absolute().inset_0().size_full()))
                     .into_any_element()
             } else {
                 // The confirmation covers the viewport even in a scrolled settings tab.
@@ -510,7 +518,7 @@ impl Render for Page {
                 })
                 .at(
                     gpui::point(px(0.), top),
-                    overlay.w(size.width).h(size.height - top),
+                    backdrop(overlay.w(size.width).h(size.height - top)),
                 )
                 .into_any_element()
             }
