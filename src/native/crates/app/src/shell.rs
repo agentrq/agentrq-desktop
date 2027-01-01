@@ -92,6 +92,7 @@ enum Popup {
     Help,
     Report,
     Projects,
+    ProTeam,
     New,
 }
 #[cfg(feature = "preview")]
@@ -121,6 +122,9 @@ pub struct Desktop {
     zoom: system::Zoom,
     menu: bool,
     collapsed: bool,
+    sidebar_initialized: bool,
+    pro_row: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    pro_size: gpui::Size<gpui::Pixels>,
     titlebar: titlebar::TitleBar,
     folded: HashSet<String>,
     folding: HashMap<String, ui::motion::Tween>,
@@ -503,6 +507,9 @@ impl Desktop {
             zoom: Default::default(),
             menu: false,
             collapsed: false,
+            sidebar_initialized: false,
+            pro_row: Default::default(),
+            pro_size: Default::default(),
             titlebar: titlebar::TitleBar {
                 mac: cfg!(all(target_os = "macos", not(test))),
                 ..Default::default()
@@ -706,6 +713,14 @@ impl Desktop {
                         self.machines = None;
                     } else {
                         self.preview = None;
+                    }
+                }
+                "tab" if matches!(self.popup, Some(Popup::Projects | Popup::ProTeam)) => {
+                    self.popup = None;
+                    if k.modifiers.shift {
+                        _w.focus_prev(cx)
+                    } else {
+                        _w.focus_next(cx)
                     }
                 }
                 "tab" => self.navigation.step(k.modifiers.shift, _w, cx),
@@ -1090,22 +1105,32 @@ impl Desktop {
                     ));
             }
             Popup::Profile => {
+                let rail = self.collapsed && !self.menu;
+                let menu_width = if rail {
+                    256.
+                } else if self.menu {
+                    232.
+                } else {
+                    224.
+                };
                 return column()
                     .absolute()
                     .inset_0()
                     .justify_end()
                     .pl(px(if self.collapsed && !self.menu {
-                        68.
+                        56.
+                    } else if self.menu {
+                        24.
                     } else {
                         16.
                     }))
-                    .pb(px(60.))
+                    .pb(px(if rail { 16. } else { 60. }))
                     .pt(px(8.))
                     .child(ui::overlay::menu(
                         panel
                             .p(px(4.))
                             .gap_0()
-                            .w(px(if self.menu { 248. } else { 224. }))
+                            .w(px(menu_width))
                             .border_color(rgb(if self.dark { 0x343438 } else { 0xeaecf0 }))
                             .shadow(vec![
                                 gpui::BoxShadow::new(
@@ -1118,7 +1143,7 @@ impl Desktop {
                             ])
                             .rounded(px(12.))
                             .child(self.account_menu(p, cx)),
-                        px(if self.menu { 248. } else { 224. }),
+                        px(menu_width),
                     ));
             }
             Popup::RemoveProfile => {
@@ -1218,22 +1243,8 @@ impl Desktop {
             Popup::Find | Popup::New | Popup::Workspaces | Popup::Machines => {
                 panel = panel.child("Loading…")
             }
-            Popup::Projects => {
-                let left = if w.viewport_size().width < px(1024.) {
-                    16.
-                } else if self.collapsed {
-                    72.
-                } else {
-                    264.
-                };
-                return column().absolute().inset_0().pl(px(left)).pt(px(174.)).child(
-                    panel.w(px(240.)).rounded(px(12.)).p(px(4.))
-                    .child(text("Projects is part of AgentRQ Pro: plan your team's work in projects and issues.",12.,20.,p.quiet).whitespace_normal().px(px(8.)).py(px(6.)))
-                    .child(button("pro-mail","Ask about AgentRQ Pro",p,cx,|t,_,cx|{
-                        t.dismiss();
-                        cx.open_url("mailto:license@agentrq.com?subject=AgentRQ%20Pro%3A%20projects&body=Hi%20AgentRQ%20team%2C%0A%0AWe%20would%20like%20to%20use%20projects%20on%20our%20server.%20Please%20tell%20us%20about%20AgentRQ%20Pro.%0A%0AThanks!")
-                    }).px(px(8.)).py(px(6.)).child("Ask about AgentRQ Pro"))
-                );
+            Popup::Projects | Popup::ProTeam => {
+                return self.pro_note(popup, scope, p, w, cx);
             }
             Popup::Report => return self.report_dialog(scope, p, w, cx),
             Popup::Help => {
@@ -1427,7 +1438,20 @@ impl Render for Desktop {
         theme::set_high_contrast(self.contrast);
         let p = theme::palette(self.dark);
         let width = ui::scale::units(w.viewport_size().width);
-        let compact = width < 1024.;
+        if !self.sidebar_initialized {
+            self.collapsed = width < 1024.;
+            self.sidebar_initialized = true;
+        }
+        if matches!(self.popup, Some(Popup::Projects | Popup::ProTeam))
+            && self.pro_size != w.viewport_size()
+        {
+            self.popup = None;
+        }
+        // Reserve the full work area for a narrow native browser panel.
+        let compact = width < 768. || (width < 1024. && self.guest.is_some());
+        if !compact {
+            self.menu = false;
+        }
         if self.demo || self.connection.signed {
             self.sync_guest(w, cx);
         }
@@ -1475,7 +1499,10 @@ impl Render for Desktop {
             .track_focus(&focus)
             .on_key_down(cx.listener(Self::key))
             .on_scroll(cx.listener(|this, _, _, cx| {
-                if this.popup == Some(Popup::Workspace) {
+                if matches!(
+                    this.popup,
+                    Some(Popup::Workspace | Popup::Projects | Popup::ProTeam)
+                ) {
                     this.popup = None;
                     cx.notify()
                 }
