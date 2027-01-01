@@ -46,6 +46,75 @@ fn terminal_question_is_for_the_active_agent_only() {
     assert!(!waiting_for_terminal(&board, &key, &thread));
 }
 
+// A reaction is often the only content in a badge. A minimal Linux install
+// can have no emoji face at all. Share the same fallback with the picker.
+pub(super) const QUICK: [&str; 8] = ["👍", "❤️", "😂", "😮", "🙏", "✅", "👀", "🎉"];
+
+fn reaction_art(emoji: &str) -> Option<&'static str> {
+    Some(match emoji {
+        "👍" => {
+            r##"<rect x="1" y="10" width="5" height="11" rx="1" fill="#eda018"/><path d="M6 11C10 9 11 5 11 2C11 0 15 1 15 5L14 9H20Q23 9 22 13L20 20Q19 22 17 22H11L6 20Z" fill="#ffc629"/><path d="M14 9H19Q16 11 18 13H22M17 16H21M17 19H20" stroke="#e68e18" fill="none" stroke-linecap="round"/>"##
+        }
+        "❤️" | "❤" => {
+            r##"<path d="M12 22L3 13C-4 4 7 -2 12 6C17 -2 28 4 21 13Z" fill="#ef394e"/>"##
+        }
+        "😂" => {
+            r##"<circle cx="12" cy="12" r="11" fill="#ffcc36"/><path d="M5 10L8 8L10 10M14 10L16 8L19 10" fill="none" stroke="#62380c" stroke-width="2"/><path d="M6 13H18Q12 27 6 13"/><path d="M5 10Q-4 14 3 17Q7 16 5 10M19 10Q28 14 21 17Q17 16 19 10" fill="#39aaff"/>"##
+        }
+        "😮" => {
+            r##"<circle cx="12" cy="12" r="11" fill="#ffcc36"/><circle cx="8" cy="9" r="2"/><circle cx="16" cy="9" r="2"/><ellipse cx="12" cy="16" rx="3" ry="4"/>"##
+        }
+        "🙏" => {
+            r##"<path d="M11 1L3 18L8 21L12 16L16 21L21 18L13 1Z" fill="#ffc629"/><path stroke="#d18719" d="M12 2V16"/><path fill="#4285d6" d="M3 16L10 21L8 24H0ZM21 16L14 21L16 24H24Z"/>"##
+        }
+        "✅" => {
+            r##"<rect x="1" y="1" width="22" height="22" rx="4" fill="#48ae51"/><path stroke="white" stroke-width="3" fill="none" d="M5 12L10 17L20 6"/>"##
+        }
+        "👀" => {
+            r##"<g fill="white" stroke="#999"><ellipse cx="6" cy="12" rx="5" ry="9"/><ellipse cx="18" cy="12" rx="5" ry="9"/></g><circle cx="4" cy="13" r="3"/><circle cx="16" cy="13" r="3"/>"##
+        }
+        "🎉" => {
+            r##"<path d="M1 23L7 6L18 17Z" fill="#ffa415"/><path d="M5 13L11 19M10 5L12 1M19 12L23 11" stroke="#d73d79" stroke-width="2"/><path d="M14 9L21 3M14 5L15 2" stroke="#4c8cdf" stroke-width="2"/><circle cx="20" cy="7" r="1.5" fill="#42ae57"/>"##
+        }
+        _ => return None,
+    })
+}
+pub(super) fn reaction_glyph(emoji: &str, size: f32, cx: &gpui::App) -> Div {
+    use std::sync::{Arc, OnceLock};
+    static FACE: OnceLock<Option<&'static str>> = OnceLock::new();
+    let face = FACE.get_or_init(|| {
+        let available = cx.text_system().all_font_names();
+        ["Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"]
+            .into_iter()
+            .find(|name| available.iter().any(|f| f == name))
+    });
+    let frame = row().flex_none().justify_center().size(px(size + 3.));
+    if face.is_none()
+        && let Some(art) = reaction_art(emoji)
+    {
+        let xml = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 24 24">{art}</svg>"#
+        );
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Svg, xml.into_bytes());
+        return frame.child(gpui::img(gpui::ImageSource::Image(Arc::new(image))).size(px(size)));
+    }
+    frame
+        .text_size(px(size))
+        .line_height(px(size + 2.))
+        .when_some(*face, |d, face| d.font_family(face))
+        .child(emoji.to_owned())
+}
+
+#[test]
+fn quick_reactions_have_fallbacks_without_replacing_other_graphemes() {
+    for emoji in QUICK {
+        assert!(reaction_art(emoji).is_some());
+    }
+    assert_eq!(reaction_art("❤"), reaction_art("❤️"));
+    assert_eq!(reaction_art("👍🏽"), None);
+    assert_eq!(reaction_art("🦀"), None);
+}
+
 // The panel must also work on installations without a color emoji font.
 fn comment_icon(p: Palette) -> gpui::Svg {
     if p.stage == theme::DARK.stage {
@@ -1713,29 +1782,36 @@ impl Desktop {
         }
         body = body.child(block.id(("message", i)));
         if let Some(badges) = thread.chat.badges.get(&i) {
-            body = body.child(row().justify_end().gap(px(4.)).mt(px(-4.)).children(
-                badges.iter().map(|badge| {
+            let group = row()
+                .h(px(24.))
+                .gap(px(6.))
+                .px(px(10.))
+                .rounded_full()
+                .shadow_sm()
+                .bg(rgb(if self.dark { 0x3f3f46 } else { 0xe5e7eb }))
+                .children(badges.iter().map(|badge| {
                     let label = badge.label();
-                    text(
-                        if badge.count == 1 {
-                            badge.emoji.clone()
-                        } else {
-                            format!("{} {}", badge.emoji, badge.count)
-                        },
-                        13.,
-                        18.,
-                        p.button,
-                    )
-                    .id(format!("reaction-{i}-{}", badge.emoji))
-                    .aria_label(label.clone())
-                    .hint(label, Side::Top, p)
-                    .rounded_full()
-                    .px(px(6.))
-                    .bg(rgb(if self.dark { 0x3f3f46 } else { 0xe5e7eb }))
-                    .border_1()
-                    .border_color(rgb(p.line))
-                }),
-            ));
+                    row()
+                        .id(format!("reaction-{i}-{}", badge.emoji))
+                        .role(Role::Image)
+                        .aria_label(label.clone())
+                        .hint(label, Side::Top, p)
+                        .gap(px(2.))
+                        .child(reaction_glyph(&badge.emoji, 12., cx))
+                        .when(badge.count > 1, |d| {
+                            d.child(
+                                text(badge.count.to_string(), 9., 9., p.quiet)
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                        })
+                }));
+            body = body.child(
+                row()
+                    .justify_end()
+                    .mt(px(if m.mine { -8. } else { -4. }))
+                    .when(m.mine, |d| d.mr(px(8.)))
+                    .child(group),
+            );
         }
         if !m.files.is_empty() {
             let mut chips =

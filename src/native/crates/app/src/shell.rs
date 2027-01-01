@@ -1292,7 +1292,7 @@ impl Desktop {
             Popup::Agent => return self.agent_menu(panel, w, cx),
             Popup::Emoji | Popup::React => {
                 let mut options = row().flex_wrap().gap(px(2.));
-                for emoji in ["👍", "❤️", "😂", "😮", "🙏", "✅", "👀", "🎉"] {
+                for emoji in task_detail::QUICK {
                     options = options.child(
                         button(emoji, emoji, p, cx, move |t, w, cx| {
                             t.dismiss();
@@ -1317,7 +1317,7 @@ impl Desktop {
                         .rounded_full()
                         .text_size(px(16.))
                         .justify_center()
-                        .child(emoji),
+                        .child(task_detail::reaction_glyph(emoji, 16., cx)),
                     );
                 }
                 if popup == Popup::Emoji {
