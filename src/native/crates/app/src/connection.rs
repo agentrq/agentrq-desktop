@@ -250,6 +250,13 @@ impl Desktop {
                     }
                 }
             }
+            Update::TaskRead(key, result) => {
+                let thread = self.threads.entry(key).or_default();
+                // A refresh failure must leave the live editor and its draft in place.
+                if thread.load != Some(client::live::DetailRead::Loaded) {
+                    thread.load = result;
+                }
+            }
             Update::AgentSession(id, resuming) => {
                 if resuming {
                     self.connection.resuming.insert(id);
@@ -709,6 +716,24 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
                 });
             };
 
+            use client::api::Error;
+            use client::live::DetailRead;
+            let gone = DetailRead::failure(&Error::Http(404, serde_json::Value::Null));
+            assert_eq!(gone, DetailRead::Gone);
+            let failed = DetailRead::failure(&Error::Timeout);
+            assert_eq!(failed, DetailRead::Failed("request timed out".into()));
+            for read in [
+                Some(gone),
+                None,
+                Some(failed.clone()),
+                None,
+                Some(DetailRead::Loaded),
+            ] {
+                d.receive(Update::TaskRead(key.clone(), read.clone()), cx);
+                assert_eq!(d.threads[&key].load, read);
+            }
+            d.receive(Update::TaskRead(key.clone(), Some(failed)), cx);
+            assert_eq!(d.threads[&key].load, Some(DetailRead::Loaded));
             d.receive(Update::AgentSession(key.id.clone(), true), cx);
             assert!(d.connection.resuming.contains(&key.id));
             d.receive(Update::AgentSession(key.id.clone(), false), cx);

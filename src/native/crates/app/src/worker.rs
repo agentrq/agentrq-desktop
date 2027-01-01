@@ -76,6 +76,7 @@ pub enum Update {
     ),
     SignedOut(bool),
     Clock(String),
+    TaskRead(Key, Option<client::live::DetailRead>),
     AgentSession(String, bool),
     Disconnected,
     Reconnected,
@@ -941,6 +942,14 @@ async fn online(
                     }
                     let _ = out.send(feed).await;
                 }
+                if state.team.is_empty()
+                    && let Some(key) = &state.current
+                    && let Some(read) = frame.state.detail_reads.get(&key.id)
+                {
+                    let _ = out
+                        .send(Update::TaskRead(key.clone(), Some(read.clone())))
+                        .await;
+                }
                 if frame.state.status == Status::Online
                     && let Some(error) = frame.errors.first()
                 {
@@ -1094,6 +1103,7 @@ async fn online(
                     state.previous.clear();
                     links.replace(0, &[], &[]);
                     if let Some(k) = key {
+                        let _ = out.send(Update::TaskRead(k.clone(), None)).await;
                         if state.team.is_empty() {
                             live.open_task(&k.space, &k.id);
                             live.mark_read(&k.id);
@@ -1108,12 +1118,28 @@ async fn online(
                                     .collect();
                                 let _ = out.send(Update::Suggestions(k, suggestions)).await;
                             }
-                        } else if let Ok(detail) =
-                            r::get_teams_team_id_tasks_task_id(&state.team, &k.id)
-                                .send(api)
-                                .await
-                            && let Some(t) = detail.task
-                        {
+                        } else {
+                            use client::live::DetailRead;
+                            let detail =
+                                match r::get_teams_team_id_tasks_task_id(&state.team, &k.id)
+                                    .send(api)
+                                    .await
+                                {
+                                    Ok(detail) => detail,
+                                    Err(e) => {
+                                        let _ = out
+                                            .send(Update::TaskRead(
+                                                k,
+                                                Some(DetailRead::failure(&e)),
+                                            ))
+                                            .await;
+                                        continue;
+                                    }
+                                };
+                            let Some(t) = detail.task else {
+                                let _ = out.send(Update::TaskRead(k, Some(DetailRead::Gone))).await;
+                                continue;
+                            };
                             let plan = detail.plan.map(|v| {
                                 crate::conversation::plan::Plan::parse(
                                     v.content.as_deref().unwrap_or_default(),
@@ -1135,7 +1161,15 @@ async fn online(
                             let groups = links.resolve(&k.id, api, &mut names, &mut requested);
                             let _ = out.send(Update::Links(k.clone(), groups)).await;
                             let _ = out
-                                .send(Update::Feed(k, 0, messages, Activity::Trajectory(vec![])))
+                                .send(Update::Feed(
+                                    k.clone(),
+                                    0,
+                                    messages,
+                                    Activity::Trajectory(vec![]),
+                                ))
+                                .await;
+                            let _ = out
+                                .send(Update::TaskRead(k, Some(DetailRead::Loaded)))
                                 .await;
                         }
                     }

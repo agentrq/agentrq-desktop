@@ -214,6 +214,60 @@ impl Desktop {
                 Thread::default()
             }
         });
+        use client::live::DetailRead;
+        if !self.demo && self.connection.signed && thread.load != Some(DetailRead::Loaded) {
+            let state = thread.load.clone();
+            self.watch_terminal(&key.space, true, false, false, cx);
+            let panel = column()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .p(px(32.));
+            let (title, detail, retry) = match state {
+                Some(DetailRead::Gone) => (
+                    "Task not found",
+                    "This task does not exist, or it was deleted or moved.".to_string(),
+                    false,
+                ),
+                Some(DetailRead::Failed(error)) => ("The task didn't load", error, true),
+                _ => {
+                    let label = if self.connection.offline {
+                        "The server is not available right now. Trying again…"
+                    } else {
+                        "Loading task…"
+                    };
+                    return panel.child(
+                        text(label, 14., 21., p.quiet)
+                            .id("task-loading")
+                            .role(Role::Status)
+                            .aria_label(label),
+                    );
+                }
+            };
+            return panel
+                .child(text(title, 18., 28., p.ink).font_weight(FontWeight::BOLD))
+                .child(
+                    text(detail, 14., 22., p.quiet)
+                        .max_w(px(420.))
+                        .text_center(),
+                )
+                .when(retry, |d| {
+                    d.child(
+                        button("task-retry", "Try again", p, cx, move |t, _, _| {
+                            t.threads.entry(key.clone()).or_default().load = None;
+                            t.dispatch(Command::Open(Some(key.clone())));
+                        })
+                        .mt(px(8.))
+                        .px(px(14.))
+                        .py(px(7.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .child(text("Try again", 14., 20., p.ink)),
+                    )
+                });
+        }
         let asking = self.connection.team_id.is_empty()
             && !self.connection.resuming.contains(&key.id)
             && waiting_for_terminal(&self.board, &key, thread);

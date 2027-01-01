@@ -189,6 +189,7 @@ impl Upload {
     }
 }
 pub struct Thread {
+    pub load: Option<client::live::DetailRead>,
     pub saving_blockers: bool,
     pub starting_agent: Option<(String, Option<String>)>,
     pub chat: crate::conversation::Chat,
@@ -221,6 +222,7 @@ impl Default for Thread {
         list.set_follow_mode(FollowMode::Tail);
         Self {
             list,
+            load: None,
             saving_blockers: false,
             starting_agent: None,
             chat: Default::default(),

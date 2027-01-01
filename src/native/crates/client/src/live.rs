@@ -181,8 +181,24 @@ pub enum Status {
     Maintenance,
     Expired,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DetailRead {
+    Loaded,
+    Gone,
+    Failed(String),
+}
+impl DetailRead {
+    pub fn failure(error: &Error) -> Self {
+        match error {
+            Error::Http(404, _) => Self::Gone,
+            _ => Self::Failed(error.to_string()),
+        }
+    }
+}
 #[derive(Clone, Default)]
 pub struct Snapshot {
+    /// Only the current frame's completed reads, keyed by task, excluding superseded requests.
+    pub detail_reads: HashMap<String, DetailRead>,
     /// Next server offset by filter. None means the last page was short.
     pub pages: HashMap<String, Option<usize>>,
     /// Candidate task changes since the preceding published frame.
@@ -750,6 +766,7 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                 });
                 subscriptions.retain(|s:&mpsc::UnboundedSender<_>|s.send(frame.clone()).is_ok());
                 store.state.changed=HashSet::new();
+                store.state.detail_reads=HashMap::new();
                 tick.reset();
                 dirty=false;
                 continue;
@@ -849,6 +866,10 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                 Ok(mut detail) if store.reads.get(&id) == Some(&rev) => {
                     if let Some(task) = detail.task.take() {
                         store.answer(&id, rev, task);
+                        store
+                            .state
+                            .detail_reads
+                            .insert(id.clone(), DetailRead::Loaded);
                         if let Some(t) = store.state.tasks.get_mut(&id) {
                             let t = Arc::make_mut(t);
                             if t.draft_revision <= rev {
@@ -861,11 +882,16 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                         }
                     } else {
                         store.reads.remove(&id);
+                        store.state.detail_reads.insert(id, DetailRead::Gone);
                         errors.push(Error::Invalid("missing task"));
                     }
                 }
                 Err(e) if store.reads.get(&id) == Some(&rev) => {
                     store.reads.remove(&id);
+                    store
+                        .state
+                        .detail_reads
+                        .insert(id.clone(), DetailRead::failure(&e));
                     if matches!(e, Error::Http(404, _)) {
                         store.opened.remove(&id);
                         store.remove(&id);
