@@ -193,9 +193,11 @@ impl PermissionLogger for ConsoleLogger {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize)]
 struct StoreState {
+    #[serde(skip)]
     loaded: bool,
+    #[serde(rename = "origins")]
     record: BTreeMap<String, BTreeMap<String, PermissionDecision>>,
 }
 
@@ -228,10 +230,18 @@ impl<F: PermissionFs, L: PermissionLogger> PermissionStore<F, L> {
         }
     }
 
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, StoreState> {
+        self.state
+            .lock()
+            .expect("permission state mutation panicked")
+    }
+
+    /// Directory shared by the profiles' permission files.
     pub fn folder(&self) -> &Path {
         &self.folder
     }
 
+    /// Permission file for this profile.
     pub fn file(&self) -> &Path {
         &self.file
     }
@@ -242,7 +252,7 @@ impl<F: PermissionFs, L: PermissionLogger> PermissionStore<F, L> {
     /// Performs synchronous filesystem reads. The Tauri glue must call this off
     /// the UI / main thread.
     pub fn load(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock_state();
         if state.loaded {
             return;
         }
@@ -262,11 +272,13 @@ impl<F: PermissionFs, L: PermissionLogger> PermissionStore<F, L> {
         }
     }
 
+    /// Look up a remembered decision without prompting the user.
     pub fn get(&self, origin: &str, permission: &str) -> Option<PermissionDecision> {
-        let state = self.state.lock().unwrap();
+        let state = self.lock_state();
         state.record.get(origin)?.get(permission).copied()
     }
 
+    /// Store a recognized decision and ignore unknown answers.
     pub fn set(&self, origin: &str, permission: &str, decision: &str) {
         let Some(decision) = PermissionDecision::parse(decision) else {
             return;
@@ -274,9 +286,10 @@ impl<F: PermissionFs, L: PermissionLogger> PermissionStore<F, L> {
         self.set_decision(origin, permission, decision);
     }
 
+    /// Apply immediately and attempt to persist the decision.
     pub fn set_decision(&self, origin: &str, permission: &str, decision: PermissionDecision) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.lock_state();
             state
                 .record
                 .entry(origin.to_string())
@@ -290,17 +303,14 @@ impl<F: PermissionFs, L: PermissionLogger> PermissionStore<F, L> {
     pub fn remove(&self, origin: &str, permission: Option<&str>) {
         let permission = permission.filter(|p| !p.is_empty());
         {
-            let mut state = self.state.lock().unwrap();
-            if !state.record.contains_key(origin) {
+            let mut state = self.lock_state();
+            let Some(perms) = state.record.get_mut(origin) else {
                 return;
-            }
+            };
             if let Some(permission) = permission {
-                let perms = state.record.get_mut(origin).unwrap();
                 perms.remove(permission);
-                if perms.is_empty() {
-                    state.record.remove(origin);
-                }
-            } else {
+            }
+            if permission.is_none() || perms.is_empty() {
                 state.record.remove(origin);
             }
         }
@@ -309,7 +319,7 @@ impl<F: PermissionFs, L: PermissionLogger> PermissionStore<F, L> {
 
     /// Every decision, by site, for the Site permissions list. Sorted, so it does not shuffle.
     pub fn list(&self) -> Vec<SitePermissions> {
-        let state = self.state.lock().unwrap();
+        let state = self.lock_state();
         state
             .record
             .iter()
@@ -328,7 +338,7 @@ impl<F: PermissionFs, L: PermissionLogger> PermissionStore<F, L> {
 
     /// The profile is gone: so is everything it answered.
     pub fn forget(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock_state();
         state.record.clear();
         drop(state);
         if let Err(err) = self.fs.rm(&self.file) {
@@ -340,43 +350,18 @@ impl<F: PermissionFs, L: PermissionLogger> PermissionStore<F, L> {
     }
 
     fn persist(&self) {
-        let _persist_guard = self.persist_lock.lock().unwrap();
-        let record = {
-            let state = self.state.lock().unwrap();
-            state.record.clone()
-        };
-
+        let _persist_guard = self.persist_lock.lock().expect("permission write panicked");
+        // Snapshot directly into JSON. Release the state lock before disk I/O.
+        let text = serde_json::to_string_pretty(&*self.lock_state());
         let temporary = PathBuf::from(format!("{}.tmp", self.file.display()));
-
-        let mut origins = serde_json::Map::new();
-        for (origin, permissions) in &record {
-            let mut perms_map = serde_json::Map::new();
-            for (permission, decision) in permissions {
-                perms_map.insert(
-                    permission.clone(),
-                    Value::String(decision.as_str().to_string()),
-                );
-            }
-            origins.insert(origin.clone(), Value::Object(perms_map));
-        }
-        let body = serde_json::json!({ "origins": origins });
-        let text = serde_json::to_string_pretty(&body).unwrap();
-
-        if let Err(err) = self.fs.mkdir(&self.folder) {
-            self.logger.warn(&format!(
-                "[side-panel] site permissions could not be saved, and last only until the app quits: {}",
-                err.message
-            ));
-            return;
-        }
-        if let Err(err) = self.fs.write_file(&temporary, &text) {
-            self.logger.warn(&format!(
-                "[side-panel] site permissions could not be saved, and last only until the app quits: {}",
-                err.message
-            ));
-            return;
-        }
-        if let Err(err) = self.fs.rename(&temporary, &self.file) {
+        let saved = text
+            .map_err(|error| FsError::new(error.to_string()))
+            .and_then(|text| {
+                self.fs.mkdir(&self.folder)?;
+                self.fs.write_file(&temporary, &text)?;
+                self.fs.rename(&temporary, &self.file)
+            });
+        if let Err(err) = saved {
             self.logger.warn(&format!(
                 "[side-panel] site permissions could not be saved, and last only until the app quits: {}",
                 err.message

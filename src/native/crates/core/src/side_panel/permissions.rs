@@ -264,20 +264,11 @@ impl<S: PermissionStoreBackend + 'static> PermissionBroker<S> {
         }
 
         let guest_id = guest.map(|g| g.id).unwrap_or(0);
-        let mut to_settle = Vec::new();
-        let mut state = self.state.lock().unwrap();
-        let earlier_ids: Vec<u64> = state
-            .pending
-            .iter()
-            .filter(|(_, w)| w.guest_id == guest_id)
-            .map(|(&id, _)| id)
-            .collect();
-
-        to_settle.extend(
-            earlier_ids.into_iter().filter_map(|earlier_id| {
-                remove_pending(&mut state, &*self.timers, earlier_id, false)
-            }),
-        );
+        let mut state = self
+            .state
+            .lock()
+            .expect("permission request mutation panicked");
+        let to_settle = self.cancel_pending(&mut state, guest_id);
 
         let id = state.next_id;
         state.next_id += 1;
@@ -290,7 +281,9 @@ impl<S: PermissionStoreBackend + 'static> PermissionBroker<S> {
             self.deadline_ms,
             Box::new(move || {
                 let settlement = state_weak.upgrade().and_then(|state_arc| {
-                    let mut state = state_arc.lock().unwrap();
+                    let mut state = state_arc
+                        .lock()
+                        .expect("permission request mutation panicked");
                     remove_pending(&mut state, &*timers_clone, id, false)
                 });
                 settlement
@@ -329,6 +322,7 @@ impl<S: PermissionStoreBackend + 'static> PermissionBroker<S> {
         (self.ask)(question);
     }
 
+    /// Check permission without starting a prompt.
     pub fn check(
         &self,
         _guest: Option<&GuestPage>,
@@ -348,9 +342,13 @@ impl<S: PermissionStoreBackend + 'static> PermissionBroker<S> {
             .all(|k| self.store.get(&origin, k) == Some(PermissionDecision::Allow))
     }
 
+    /// Settle a pending prompt once. Late answers return false.
     pub fn answer(&self, id: u64, decision: &str) -> bool {
         let removed = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self
+                .state
+                .lock()
+                .expect("permission request mutation panicked");
             if let Some(waiting) = state.pending.remove(&id) {
                 self.timers.clear_timer(waiting.timer);
                 Some(waiting)
@@ -378,21 +376,27 @@ impl<S: PermissionStoreBackend + 'static> PermissionBroker<S> {
         true
     }
 
+    fn cancel_pending(&self, state: &mut BrokerState, guest_id: u64) -> Vec<PendingSettlement> {
+        let ids: Vec<_> = state
+            .pending
+            .iter()
+            .filter(|(_, waiting)| waiting.guest_id == guest_id)
+            .map(|(&id, _)| id)
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| remove_pending(state, &*self.timers, id, false))
+            .collect()
+    }
+
+    /// Deny the guest's pending prompts and notify callers outside the lock.
     pub fn cancel_for(&self, guest_id: u64) {
-        let to_settle = {
-            let mut state = self.state.lock().unwrap();
-            let ids: Vec<u64> = state
-                .pending
-                .iter()
-                .filter(|(_, w)| w.guest_id == guest_id)
-                .map(|(&id, _)| id)
-                .collect();
-
-            ids.into_iter()
-                .filter_map(|id| remove_pending(&mut state, &*self.timers, id, false))
-                .collect::<Vec<_>>()
-        };
-
+        let to_settle = self.cancel_pending(
+            &mut self
+                .state
+                .lock()
+                .expect("permission request mutation panicked"),
+            guest_id,
+        );
         for (cb, id, granted) in to_settle {
             cb(granted);
             (self.settled)(id);
