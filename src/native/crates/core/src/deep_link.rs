@@ -23,9 +23,10 @@ pub const DEEP_LINK_SCHEME_TAURI: &str = "agentrq-tauri";
 
 /// Top-level sections a link may address. These mirror the route table in
 /// `frontend/src/app.js`; a link outside them has no destination.
-pub const LINKABLE_SECTIONS: [&str; 9] = [
+pub const LINKABLE_SECTIONS: [&str; 10] = [
     "workspaces",
     "tasks",
+    "kanban",
     "events",
     "workflows",
     "pano",
@@ -84,6 +85,11 @@ pub fn parse_deep_link(url: &str, scheme: &str) -> Option<String> {
         "analytics" | "settings" if !rest.is_empty() => return None,
         "sessions" if rest.len() != 1 => return None,
         "machines" if rest.len() > 1 => return None,
+        "kanban" => match rest {
+            [] => {}
+            [chat, _, _] if chat == "chat" => {}
+            _ => return None,
+        },
         "pano" => match rest {
             [] | [_] => {}
             [chat, _, _] | [_, chat, _, _] if chat == "chat" => {}
@@ -228,6 +234,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn task_pages_and_board_links_preserve_the_chat_and_filters() {
+        for path in [
+            "kanban",
+            "kanban/chat/w/t",
+            "tasks/active",
+            "tasks/completed",
+            "tasks/paused",
+            "tasks/ongoing",
+            "tasks/notstarted",
+            "tasks/pending",
+            "tasks/scheduled",
+            "tasks/scheduled/w/t/instances",
+            "tasks/active/w/t",
+            "workspaces/w",
+            "workspaces/w?filter=completed",
+            "workspaces/w/tasks/new?fork=f",
+            "workspaces/w/tasks/t/edit",
+            "workspaces/w/board",
+            "workspaces/w/board/chat/t",
+            "workspaces/w/tasks/t/instances",
+        ] {
+            assert_eq!(
+                parse(&format!("agentrq://{path}")),
+                Some(format!("/{path}"))
+            );
+        }
+        for bad in [
+            "kanban/extra",
+            "kanban/chat/w",
+            "kanban/chat/w/t/extra",
+            "kanban/chat/w/%2F",
+        ] {
+            assert!(parse(&format!("agentrq://{bad}")).is_none());
+        }
+    }
     #[test]
     fn opens_machine_tabs_terminals_and_account_settings() {
         for path in [
