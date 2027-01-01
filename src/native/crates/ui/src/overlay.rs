@@ -385,6 +385,56 @@ impl Render for Overlay {
             .flex_col()
             .max_h((viewport.height - px(32.)).max(px(1.)))
             .overflow_y_scroll();
+        if kind == Kind::Confirm {
+            use crate::{
+                confirmation::{Confirmation, Variant},
+                forms::Action,
+            };
+            let prompt = Confirmation::new(
+                Variant::Danger,
+                self.options.title.clone(),
+                p,
+                crate::scale::units(viewport.width) < 640.,
+            );
+            let mut footer = prompt.footer();
+            for (i, label) in self.options.actions.iter().enumerate() {
+                let action = if i == 0 {
+                    Action::Cancel
+                } else if i + 1 == self.options.actions.len() {
+                    prompt.variant.action()
+                } else {
+                    Action::Secondary
+                };
+                footer = footer.child(
+                    action
+                        .render(
+                            i,
+                            label,
+                            p,
+                            false,
+                            cx.listener(move |v, _, w, cx| v.close(Outcome::Chosen(i), w, cx)),
+                        )
+                        .when(i == self.active, |d| {
+                            d.aria_active_descendant()
+                                .when(keyboard, |d| d.border_color(rgb(p.accent)))
+                        }),
+                );
+            }
+            let body = div()
+                .child(self.options.description.clone())
+                .children(self.options.content.clone());
+            let inner = prompt.render(
+                body,
+                footer,
+                cx.listener(|v, _, w, cx| v.close(Outcome::Dismissed, w, cx)),
+            );
+            return fade(
+                backdrop
+                    .p(px(16.))
+                    .child(dialog(card.max_w(px(448.)).child(inner))),
+            )
+            .into_any_element();
+        }
         let mut placement = None;
         card = match kind {
             Kind::Menu(anchor) => {

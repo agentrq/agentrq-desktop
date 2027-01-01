@@ -13,7 +13,6 @@ const MOON: &str = r#"<path stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.6
 const MONITOR: &str = r#"<path stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>"#;
 const SETTINGS: &str = r#"<path stroke-width="1.75" d="M10.343 3.94c.09-.542.56-.94 1.11-.94h1.093c.55 0 1.02.398 1.11.94l.149.894c.07.424.384.764.78.93.398.164.855.142 1.205-.108l.737-.527a1.125 1.125 0 011.45.12l.773.774c.39.389.44 1.002.12 1.45l-.527.737c-.25.35-.272.806-.107 1.204.165.397.505.71.93.78l.893.15c.543.09.94.559.94 1.109v1.094c0 .55-.397 1.02-.94 1.11l-.894.149c-.424.07-.764.383-.929.78-.165.398-.143.854.107 1.204l.527.738c.32.447.269 1.06-.12 1.45l-.774.773a1.125 1.125 0 01-1.449.12l-.738-.527c-.35-.25-.806-.272-1.203-.107-.398.165-.71.505-.781.929l-.149.894c-.09.542-.56.94-1.11.94h-1.094c-.55 0-1.019-.398-1.11-.94l-.148-.894c-.071-.424-.384-.764-.781-.93-.398-.164-.854-.142-1.204.108l-.738.527c-.447.32-1.06.269-1.45-.12l-.773-.774a1.125 1.125 0 01-.12-1.45l.527-.737c.25-.35.272-.806.108-1.204-.165-.397-.506-.71-.93-.78l-.894-.15c-.542-.09-.94-.56-.94-1.109v-1.094c0-.55.398-1.02.94-1.11l.894-.149c.424-.07.765-.383.93-.78.165-.398.143-.854-.108-1.204l-.526-.738a1.125 1.125 0 01.12-1.45l.773-.773a1.125 1.125 0 011.45-.12l.737.527c.35.25.807.272 1.204.107.397-.165.71-.505.78-.929l.15-.894z"/><path stroke-width="1.75" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>"#;
 const LOGOUT: &str = r#"<path stroke-width="1.75" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9"/>"#;
-const BIN: &str = r#"<path stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>"#;
 const CROSS: &str = r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#;
 const ADD: &str = r#"<path stroke-width="2" d="M12 4v16m8-8H4"/>"#;
 
@@ -531,92 +530,16 @@ impl Desktop {
         narrow: bool,
         cx: &Context<Self>,
     ) -> Div {
-        let danger = if self.dark { 0xff6467 } else { 0xe7000b };
-        let close = button("close", "Close", p, cx, |t, _, _| t.popup = None)
-            .p(px(6.))
-            .child(icon(CROSS, 16., p.muted));
-        let actions = row()
-            .when(narrow, |d| d.flex_col_reverse().items_stretch())
-            .justify_end()
-            .gap(px(if narrow { 8. } else { 12. }))
-            .border_t_1()
-            .border_color(rgb(if self.dark { 0x27272a } else { 0xf3f4f6 }))
-            .bg(rgb(if self.dark { 0x121214 } else { 0xfbfcfd }))
-            .px(px(if narrow { 16. } else { 20. }))
-            .py(px(12.))
-            .child(
-                button("cancel", "Cancel", p, cx, |t, _, _| t.popup = None)
-                    .h(px(38.))
-                    .px(px(17.))
-                    .justify_center()
-                    .child(ui::rows::tracked(
-                        "CANCEL",
-                        11.,
-                        1.1,
-                        if self.dark { 0xd4d4d8 } else { 0x4a5565 },
-                        FontWeight::BLACK,
-                    )),
-            )
-            .child(
-                button("delete", "Delete", p, cx, |t, _, _| {
-                    if let Some(id) = t.connection.removing.take().filter(|id| *id != t.profile) {
-                        if t.demo {
-                            t.connection.profiles.retain(|p| p.id != id);
-                        } else {
-                            t.dispatch(Command::Remove(id));
-                        }
-                    }
-                    t.dismiss();
-                })
-                .h(px(38.))
-                .px(px(21.))
-                .justify_center()
-                .rounded(px(4.))
-                .bg(rgb(0xe7000b))
-                .child(ui::rows::tracked(
-                    "DELETE",
-                    11.,
-                    1.1,
-                    0xffffff,
-                    FontWeight::BLACK,
-                )),
-            );
-        let message = "This signs that account out on this computer and forgets its session. Nothing on the server is deleted.";
-        let body = if narrow {
-            column().px(px(24.)).pt(px(28.)).pb(px(24.))
-        } else {
-            row().items_start().px(px(32.)).pt(px(32.)).pb(px(28.))
-        };
-        let mark = row()
-            .size(px(40.))
-            .flex_none()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(rgb(if self.dark { 0x4a2325 } else { 0xffe2e2 }))
-            .bg(rgb(if self.dark { 0x301b1e } else { 0xfef2f2 }))
-            .justify_center()
-            .child(icon(BIN, 20., danger));
-        let words = column()
-            .when(!narrow, |d| d.flex_1())
-            .min_w_0()
-            .gap(px(8.))
-            .child(text("Remove profile", 20., 32., p.ink).font_weight(FontWeight::BOLD))
-            .child(
-                text(message, 14., 22.75, p.quiet)
-                    .whitespace_normal()
-                    .font_weight(FontWeight::MEDIUM),
-            );
-        column()
-            .relative()
-            .flex_none()
-            .child(body.gap(px(16.)).child(mark).child(words))
-            .child(actions)
-            .child(
-                close
-                    .absolute()
-                    .right(px(if narrow { 16. } else { 20. }))
-                    .top(px(if narrow { 30. } else { 34. })),
-            )
+        use ui::confirmation::{Confirmation, Variant};
+        Confirmation::new(Variant::Danger, "Remove profile", p, narrow).prompt(
+            "This signs that account out on this computer and forgets its session. Nothing on the server is deleted.",
+            "Delete", false,cx, |t,_| t.popup=None, |t,_| {
+                if let Some(id) = t.connection.removing.take().filter(|id| *id != t.profile) {
+                    if t.demo { t.connection.profiles.retain(|p| p.id != id); }
+                    else { t.dispatch(Command::Remove(id)); }
+                }
+                t.dismiss();
+            })
     }
 }
 

@@ -5,6 +5,7 @@
 //! Shared native controls, input, font and color tokens, and icon geometry.
 pub mod agent_logo;
 pub use agent_logo::agent_logo;
+pub mod confirmation;
 pub mod controls;
 pub mod copy;
 pub mod fonts;

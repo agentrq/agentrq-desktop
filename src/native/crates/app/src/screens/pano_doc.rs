@@ -2096,18 +2096,14 @@ impl Desktop {
                         let team = team.clone();
                         let note = note.clone();
                         if remove {
-                            t.choose(
-                                "Stop sharing this note?",
-                                vec!["Cancel".into(), "Stop sharing".into()],
-                                None,
+                            t.ask(
+                                "Stop sharing",
+                                "Stop sharing this note?".into(),
+                                "Stop sharing",
                                 p,
                                 w,
                                 cx,
-                                move |t, i, _, cx| {
-                                    if i == 1 {
-                                        t.switch_share(note.clone(), team.clone(), true, cx)
-                                    }
-                                },
+                                move |t, cx| t.switch_share(note.clone(), team.clone(), true, cx),
                             )
                         } else {
                             t.switch_share(note, team, false, cx)
