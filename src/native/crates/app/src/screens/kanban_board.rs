@@ -329,18 +329,7 @@ async fn start_in_fork(
     String,
     std::result::Result<Option<String>, (&'static str, Error)>,
 )> {
-    let fork = r::post_workspaces_id_forks(
-        &k.space,
-        &r::PostWorkspacesIdForksBody {
-            name: Some(name),
-            ..Default::default()
-        },
-    )
-    .send(&api)
-    .await?
-    .workspace
-    .and_then(|w| w.id)
-    .ok_or(Error::Invalid("Missing fork id"))?;
+    let fork = actions::create_fork(&api, &k.space, name).await?;
     // Only progress is optional. Closing the popup drops the receiver, but
     // the move and launch still need to finish and report their result.
     let _ = tx.send("Moving…").await;
@@ -366,25 +355,13 @@ async fn change(api: &Api, k: &Key, action: Change) -> Result<()> {
                     .await?;
             }
             if let Some(order) = order {
-                r::patch_workspaces_id_tasks_task_id_order(s, id, &Default::default())
-                    .json(&json!({"order":{"value":order}}))
-                    .send(api)
-                    .await?;
+                actions::submit(api, k, actions::Change::Order(order)).await?;
             }
         }
         #[cfg(test)]
         Change::Move(dest) => actions::move_to(api, k, &dest).await?,
-        Change::Proposal(true) => {
-            r::patch_workspaces_id_tasks_task_id_assignee(s, id, &Default::default())
-                .json(&json!({"assignee":{"value":"agent"}}))
-                .send(api)
-                .await?;
-        }
-        Change::Proposal(false) => {
-            r::post_workspaces_id_tasks_task_id_respond(s, id, &Default::default())
-                .json(&json!({"response":{"action":"reject"}}))
-                .send(api)
-                .await?;
+        Change::Proposal(accept) => {
+            actions::submit(api, k, actions::Change::Proposal(accept)).await?;
         }
     }
     Ok(())

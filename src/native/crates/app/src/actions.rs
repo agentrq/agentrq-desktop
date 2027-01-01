@@ -25,6 +25,21 @@ pub(crate) enum Change {
     Deliver(String),
     Elicit(String, String, Option<Value>),
 }
+pub(super) async fn create_fork(api: &Api, workspace: &str, name: String) -> Result<String> {
+    r::post_workspaces_id_forks(
+        workspace,
+        &r::PostWorkspacesIdForksBody {
+            name: Some(name),
+            ..Default::default()
+        },
+    )
+    .send(api)
+    .await?
+    .workspace
+    .and_then(|w| w.id)
+    .ok_or(client::api::Error::Invalid("Missing fork id"))
+}
+
 pub(super) async fn move_to(api: &Api, k: &Key, dest: &str) -> Result<()> {
     r::patch_workspaces_id_tasks_task_id_workspace(&k.space, &k.id, &Default::default())
         .json(&json!({"workspace":{"value":dest}}))
@@ -49,32 +64,14 @@ pub(crate) async fn submit(api: &Api, k: &Key, change: Change) -> Result<Option<
                 .await?;
         }
         Change::MoveToFork(name) => {
-            let dest = r::post_workspaces_id_forks(
-                s,
-                &r::PostWorkspacesIdForksBody {
-                    name: Some(name),
-                    ..Default::default()
-                },
-            )
-            .send(api)
-            .await?
-            .workspace
-            .and_then(|w| w.id)
-            .ok_or(client::api::Error::Invalid("Missing fork id"))?;
-            r::patch_workspaces_id_tasks_task_id_workspace(s, id, &Default::default())
-                .json(&json!({"workspace":{"value":dest}}))
-                .send(api)
-                .await
-                .map_err(|e| {
-                    client::api::Error::Network(format!("Fork created, move failed. {e}"))
-                })?;
+            let dest = create_fork(api, &k.space, name).await?;
+            move_to(api, k, &dest).await.map_err(|e| {
+                client::api::Error::Network(format!("Fork created, move failed. {e}"))
+            })?;
             return Ok(Some(format!("/workspaces/{dest}/tasks/{id}")));
         }
         Change::Move(dest) => {
-            r::patch_workspaces_id_tasks_task_id_workspace(s, id, &Default::default())
-                .json(&json!({"workspace":{"value":dest}}))
-                .send(api)
-                .await?;
+            move_to(api, k, &dest).await?;
             return Ok(Some(format!("/workspaces/{dest}/tasks/{id}")));
         }
         Change::Delete => {
