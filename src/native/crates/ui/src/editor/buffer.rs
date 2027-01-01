@@ -65,6 +65,7 @@ pub(super) fn byte(text: &str, index: usize) -> Option<usize> {
 #[derive(Default)]
 pub(super) struct Buffer {
     pub current: Snapshot,
+    pub max_utf16: Option<usize>,
     pub marked: Option<Range<usize>>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
@@ -92,6 +93,31 @@ impl Buffer {
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.current.selection());
         self.current.text.get(r.clone())?;
+        // The input limit counts UTF-16 units, excluding the selected text.
+        // Never cut a scalar or erase the selection for an insertion that cannot fit.
+        let s = if let Some(limit) = self.max_utf16 {
+            let keep = self.current.text[..r.start].encode_utf16().count()
+                + self.current.text[r.end..].encode_utf16().count();
+            let room = limit.saturating_sub(keep);
+            let mut left = room;
+            let end = s
+                .char_indices()
+                .find_map(|(i, c)| {
+                    if c.len_utf16() > left {
+                        Some(i)
+                    } else {
+                        left -= c.len_utf16();
+                        None
+                    }
+                })
+                .unwrap_or(s.len());
+            if end == 0 && !s.is_empty() {
+                return None;
+            }
+            &s[..end]
+        } else {
+            s
+        };
         let continuing =
             typing && r.is_empty() && self.typing.is_some_and(|t| t.elapsed().as_millis() < 1000);
         self.typing = typing.then(std::time::Instant::now);
@@ -129,7 +155,10 @@ impl Buffer {
         if trail {
             insertion.push(' ');
         }
-        self.edit(Some(range), &insertion);
+        let Some(inserted) = self.edit(Some(range), &insertion) else {
+            return false;
+        };
+        let caret = caret.min(inserted.end);
         self.current.anchor = caret;
         self.current.cursor = caret;
         true
@@ -192,4 +221,24 @@ fn phrase_replaces_current_selection_and_keeps_caret_before_padding() {
     b.current.cursor -= 1;
     b.insert_phrase("word");
     assert_eq!(b.current.text, "猫 word 🐾");
+}
+
+#[test]
+fn capped_edits_preserve_selection_and_unicode_boundaries() {
+    let mut b = Buffer {
+        max_utf16: Some(4),
+        ..Default::default()
+    };
+    assert_eq!(b.edit(None, "a😀xy"), Some(0..6));
+    assert_eq!(b.current.text, "a😀x");
+    assert_eq!(b.type_text("!"), None);
+    assert_eq!(b.edit(Some(0..1), "😀"), None);
+    assert_eq!(b.current.text, "a😀x");
+    assert_eq!(b.edit(Some(1..5), "ééé"), Some(1..5));
+    assert_eq!(b.current.text, "aééx");
+    assert!(!b.insert_phrase("ab"));
+    b.edit(Some(1..6), "");
+    assert!(b.insert_phrase("abc"));
+    assert_eq!(b.current.text, "a ab");
+    assert_eq!(b.current.cursor, 4);
 }

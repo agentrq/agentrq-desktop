@@ -185,6 +185,10 @@ impl Editor {
             || s.chars()
                 .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-'))
     }
+    /// Limit future input just like an HTML maxlength, without changing the saved value.
+    pub fn limit_input(&mut self, units: usize) {
+        self.buffer.max_utf16 = Some(units);
+    }
     pub fn value(&self) -> &str {
         &self.buffer.current.text
     }

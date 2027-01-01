@@ -46,26 +46,33 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         if has(&p.data["user"], "stripe") {
             heading = heading.child(paragraph(PLAN_NOTE));
         }
-        body = body.child(heading).child(p.field("name", "Name", "", cx));
+        body = body
+            .child(heading)
+            .child(p.submit_field("name", "Name", "", cx, create));
+        p.fields["name"].update(cx, |e, _| e.limit_input(60));
         let empty = p.fields["name"].read(cx).value().trim().is_empty();
         actions = actions.child(p.action(
             Action::Primary,
             empty,
             "Create organization",
             cx,
-            |p, _, cx| {
-                if let Some(name) = p.required("name", cx) {
-                    let body = r::CreateRequest {
-                        name: Some(name),
-                        ..Default::default()
-                    };
-                    p.run(request!(r::post_organization(&body)), Page::switch, cx)
-                }
-            },
+            |p, _, cx| create(p, cx),
         ));
     }
     let cancel = p.action(Action::Secondary, false, "Cancel", cx, |p, _, cx| {
         p.go("/", cx)
     });
     p.center(body.child(actions.child(cancel)))
+}
+
+fn create(p: &mut Page, cx: &mut Ctx<Page>) {
+    let name = p.value("name", cx);
+    if name.trim().is_empty() {
+        return;
+    }
+    let body = r::CreateRequest {
+        name: Some(name),
+        ..Default::default()
+    };
+    p.run(request!(r::post_organization(&body)), Page::switch, cx);
 }

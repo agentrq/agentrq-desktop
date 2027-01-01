@@ -152,7 +152,10 @@ fn rename(p: &mut Page, cx: &mut Ctx<Page>) {
             name: Some(name),
             ..Default::default()
         })),
-        Page::saved,
+        |p, _, _| {
+            p.refresh();
+            p.message = "Organization renamed.".into()
+        },
         cx,
     )
 }
@@ -355,6 +358,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let mut grid = div().flex().gap(px(24.)).when(p.small, |d| d.flex_col());
     let name_field = if admin {
         let field = p.submit_field("name", "Organization", s(&org["name"]), cx, rename);
+        p.fields["name"].update(cx, |e, _| e.limit_input(60));
         let changed = p.value("name", cx) != s(&org["name"]);
         div()
             .flex()
