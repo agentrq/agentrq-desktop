@@ -501,8 +501,16 @@ pub fn segmented(
             .role(Role::RadioButton)
             .aria_toggled(toggled(on))
             .justify_center()
-            .when(stretch, |d| d.flex_1())
-            .px(px(if chat { 10. } else { 20. }))
+            // Equal-width options already have space from flex. Fixed insets
+            // otherwise force the last option below short rows.
+            .when(stretch, |d| d.flex_1().min_w_0())
+            .px(px(if stretch {
+                6.
+            } else if chat {
+                10.
+            } else {
+                20.
+            }))
             .py(px(if chat { 4. } else { 6. }))
             .rounded(px(6.))
             .when(!chat, |d| d.border_1().border_color(rgba(0)))

@@ -1084,7 +1084,7 @@ impl Ops {
                     if matches!(key, "search" | "issue-search") {
                         e.inline = Some(ui::editor::Inline {size:12.,weight:FontWeight::NORMAL,line:16.,height:28.});
                     }
-                    if key == "workflow-text" {
+                    if key == "workflow-text" || (key=="body" && self.panel=="Step") {
                         e.code_face = Some(ui::fonts::system_mono())
                     }
                     e.placeholder=match (self.panel.as_str(),key) {
@@ -1547,7 +1547,7 @@ impl Ops {
             .map(|d| ui::scale::scroll(d, &self.dialog_scroll))
             .occlude()
             .w_full()
-            .max_w(px(if large && !self.narrow {
+            .max_w(px(if large && !self.narrow && self.panel != "Step" {
                 768.
             } else if large {
                 512.

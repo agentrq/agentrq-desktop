@@ -345,6 +345,11 @@ impl Ops {
                         text(label.to_owned(), 12., 16., self.p.button)
                             .font_weight(FontWeight::BOLD),
                     )
+                    .when(key == "workspaceId", |d| {
+                        d.justify_start()
+                            .gap(px(3.))
+                            .child(text("*", 12., 16., 0xfb2c36))
+                    })
                     .when(key == "startEventId", |d| {
                         d.child(text("Optional", 11., 16., self.p.muted))
                     }),
@@ -498,8 +503,41 @@ impl Ops {
                 .font_weight(FontWeight::SEMIBOLD),
             )
         };
+        let insert = |editor: Entity<Editor>,
+                      tokens: &[(&'static str, &'static str, &'static str)]| {
+            let mut row = wrap()
+                .gap(px(6.))
+                .mt(px(2.))
+                .child(text("Insert:", 11., 16., p.muted));
+            for &(token, what, tip) in tokens {
+                let editor = editor.clone();
+                row = row.child(
+                    button(
+                        token,
+                        what,
+                        p.on(ui::theme::Interaction::Violet),
+                        move |_, w, cx| {
+                            cx.stop_propagation();
+                            editor.update(cx, |e, cx| e.replace_text_in_range(None, token, w, cx));
+                            w.focus(&editor.focus_handle(cx), cx)
+                        },
+                    )
+                    .px(px(6.))
+                    .py(px(2.))
+                    .font_family(ui::fonts::system_mono())
+                    .text_size(px(10.))
+                    .bg(rgb(if dark { 0x30165e } else { 0xf5f3ff }))
+                    .text_color(rgb(if dark { 0xa684ff } else { 0x7f22fe }))
+                    .hint(tip, Side::Top, p)
+                    .child(token),
+                )
+            }
+            row
+        };
         let title = if step {
-            self.input("title", "Title", s(&item["title"]), 1, cx)
+            let field = self.field("title", "Task title", s(&item["title"]), 1, cx);
+            col().gap(px(6.)).child(line().gap(px(3.)).child(label("Task title")).child(text("*",12.,16.,0xfb2c36)))
+                .child(field.clone()).when(item["eventId"]==self.data["workflow"]["startEventId"],|d|d.child(insert(field,&[("{{EVENT_SUBJECT}}","Event subject","Replaced with the event's one-line subject, such as Jira issue ABC-1234")])))
         } else {
             let title = self.field(
                 "title",
@@ -515,7 +553,7 @@ impl Ops {
                 .child(title)
                 .child(help("{{EVENT_SUBJECT}} becomes the event's one-line subject, such as Jira issue ABC-1234; the rest is used word for word."))
         };
-        let mut form = col().gap(px(if step { 10. } else { 24. })).child(text(
+        let mut form = col().gap(px(if step { 16. } else { 24. })).child(text(
             intro,
             if step { 12. } else { 11. },
             18.,
@@ -533,7 +571,36 @@ impl Ops {
             )
         }
         if step {
-            form = form.child(self.input("body", "Instructions", s(&item["body"]), 5, cx));
+            let field = self.field("body", "Instructions", s(&item["body"]), 5, cx);
+            form = form
+                .child(
+                    col()
+                        .gap(px(6.))
+                        .child(label("Instructions"))
+                        .child(field.clone())
+                        .child(insert(
+                            field,
+                            &[
+                                (
+                                    "{{EVENT_PAYLOAD}}",
+                                    "Event payload",
+                                    "Replaced with the payload the publisher sent",
+                                ),
+                                (
+                                    "{{EVENT_FAQ}}",
+                                    "Event FAQ",
+                                    "Replaced with the publisher's question/answer context",
+                                ),
+                            ],
+                        )),
+                )
+                .child(self.options(
+                    "emitEventId",
+                    "When the task is completed, fire",
+                    "events",
+                    true,
+                    cx,
+                ));
         } else {
             let caption = if project {
                 "Description"
@@ -615,50 +682,7 @@ impl Ops {
                 );
             }
         }
-        if step {
-            let mut insert = wrap().id("insert-vars").aria_label("Insert a variable");
-            for (key, what, token) in [
-                ("title", "Event subject", "{{EVENT_SUBJECT}}"),
-                ("body", "Event payload", "{{EVENT_PAYLOAD}}"),
-                ("body", "Event FAQ", "{{EVENT_FAQ}}"),
-            ] {
-                if key == "title" && item["eventId"] != self.data["workflow"]["startEventId"] {
-                    continue;
-                }
-                let editor = self.fields[key].clone();
-                let tip = match token {
-                    "{{EVENT_SUBJECT}}" => {
-                        "Replaced with the event's one-line subject, such as Jira issue ABC-1234"
-                    }
-                    "{{EVENT_PAYLOAD}}" => "Replaced with the payload the publisher sent",
-                    _ => "Replaced with the publisher's question/answer context",
-                };
-                insert = insert.child(
-                    button(
-                        token,
-                        what,
-                        self.p.on(ui::theme::Interaction::Violet),
-                        move |_, w, cx| {
-                            cx.stop_propagation();
-                            editor.update(cx, |e, cx| e.replace_text_in_range(None, token, w, cx));
-                            w.focus(&editor.focus_handle(cx), cx)
-                        },
-                    )
-                    .px(px(6.))
-                    .py(px(2.))
-                    .font_family(ui::fonts::system_mono())
-                    .text_size(px(10.))
-                    .text_color(rgb(if self.p.stage == ui::theme::DARK.stage {
-                        0xa684ff
-                    } else {
-                        0x7f22fe
-                    }))
-                    .hint(tip, Side::Top, self.p)
-                    .child(token),
-                );
-            }
-            form = form.child(insert);
-        } else {
+        if !step {
             if !self.val("body", cx).contains("{{EVENT_PAYLOAD}}") {
                 let editor = self.fields["body"].clone();
                 let sky = if dark { 0xb8e6fe } else { 0x00598a };
@@ -722,7 +746,11 @@ impl Ops {
             .child(ui::forms::segmented(
                 "assignee",
                 caption,
-                vec!["Agent".into(), "Human".into()],
+                if step {
+                    vec!["AGENT".into(), "HUMAN".into()]
+                } else {
+                    vec!["Agent".into(), "Human".into()]
+                },
                 usize::from(!agent),
                 ui::forms::SegmentStyle::Default,
                 p,
@@ -744,9 +772,13 @@ impl Ops {
             });
         let mut controls = div()
             .flex()
-            .gap(px(24.))
-            .when(self.narrow, |d| d.flex_col())
-            .child(who.when(!self.narrow, |d| d.flex_1()));
+            .gap(px(if step {
+                if self.narrow { 12. } else { 40. }
+            } else {
+                24.
+            }))
+            .when(self.narrow && !step, |d| d.flex_col())
+            .child(who.when(!self.narrow && !step, |d| d.flex_1()));
         if agent {
             let on = item["allowAllCommands"] == true;
             let switches = self.binary_choice("allowAllCommands", "YOLO mode", on, cx);
@@ -756,20 +788,27 @@ impl Ops {
                     .when(!self.narrow, |d| d.flex_1())
                     .child(label("YOLO mode"))
                     .child(line().child(switches))
-                    .child(help(if step {
-                        "With YOLO mode on, the agent runs every command without asking you first."
-                    } else {
-                        "The agent runs every command without asking you first."
-                    })),
+                    .when(!step, |d| {
+                        d.child(help(
+                            "The agent runs every command without asking you first.",
+                        ))
+                    }),
             );
-            form = form.child(controls);
+            form = form.child(controls).when(step, |d| {
+                d.child(
+                    help(
+                        "With YOLO mode on, the agent runs every command without asking you first.",
+                    )
+                    .mt(px(-10.)),
+                )
+            });
             if on && !step {
                 form=form.child(text("These tasks can carry text from whoever fired the event, an outside service through a hook included. Turn this on only if you trust them all.",12.,18.,if self.p.stage==ui::theme::DARK.stage{0xffb900}else{0xbb4d00}).font_weight(FontWeight::SEMIBOLD));
             }
         } else {
             form = form.child(controls);
         }
-        if step || list(&self.data["events"]).iter().any(|v| id(v) != self.id) {
+        if !step && list(&self.data["events"]).iter().any(|v| id(v) != self.id) {
             form = form.child(self.options(
                 "emitEventId",
                 "When the task is completed, fire",

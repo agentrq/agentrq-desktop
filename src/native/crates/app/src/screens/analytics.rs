@@ -786,18 +786,36 @@ fn stats_tabs<const N: usize>(
         p,
         move |index, _, cx| {
             let _ = weak.update(cx, |t, cx| {
-                t.work.set(key, items[index].0);
+                let value = items[index].0;
+                if key == "range" && value == "custom" {
+                    let previous = t.work.or("range", "7d").to_owned();
+                    t.work.set("previous-range", previous);
+                }
+                t.work.set(key, value);
                 t.work.set("calendar", "");
-                t.work.refresh();
+                if !waiting_for_dates(value, t.work.get("From"), t.work.get("To")) {
+                    t.work.refresh();
+                }
                 cx.notify();
             });
         },
     )
     .w(px(width))
+    .flex_nowrap()
     .max_w_full()
     .h(px(39.))
 }
 
+fn waiting_for_dates(range: &str, from: &str, to: &str) -> bool {
+    range == "custom" && (from.is_empty() || to.is_empty())
+}
+#[test]
+fn a_partial_window_keeps_the_previous_report() {
+    assert!(waiting_for_dates("custom", "", "2026-01-12"));
+    assert!(waiting_for_dates("custom", "2026-01-10", ""));
+    assert!(!waiting_for_dates("custom", "2026-01-10", "2026-01-12"));
+    assert!(!waiting_for_dates("7d", "", ""));
+}
 fn calendar_step(date: NaiveDate, key: &str) -> Option<NaiveDate> {
     match key {
         "left" => date.pred_opt(),
@@ -834,7 +852,9 @@ fn pick_day(t: &mut Desktop, field: &str, day: Option<NaiveDate>) {
     t.work.set("calendar", "");
     t.work
         .set(field, day.map(|d| d.to_string()).unwrap_or_default());
-    t.work.refresh()
+    if day.is_none() || !waiting_for_dates("custom", t.work.get("From"), t.work.get("To")) {
+        t.work.refresh()
+    }
 }
 fn date_input(t: &Desktop, field: &'static str, p: Palette, cx: &Cx) -> Div {
     let value = t.work.get(field);
@@ -1025,8 +1045,13 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
         .pt(px(if small { 24. } else { 16. }))
         .pr(px(if small { 24. } else { 16. }))
         .child(header);
+    let requested = if waiting_for_dates(&selected, t.work.get("From"), t.work.get("To")) {
+        t.work.or("previous-range", "7d")
+    } else {
+        &selected
+    };
     let Some(range) = Range::new(
-        &selected,
+        requested,
         t.work.get("From"),
         t.work.get("To"),
         t.work.or("aggregate", "p50"),
