@@ -174,23 +174,33 @@ assets="$(printf '%s' "$release" |
 	grep -o '"browser_download_url": *"[^"]*"' |
 	sed 's/^[^:]*: *"//; s/"$//' || true)"
 
-# Release assets are named AgentRQ-Tauri-<version>-<arch>.<ext>.
 if [ "$platform" = "mac" ]; then
 	kind="disk image"
-	candidates="$(printf '%s\n' "$assets" | grep -i '\.dmg$' || true)"
+	ext=dmg
+	if [ "$arch" = arm64 ]; then
+		target="Apple Silicon"
+	else
+		target="Intel Mac"
+	fi
 else
 	# AppImage over deb: no root needed, and it runs on any distribution.
 	kind="AppImage"
-	candidates="$(printf '%s\n' "$assets" | grep -i '\.AppImage$' || true)"
+	ext=AppImage
+	target="Linux $arch"
 fi
-if [ "$arch" = "arm64" ]; then
-	asset="$(printf '%s\n' "$candidates" | grep -i -e 'arm64' -e 'aarch64' | head -n 1 || true)"
-else
-	asset="$(printf '%s\n' "$candidates" | grep -i -e 'x64' -e 'x86_64' -e 'amd64' | head -n 1 || true)"
-fi
-[ -n "$asset" ] || die "release $tag has no $os $arch $kind. See $RELEASES_PAGE"
 
-filename="${asset##*/}"
+# In 0.x the short name could belong to the discontinued Electron app.
+case "$version" in
+0.*) prefixes="AgentRQ-Tauri" ;;
+*) prefixes="AgentRQ AgentRQ-Tauri" ;;
+esac
+for prefix in $prefixes; do
+	filename="$prefix-$version-$arch.$ext"
+	asset="$(printf '%s\n' "$assets" | awk -F/ -v name="$filename" '$NF == name { print; exit }')"
+	[ -z "$asset" ] || break
+done
+[ -n "$asset" ] || die "release $tag has no $os $arch $kind. See $RELEASES_PAGE"
+build="$APP_PRODUCT $version for $target"
 
 # GitHub records each asset's SHA-256 as "digest": "sha256:<hex>", listed
 # before the asset's browser_download_url. Split on commas so each field is a
@@ -254,18 +264,18 @@ fi
 TMPDIR_="$(mktemp -d "${TMPDIR:-/tmp}/agentrq-tauri.XXXXXX")"
 download="$TMPDIR_/$filename"
 
-say "Downloading $filename..."
+say "Downloading $build..."
 curl -fL --progress-bar -o "$download" "$asset" </dev/null ||
 	die "download failed: $asset"
 
 if [ -z "$expected" ]; then
-	note "GitHub lists no checksum for $filename; skipping verification."
+	note "GitHub lists no checksum for $build; skipping verification."
 else
 	actual="$(sha256_of "$download" | tr 'A-F' 'a-f')"
 	if [ -z "$actual" ]; then
 		note "No SHA-256 tool found; skipping checksum verification."
 	elif [ "$actual" != "$expected" ]; then
-		die "checksum mismatch for $filename -- the download is corrupt or has been tampered with. Nothing was installed."
+		die "checksum mismatch for $build -- the download is corrupt or has been tampered with. Nothing was installed."
 	else
 		note "Checksum verified."
 	fi
@@ -317,14 +327,14 @@ if [ "$platform" = "mac" ]; then
 	# systems answer the new verb with "Unrecognized verb".
 	if diskutil image </dev/null 2>&1 | grep -qi 'unrecognized verb'; then
 		hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$MOUNTPOINT" \
-			"$download" >/dev/null </dev/null || die "could not open $filename"
+			"$download" >/dev/null </dev/null || die "could not open $build"
 	else
 		diskutil image attach --mountOptions nobrowse --readOnly --mountPoint "$MOUNTPOINT" \
-			"$download" >/dev/null </dev/null || die "could not open $filename"
+			"$download" >/dev/null </dev/null || die "could not open $build"
 	fi
 
 	src_app="$(find "$MOUNTPOINT" -maxdepth 1 -name '*.app' 2>/dev/null | head -n 1 || true)"
-	[ -n "$src_app" ] || die "no application found inside $filename"
+	[ -n "$src_app" ] || die "no application found inside $build"
 
 	# Stage the copy on the same volume, then swap, so an interrupted copy or a
 	# full disk never leaves the machine without the app.

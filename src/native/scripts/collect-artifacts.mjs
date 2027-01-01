@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * Collects one build leg's Tauri bundles as `AgentRQ-Tauri-<version>-<arch>.<ext>`, and
+ * Collects one build leg's installers and signed updater files, and
  * builds `latest-tauri.json` from the signatures of every leg.
  *
  *   collect-artifacts.mjs --platform macos --arch arm64 [--bundle-dir D] [--out D] [--signed]
@@ -64,6 +64,7 @@ export function collectArtifacts({
   platform,
   arch,
   signed = false,
+  preview = false,
 }) {
   const kinds = PLATFORM_BUNDLES[platform]
   if (!kinds) throw new Error(`unknown platform "${platform}"`)
@@ -74,7 +75,8 @@ export function collectArtifacts({
   for (const ext of kinds) {
     const { dir, suffix, updater, updaterOnly } = BUNDLES[ext]
     if (updaterOnly && !signed) continue
-    const name = `AgentRQ-Tauri-${version}-${arch}.${ext}`
+    const file = `${version}-${arch}.${ext}`
+    const name = preview ? `AgentRQ-Preview-${file}` : `AgentRQ-${file}`
     const found = topLevelFiles(join(bundleDir, dir)).filter((f) => f.endsWith(suffix))
     if (found.length === 0) {
       problems.push(`no *${suffix} in bundle/${dir}`)
@@ -85,9 +87,13 @@ export function collectArtifacts({
       continue
     }
     const src = join(bundleDir, dir, found[0])
-    copies.push([src, name])
+    if (!updaterOnly) copies.push([src, name])
     if (signed && updater) {
-      if (existsSync(`${src}.sig`)) copies.push([`${src}.sig`, `${name}.sig`])
+      // 1.2.0 checks the entire URL. Keep one signature per platform and
+      // copy the same signed bytes under both names for AppImage and NSIS.
+      const archive = `AgentRQ-Tauri-${file}`
+      copies.push([src, archive])
+      if (existsSync(`${src}.sig`)) copies.push([`${src}.sig`, `${archive}.sig`])
       else problems.push(`no signature beside bundle/${dir}/${found[0]}`)
     }
   }

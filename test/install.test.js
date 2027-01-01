@@ -50,7 +50,7 @@ const MAC = ['AgentRQ-Tauri-1.2.3-arm64.dmg', 'AgentRQ-Tauri-1.2.3-x64.dmg', 'Ag
 
 // GitHub's asset shape, uploader included, so the digest lookup is tested
 // against the fields that really sit around it.
-function assetJSON(name, digest) {
+function assetJSON(name, digest, tag) {
   return {
     url: `https://api.github.com/repos/agentrq/agentrq-desktop/releases/assets/${name.length}`,
     id: name.length,
@@ -60,11 +60,11 @@ function assetJSON(name, digest) {
     state: 'uploaded',
     size: 9,
     digest,
-    browser_download_url: `${DOWNLOAD}/${name}`,
+    browser_download_url: `https://github.com/agentrq/agentrq-desktop/releases/download/${tag}/${name}`,
   };
 }
 
-function run({ arch = 'x86_64', osName = 'Linux', names = LINUX, digests = {}, args = [], env = {}, pretty = false, home } = {}) {
+function run({ tag = TAG, arch = 'x86_64', osName = 'Linux', names = LINUX, digests = {}, args = [], env = {}, pretty = false, home } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'install-tauri-'));
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
@@ -91,9 +91,9 @@ function run({ arch = 'x86_64', osName = 'Linux', names = LINUX, digests = {}, a
     `);
   }
   const release = {
-    tag_name: TAG,
+    tag_name: tag,
     author: { login: 'someone', url: 'https://api.github.com/users/someone' },
-    assets: names.map((n) => assetJSON(n, n in digests ? digests[n] : `sha256:${SHA}`)),
+    assets: names.map((n) => assetJSON(n, n in digests ? digests[n] : `sha256:${SHA}`, tag)),
   };
   const releaseFile = path.join(root, 'release.json');
   fs.writeFileSync(releaseFile, pretty ? JSON.stringify(release, null, 2) : JSON.stringify(release));
@@ -271,4 +271,35 @@ test('--help prints usage', () => {
   assert.equal(r.status, 0);
   assert.match(r.stdout, /Usage: install\.sh/);
   assert.deepEqual(apis, []);
+});
+
+for (const args of [[], ['--version', '1.2.3']]) {
+  test(`Linux prefers the new download and its digest (${args.length ? 'pinned' : 'latest'})`, () => {
+    const name = 'AgentRQ-1.2.3-x64.AppImage';
+    const names = [...LINUX, 'AgentRQ-Preview-1.2.3-x64.AppImage', 'AgentRQ-1.2.4-x64.AppImage', name];
+    const { r, downloads } = run({ names, args, digests: { [LINUX[0]]: 'sha256:' + '0'.repeat(64) } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(downloads, [`DOWNLOAD ${DOWNLOAD}/${name}`]);
+    assert.match(r.stdout, /Downloading AgentRQ 1\.2\.3 for Linux x64/);
+    assert.doesNotMatch(r.stdout, /AppImage|AgentRQ-Tauri/);
+  });
+}
+
+test('a pinned 0.x release never picks the discontinued app', () => {
+  const tag = 'v0.19.4';
+  const names = ['AgentRQ-0.19.4-x64.AppImage', 'AgentRQ-Tauri-0.19.4-x64.AppImage'];
+  const { r, downloads } = run({ names, tag, args: ['--version', tag] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(downloads, [`DOWNLOAD ${DOWNLOAD.replace(TAG, tag)}/${names[1]}`]);
+  assert.deepEqual(run({ names: names.slice(0, 1), tag }).downloads, []);
+});
+
+test('macOS describes the download without showing a filename', () => {
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'Applications '));
+  const name = 'AgentRQ-1.2.3-arm64.dmg';
+  const { r, downloads } = run({ osName: 'Darwin', arch: 'arm64', names: [...MAC, name], args: ['--dir', dest] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(downloads, [`DOWNLOAD ${DOWNLOAD}/${name}`]);
+  assert.match(r.stdout, /Downloading AgentRQ 1\.2\.3 for Apple Silicon/);
+  assert.doesNotMatch(r.stdout, /\.dmg/);
 });

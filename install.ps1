@@ -116,14 +116,19 @@ Environment: AGENTRQ_VERSION, AGENTRQ_QUIT, AGENTRQ_FORCE, GITHUB_TOKEN
     if (-not $tag) { Die "no published release found at $apiUrl" }
     $version = $tag -replace '^v', ''
 
-    # Release assets are named AgentRQ-Tauri-<version>-<arch>.exe.
+    # In 0.x the short name could belong to the discontinued Electron app.
+    $prefixes = if ($version -like '0.*') { 'AgentRQ-Tauri' } else { 'AgentRQ', 'AgentRQ-Tauri' }
     $asset = $null
     foreach ($arch in $arches) {
-        $asset = $release.assets | Where-Object { $_.name -match "-$arch\.exe$" } | Select-Object -First 1
+        foreach ($prefix in $prefixes) {
+            $filename = "$prefix-$version-$arch.exe"
+            $asset = $release.assets | Where-Object { $_.name -ceq $filename } | Select-Object -First 1
+            if ($asset) { break }
+        }
         if ($asset) { break }
     }
     if (-not $asset) { Die "release $tag has no Windows installer for $($arches[0]). See $ReleasesPage" }
-    $filename = $asset.name
+    $build = "$Product $version for Windows $arch"
 
     # ------------------------------------------------------- already up to date?
 
@@ -157,7 +162,7 @@ Environment: AGENTRQ_VERSION, AGENTRQ_QUIT, AGENTRQ_FORCE, GITHUB_TOKEN
 
     try {
         $downloadPath = Join-Path $tmpDir $filename
-        Say "Downloading $filename..."
+        Say "Downloading $build..."
         try {
             Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $downloadPath -UseBasicParsing
         }
@@ -170,12 +175,12 @@ Environment: AGENTRQ_VERSION, AGENTRQ_QUIT, AGENTRQ_FORCE, GITHUB_TOKEN
             $expected = $Matches[1].ToLower()
             $actual = (Get-FileHash -Path $downloadPath -Algorithm SHA256).Hash.ToLower()
             if ($actual -ne $expected) {
-                Die "checksum mismatch for $filename -- the download is corrupt or has been tampered with. Nothing was installed."
+                Die "checksum mismatch for $build -- the download is corrupt or has been tampered with. Nothing was installed."
             }
             Note 'Checksum verified.'
         }
         else {
-            Note "GitHub lists no checksum for $filename; skipping verification."
+            Note "GitHub lists no checksum for $build; skipping verification."
         }
 
         # ---------------------------------------------------------------- install

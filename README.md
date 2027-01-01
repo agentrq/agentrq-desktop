@@ -7,8 +7,10 @@ previews and the side panel browser use embedded web content.
 ## Install
 
 Builds are on the [releases](https://github.com/agentrq/agentrq-desktop/releases)
-page, one file per system and processor. The install scripts below pick the
-right one, check it against the SHA-256 GitHub records for it, and install it.
+page. Choose `AgentRQ-<version>-<arch>.<ext>` for your computer. Versions
+through 1.2.0 use older filenames. New releases still
+include files under those names for automatic updates. The scripts below
+select the installer and verify its SHA-256 against GitHub's record.
 The AppImage, macOS and Windows packages check for signed updates at launch
 and every 15 minutes. Choose Install to download and apply one. For Debian
 packages, install the newer .deb with your package manager.
@@ -26,7 +28,7 @@ curl -fsSL https://agentrq.com/install.sh | sh          # macOS, Linux
 irm https://agentrq.com/install.ps1 | iex               # Windows
 ```
 
-### macOS (Apple silicon and Intel)
+### macOS (Apple Silicon and Intel)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/agentrq/agentrq-desktop/main/install.sh | sh
@@ -34,7 +36,8 @@ curl -fsSL https://raw.githubusercontent.com/agentrq/agentrq-desktop/main/instal
 
 The script installs `AgentRQ.app` in `/Applications` or `~/Applications`.
 Quit AgentRQ first or pass `-s -- --quit`. For a manual install, open the
-matching disk image and drag AgentRQ into Applications.
+matching disk image (`arm64.dmg` for Apple Silicon or `x64.dmg` for Intel)
+and drag AgentRQ into Applications.
 
 The Mac build is not notarized by Apple. If macOS blocks the copy you
 downloaded in a browser, check that it came from the official release,
@@ -60,7 +63,7 @@ Or, on Debian and Ubuntu, install the `.deb`, which also pulls in its
 dependencies:
 
 ```sh
-sudo apt install ./<downloaded file>.deb
+sudo apt install ./AgentRQ-<version>-x64.deb
 ```
 
 On v0.38.0, the Debian package can offer an AppImage update that it cannot
@@ -83,7 +86,7 @@ irm https://raw.githubusercontent.com/agentrq/agentrq-desktop/main/install.ps1 |
 Run the same command again to update. If the app is running, set
 `$env:AGENTRQ_QUIT = '1'` first to have the script close it.
 
-Or download the `.exe` from the release and run it. Either way it
+Or download `AgentRQ-<version>-x64.exe` and run it. Either way it
 installs for the current user only, so it needs no administrator rights, and
 adds a Start menu entry. If SmartScreen warns about an unrecognised app, choose **More info** →
 **Run anyway**. Uninstall it from **Settings → Apps**.

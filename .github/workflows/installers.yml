@@ -12,12 +12,14 @@ on:
       - 'install.sh'
       - 'install.ps1'
       - 'test/install.test.js'
+      - 'test/install.ps1'
       - '.github/workflows/installers.yml'
   pull_request:
     paths:
       - 'install.sh'
       - 'install.ps1'
       - 'test/install.test.js'
+      - 'test/install.ps1'
       - '.github/workflows/installers.yml'
   workflow_dispatch:
 
@@ -77,7 +79,7 @@ jobs:
           defaults read "$app/Contents/Info" CFBundleShortVersionString
           # The installed app must be the released one, byte for byte, and
           # carry no quarantine flag for Gatekeeper to stop it on.
-          dmg=$(gh release view -R agentrq/agentrq-desktop --json assets -q '.assets[].name' | grep -E -- '-arm64\.dmg$' | head -n 1)
+          dmg=$(gh release view -R agentrq/agentrq-desktop --json assets -q '.assets[].name' | grep -E '^AgentRQ-(Tauri-)?[0-9.]+-arm64\.dmg$' | head -n 1)
           gh release download -R agentrq/agentrq-desktop -p "$dmg" -D "$RUNNER_TEMP"
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" "$RUNNER_TEMP/$dmg" >/dev/null
           # Whatever the disk image names it: releases before the rename
@@ -101,6 +103,10 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile("$PWD/install.ps1", [ref]$null, [ref]$errors) | Out-Null
           if ($errors) { $errors; exit 1 }
+
+      - name: Check installer selection against fake releases
+        shell: powershell
+        run: ./test/install.ps1
 
       # The way the README runs it, in Windows PowerShell 5.1.
       - name: Install the latest release (irm | iex, Windows PowerShell)
