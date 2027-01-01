@@ -33,5 +33,6 @@ pub mod charts;
 pub mod editor;
 pub mod forms;
 pub mod overlay;
+pub mod popover;
 pub mod rows;
 pub mod virtual_list;
