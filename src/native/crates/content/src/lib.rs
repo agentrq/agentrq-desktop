@@ -638,6 +638,14 @@ mod view_tests {
                 .as_deref(),
             Some("https://example.org/notes")
         );
+        // The targets are for the keyboard: a click on the words they cover
+        // must not leave a link focused, and unseen, for the next Enter.
+        for y in (0..120).step_by(3) {
+            cx.update(|w, cx| w.blur(cx));
+            cx.simulate_click(point(px(4.), px(y as f32)), Default::default());
+            cx.simulate_keystrokes("enter");
+        }
+        assert_eq!(opened.borrow().len(), 1);
     }
 
     #[gpui::test]

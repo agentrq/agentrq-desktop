@@ -267,17 +267,13 @@ impl Render for Overlay {
             _ => card.w((viewport.width - px(32.)).max(px(0.)).min(px(448.))),
         };
         if let Some(query) = &self.query {
-            let status = self.matches.get(self.active).map_or_else(
-                || "No results".to_owned(),
-                |&i| {
-                    format!(
-                        "{}, {} of {}",
-                        self.options.actions[i],
-                        self.active + 1,
-                        self.matches.len()
-                    )
-                },
-            );
+            // No total: it grows while results are still being read, and each
+            // change would read the same selection out again. The options
+            // carry their own place in the set.
+            let status = self
+                .matches
+                .get(self.active)
+                .map_or("No results".into(), |&i| self.options.actions[i].clone());
             card = card
                 .child(crate::rows::status_message("selection", status, false))
                 .child(div().p(px(12.)).child(query.clone()))
