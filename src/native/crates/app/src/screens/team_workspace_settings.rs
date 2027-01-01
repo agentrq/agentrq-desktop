@@ -265,14 +265,55 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
                 file["file"].clone()
             };
             let skill = skill.clone();
-            b=b.child(p.field("path","File path",&path,cx)).child(p.input("content","Contents",s(&file["content"]),ui::editor::Mode::TextArea(16),cx))
-        .child(row().child(p.button("Cancel",cx,|p,_,cx|open_file(p,None,cx))).child(p.button("Reload",cx,|p,_,cx|{let path=p.choices.get("path").cloned();p.data.as_object_mut().unwrap().retain(|key,_|!key.starts_with("file-"));open_file(p,path,cx)}))
-        .child(p.button("Save",cx,move|p,_,cx|{
-            let Some(path)=p.required("path",cx)else{return};
-            let mut body=json!({"content":p.fields["content"].read(cx).value()});
-            if file["path"]==path{body["version"]=file["version"].clone()}
-            p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&p.segment(2),&p.segment(4),&skill,&path,&Default::default()).json(&body)),done,cx)
-        })));
+            // A file keeps its path: another one here would write a second file.
+            let new = path.is_empty();
+            b = b
+                .child(if new {
+                    p.field("path", "File path", "", cx)
+                } else {
+                    p.heading(path.clone())
+                })
+                .child(p.input(
+                    "content",
+                    "Contents",
+                    s(&file["content"]),
+                    ui::editor::Mode::TextArea(16),
+                    cx,
+                ));
+            let changed = new || p.edited("content", cx);
+            b = b.child(
+                row()
+                    .child(p.button("Cancel", cx, |p, _, cx| open_file(p, None, cx)))
+                    .child(p.button("Reload", cx, |p, _, cx| {
+                        let path = p.choices.get("path").cloned();
+                        p.data
+                            .as_object_mut()
+                            .unwrap()
+                            .retain(|key, _| !key.starts_with("file-"));
+                        open_file(p, path, cx)
+                    }))
+                    .child(p.action(
+                        ui::forms::Action::Primary,
+                        !changed,
+                        "Save",
+                        cx,
+                        move |p, _, cx| {
+                            let path = if new {
+                                let Some(path) = p.required("path", cx) else {
+                                    return;
+                                };
+                                path
+                            } else {
+                                path.clone()
+                            };
+                            let mut body = json!({"content":p.fields["content"].read(cx).value()});
+                            if file["path"] == path {
+                                body["version"] = file["version"].clone()
+                            }
+                            p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&p.segment(2),&p.segment(4),&skill,&path,&Default::default()).json(&body)),done,cx)
+                        },
+                    )),
+            );
         }
         return b.child(p.confirm("Delete skill", "delete", cx, move |p, cx| {
             p.run(

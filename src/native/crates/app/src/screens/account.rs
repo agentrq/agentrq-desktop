@@ -829,6 +829,7 @@ impl Page {
                     | "find-doc"
                     | "property-search"
                     | "repo"
+                    | "content"
             )
         {
             cx.subscribe(&editor, |_, _, event, cx| {

@@ -1214,7 +1214,7 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
                 .child(p.page_title(s(&project["name"])).min_w_0().truncate())
                 .child(header_action(p,"Edit project",PENCIL,"project-head",cx,|p,_|p.set_mode("edit")))
                 .child(header_action(p,if archived{"Unarchive project"}else{"Archive project"},r#"<path stroke-width="1.8" d="M3 4H21V8H3ZM5 8V20H19V8M9 12H15"/>"#,"project-head",cx,move|p,cx|{
-                    p.run(request!(r::patch_teams_team_projects_id(&p.segment(2),&p.segment(4),&Default::default()).json(&json!({"status":if archived{"backlog"}else{"archived"},"version":version}))),Page::saved,cx)
+                    p.run(request!(r::patch_teams_team_projects_id(&p.segment(2),&p.segment(4),&Default::default()).json(&json!({"status":if archived{"notstarted"}else{"archived"},"version":version}))),Page::saved,cx)
                 }))
                 .child(header_action(p,"Delete project",TRASH,"project-head",cx,|p,_|p.set_mode("delete"))),
         )
