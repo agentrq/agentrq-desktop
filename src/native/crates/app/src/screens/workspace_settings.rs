@@ -7,6 +7,7 @@ use super::*;
 use ui::forms::Action;
 #[path = "workspace_integrations.rs"]
 mod integrations;
+pub(super) use integrations::host_mark;
 pub(crate) use integrations::{access, hosts, matches, provider};
 #[path = "team_sharing.rs"]
 mod team_sharing;

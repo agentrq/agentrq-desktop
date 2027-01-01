@@ -1220,7 +1220,36 @@ fn connections(mut panel: Div, t: &Desktop, data: &Value, p: Palette, cx: &Cx) -
         if conn["enabled"] != true {
             continue;
         }
-        let mut line = actions().gap(px(8.));
+        let mark = workspace_settings::host_mark(host);
+        let private = if host == "github" {
+            "PRIVATE REPOSITORIES"
+        } else {
+            "PRIVATE PROJECTS"
+        };
+        let block = row()
+            .mt(px(6.))
+            .pt(px(12.))
+            .border_t_1()
+            .border_color(rgb(p.line))
+            .gap(px(if t.work.compact { 8. } else { 12. }))
+            .when(t.work.compact, |d| d.flex_col().items_start());
+        let mut line = actions()
+            .gap(px(8.))
+            .min_w_0()
+            .when_else(t.work.compact, |d| d.w_full(), |d| d.flex_1())
+            .child(
+                row()
+                    .gap(px(8.))
+                    .flex_none()
+                    .child(icon(mark, 14., p.ink))
+                    .child(ui::rows::tracked(
+                        private,
+                        9.,
+                        0.9,
+                        p.muted,
+                        FontWeight::BLACK,
+                    )),
+            );
         let (field, label) = if host == "github" {
             let installs = list(conn, "installations");
             for install in installs {
@@ -1263,17 +1292,20 @@ fn connections(mut panel: Div, t: &Desktop, data: &Value, p: Palette, cx: &Cx) -
                 let message = format!(
                     "Private projects of {user} can no longer be imported. Skills already imported stay. AgentRQ asks GitLab to revoke its access."
                 );
-                panel = panel.child(line.child(caption(format!("{user} {host}"), p)).child(
-                    warning(
-                        t,
-                        "disconnect-gitlab",
-                        "Disconnect",
-                        message,
-                        p,
-                        cx,
-                        |t, cx| t.save(call!(r::delete_gitlab_connection()), saved, cx),
+                panel = panel.child(
+                    block.child(
+                        line.child(caption(format!("{user} {host}"), p))
+                            .child(warning(
+                                t,
+                                "disconnect-gitlab",
+                                "Disconnect",
+                                message,
+                                p,
+                                cx,
+                                |t, cx| t.save(call!(r::delete_gitlab_connection()), saved, cx),
+                            )),
                     ),
-                ));
+                );
                 continue;
             }
             line = line.child(hint(
@@ -1283,12 +1315,31 @@ fn connections(mut panel: Div, t: &Desktop, data: &Value, p: Palette, cx: &Cx) -
             ("authorizeUrl", "Connect GitLab")
         };
         let url = string(conn, field).to_owned();
+        let mut block = block.child(line);
         if url.starts_with("https://") {
-            line = line.child(chip(label, false, p, cx, move |t, _, cx| {
-                t.open_account_page(url.clone(), cx)
-            }));
+            block = block.child(
+                button(format!("connect-{host}"), label, p, cx, move |t, _, cx| {
+                    t.open_account_page(url.clone(), cx)
+                })
+                .flex_none()
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.stage))
+                .rounded(px(8.))
+                .h(px(30.))
+                .gap(px(8.))
+                .px(px(12.))
+                .child(icon(mark, 14., p.ink))
+                .child(ui::rows::tracked(
+                    &label.to_uppercase(),
+                    11.,
+                    1.1,
+                    p.ink,
+                    FontWeight::BLACK,
+                )),
+            );
         }
-        panel = panel.child(line);
+        panel = panel.child(block);
     }
     panel
 }
@@ -1299,6 +1350,7 @@ fn import_form(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx
     let team = !s.team.is_empty();
     let url = team_ui::field(field, 1, p, cx);
     let mut panel = column()
+        .when(!team, |d| d.mt(px(3.)))
         .gap(px(6.))
         .when(!team && !t.work.compact, |d| {
             d.p(px(16.))

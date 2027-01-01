@@ -353,7 +353,7 @@ fn git_target_follows_remote_edits_unless_either_field_has_a_draft() {
 }
 
 // The provider marks from the pinned GitRepoInput, rendered as native masks.
-fn host_mark(host: &str) -> &'static str {
+pub(in super::super) fn host_mark(host: &str) -> &'static str {
     if host == "gitlab" {
         r#"<path stroke="none" fill="black" d="m23.6 9.593-.034-.086L20.3.981a.851.851 0 0 0-.336-.405.875.875 0 0 0-1 .054.875.875 0 0 0-.29.44l-2.206 6.748H7.538L5.332.97a.857.857 0 0 0-.29-.441.875.875 0 0 0-1-.054.859.859 0 0 0-.336.405L.433 9.502l-.032.086a6.066 6.066 0 0 0 2.012 7.01l.011.009.03.021 4.976 3.727 2.462 1.863 1.5 1.132a1.009 1.009 0 0 0 1.219 0l1.5-1.132 2.461-1.863 5.006-3.749.013-.01a6.068 6.068 0 0 0 2.009-7.003z"/>"#
     } else {
