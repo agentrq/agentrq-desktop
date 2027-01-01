@@ -1067,7 +1067,7 @@ impl Desktop {
         if matches!(popup, Popup::New | Popup::Workspaces) {
             let new = popup == Popup::New;
             overlay.update(cx, |menu, cx| {
-                sidebar::populate(&self.board, "", new, p, menu, &mut paths.borrow_mut(), cx)
+                sidebar::populate(self, "", new, p, menu, &mut paths.borrow_mut(), cx)
             });
             let field = overlay.read(cx).search_field().unwrap().clone();
             let picker = overlay.downgrade();
@@ -1079,7 +1079,7 @@ impl Desktop {
                         let value = field.read(cx).value().to_owned();
                         let _ = picker.update(cx, |menu, cx| {
                             sidebar::populate(
-                                &this.board,
+                                this,
                                 &value,
                                 new,
                                 p,

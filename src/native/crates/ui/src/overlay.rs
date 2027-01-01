@@ -107,7 +107,119 @@ pub struct SearchResult {
     pub status: String,
 }
 
+pub struct WorkspaceResult {
+    pub label: String,
+    pub dot: (u32, &'static str),
+    pub running: bool,
+    pub matched: bool,
+    pub nested: bool,
+    pub parent: Option<String>,
+    pub current: bool,
+}
+
+const FOLDER: &str = r#"<path stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>"#;
+const WORKSPACE_HEIGHT: f32 = 39.5;
+
+fn workspace_row(
+    item: Stateful<Div>,
+    row: &WorkspaceResult,
+    continues: bool,
+    index: usize,
+    p: Palette,
+) -> Stateful<Div> {
+    let (color, status) = row.dot;
+    let rail = || {
+        div()
+            .absolute()
+            .left(px(18.))
+            .border_l_2()
+            .border_color(rgb(p.rail))
+    };
+    let marker = div()
+        .id(("status", index))
+        .flex_none()
+        .size(px(6.))
+        .rounded_full()
+        .tooltip(crate::tooltip::title(status))
+        .when_else(
+            row.running,
+            |d| d.child(motion::pulse_dot(6., color)),
+            |d| d.bg(rgb(color)),
+        )
+        .when(color != p.rail && color != p.idle, |d| {
+            d.shadow(vec![
+                BoxShadow::new(px(0.), px(0.), rgba((color << 8) | 0x66).into())
+                    .blur_radius(px(8.)),
+            ])
+        });
+    item.relative()
+        .aria_description(status)
+        .h(px(WORKSPACE_HEIGHT))
+        .pl(px(if row.nested { 40. } else { 16. }))
+        .pr(px(16.))
+        .gap(px(12.))
+        .when(continues, |d| {
+            d.child(
+                rail()
+                    .top(px(if row.nested {
+                        0.
+                    } else {
+                        WORKSPACE_HEIGHT / 2. + 5.
+                    }))
+                    .bottom_0(),
+            )
+        })
+        .when(row.nested, |d| {
+            d.child(
+                rail()
+                    .top_0()
+                    .h(relative(0.5))
+                    .w(px(16.))
+                    .border_b_2()
+                    .rounded_bl(px(4.)),
+            )
+        })
+        .child(marker)
+        .when(row.nested, |d| {
+            d.child(div().flex_none().ml(px(-6.)).child(crate::icons::icon(
+                crate::icons::FORK,
+                12.,
+                p.muted,
+            )))
+        })
+        .child(
+            text(
+                row.label.clone(),
+                13.,
+                19.5,
+                if row.matched { p.ink } else { p.quiet },
+            )
+            .font_weight(FontWeight::MEDIUM)
+            .min_w_0()
+            .flex_1()
+            .truncate(),
+        )
+        .when_some(row.parent.as_ref(), |d, name| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .max_w(relative(0.4))
+                    .min_w_0()
+                    .child(crate::icons::icon(crate::icons::FORK, 12., p.muted))
+                    .child(text(name.clone(), 10., 15., p.muted).truncate()),
+            )
+        })
+        .when(row.current, |d| {
+            d.child(
+                crate::rows::tracked("CURRENT", 9., 0.9, p.muted, FontWeight::BLACK).flex_none(),
+            )
+        })
+}
+
 pub struct Overlay {
+    workspaces: Option<(Vec<WorkspaceResult>, String)>,
     search_results: Option<(Vec<SearchResult>, String)>,
     menu_style: MenuStyle,
     options: Options,
@@ -145,7 +257,10 @@ impl Overlay {
                     "Find a task by title or ID" => "Task ID, or part of a recent title",
                     _ => "Search",
                 });
-                if options.title == "Find a task by title or ID" {
+                if matches!(
+                    options.title.as_str(),
+                    "Find a task by title or ID" | "Switch workspace" | "New task in workspace"
+                ) {
                     field.inline = Some(crate::editor::Inline {
                         size: 14.,
                         line: 21.,
@@ -157,6 +272,10 @@ impl Overlay {
             });
             cx.subscribe_in(&field, w, |this, field, event, w, cx| match event {
                 EditorEvent::Changed => {
+                    // Ranked pickers replace the rows and reset selection themselves.
+                    if this.workspaces.is_some() || this.search_results.is_some() {
+                        return;
+                    }
                     this.matches = filter(&this.options.actions, field.read(cx).value());
                     this.active = 0;
                     this.scroll.reset(this.matches.len());
@@ -174,6 +293,7 @@ impl Overlay {
         };
         Self {
             search_results: None,
+            workspaces: None,
             menu_style: MenuStyle::Standard,
             root,
             previous,
@@ -231,6 +351,32 @@ impl Overlay {
             .collect();
         self.results(labels, empty, cx);
         self.search_results = Some((rows, reach));
+    }
+    pub fn workspace_results(
+        &mut self,
+        rows: Vec<WorkspaceResult>,
+        total: usize,
+        query: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let empty = if !rows.is_empty() {
+            String::new()
+        } else if total == 0 {
+            "No workspaces yet.\nCreate one from the overview to switch between them.".into()
+        } else {
+            format!(
+                "No workspace matches “{query}”.\nNames are matched anywhere, so a fragment like “api” finds “payments-api”."
+            )
+        };
+        let count = match total {
+            0 => String::new(),
+            1 => "1 workspace".into(),
+            _ => format!("{total} workspaces"),
+        };
+        let first = rows.iter().position(|r| r.matched).unwrap_or(0);
+        self.results(rows.iter().map(|r| r.label.clone()).collect(), empty, cx);
+        self.active = first;
+        self.workspaces = Some((rows, count));
     }
     /// Include context rows without selecting them ahead of the first hit.
     pub fn grouped_results(
@@ -342,6 +488,9 @@ impl Render for Overlay {
         let keyboard = w.last_input_was_keyboard();
         let dark = p.stage == crate::theme::DARK.stage;
         let vertical = menu || palette;
+        let switcher = self.workspaces.is_some();
+        let finder = switcher || self.search_results.is_some();
+        let divider = if dark { p.line } else { 0xf3f4f6 };
         let viewport = w.viewport_size();
         let mut backdrop = div()
             .absolute()
@@ -481,7 +630,7 @@ impl Render for Overlay {
                 .map_or(empty.clone(), |&i| self.options.actions[i].clone());
             card = card
                 .child(crate::rows::status_message("selection", status, false))
-                .child(if self.search_results.is_some() {
+                .child(if finder {
                     div()
                         .flex()
                         .items_center()
@@ -489,12 +638,21 @@ impl Render for Overlay {
                         .py(px(12.))
                         .gap(px(12.))
                         .border_b_1()
-                        .border_color(rgb(p.line))
-                        .child(crate::icons::icon(crate::icons::SEARCH, 16., p.muted))
+                        .border_color(rgb(divider))
+                        .child(crate::icons::icon(
+                            if switcher {
+                                FOLDER
+                            } else {
+                                crate::icons::SEARCH
+                            },
+                            16.,
+                            p.muted,
+                        ))
                         .child(div().flex_1().min_w_0().child(query.clone()))
                         .child(
                             div()
                                 .flex()
+                                .flex_none()
                                 .items_center()
                                 .h(px(20.))
                                 .px(px(6.))
@@ -571,7 +729,24 @@ impl Render for Overlay {
             }
         }
         if palette && self.matches.is_empty() {
-            actions = actions.child(text(empty, 12., 16., p.quiet).p(px(16.)))
+            actions = if finder {
+                let (message, hint) = empty.split_once('\n').unwrap_or((&empty, ""));
+                actions.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .px(px(16.))
+                        .py(px(20.))
+                        .text_center()
+                        .child(text(message.to_owned(), 12., 18., p.quiet))
+                        .when(!hint.is_empty(), |d| {
+                            d.child(text(hint.to_owned(), 12., 18., p.muted))
+                        }),
+                )
+            } else {
+                actions.child(text(empty, 12., 16., p.quiet).p(px(16.)))
+            }
         }
         let action = move |this: &mut Self, pos: usize, _: &mut Window, cx: &mut Context<Self>| {
             let i = this.matches[pos];
@@ -609,7 +784,17 @@ impl Render for Overlay {
                 d.border_1()
                     .border_color(rgb(if selected { p.ink } else { p.line }))
             })
-            .when(selected, |d| d.bg(p.wash_on(rgb(p.stage))))
+            .when(selected && !finder, |d| d.bg(p.wash_on(rgb(p.stage))))
+            .when(finder, |d| {
+                d.rounded(px(0.))
+                    .when(selected, |d| d.bg(rgb(p.hover)))
+                    .on_hover(cx.listener(move |v, inside, _, cx| {
+                        if *inside && v.active != pos && pos < v.matches.len() {
+                            v.active = pos;
+                            cx.notify();
+                        }
+                    }))
+            })
             .when_some(this.dots.get(i).copied(), |d, (color, status)| {
                 d.aria_description(status)
                     .gap(px(8.))
@@ -628,17 +813,19 @@ impl Render for Overlay {
             .when_some(this.icons.get(i).copied().flatten(), |d, svg| {
                 d.gap(px(12.)).child(crate::icons::icon(svg, 16., p.muted))
             });
+            if let Some((rows, _)) = &this.workspaces {
+                let continues = rows.get(i + 1).is_some_and(|next| next.nested);
+                return workspace_row(item, &rows[i], continues, i, p).into_any_element();
+            }
             if let Some(row) = this
                 .search_results
                 .as_ref()
                 .and_then(|(rows, _)| rows.get(i))
             {
                 return item
-                    .h(px(54.5))
+                    .h(px(56.))
                     .px(px(16.))
                     .gap(px(12.))
-                    .rounded(px(0.))
-                    .when(selected, |d| d.bg(rgb(p.hover)))
                     .child(
                         div()
                             .flex()
@@ -724,8 +911,10 @@ impl Render for Overlay {
                 );
             }
         } else if vertical && !self.matches.is_empty() {
-            let height = if self.search_results.is_some() {
-                54.5
+            let height = if switcher {
+                WORKSPACE_HEIGHT
+            } else if self.search_results.is_some() {
+                56.
             } else if palette {
                 42.
             } else if titled {
@@ -741,28 +930,42 @@ impl Render for Overlay {
                 actions = actions.child(action(self, pos, w, cx));
             }
         }
+        let footer = if let Some((_, count)) = &self.workspaces {
+            let key = if self.options.title == "New task in workspace" {
+                "↵ NEW TASK"
+            } else {
+                "↵ SWITCH"
+            };
+            Some((key, count, p.muted))
+        } else {
+            self.search_results
+                .as_ref()
+                .map(|(_, reach)| ("↵ OPEN", reach, p.quiet))
+        };
         let card = card
             .child(actions)
-            .when_some(self.search_results.as_ref(), |d, (_, reach)| {
+            .when_some(footer, |d, (action, detail, color)| {
+                let key =
+                    |s| crate::rows::tracked(s, 9., 0.9, p.muted, FontWeight::BLACK).flex_none();
                 d.child(
                     div()
                         .flex()
                         .items_center()
-                        .justify_between()
                         .gap(px(16.))
                         .px(px(16.))
                         .py(px(8.))
                         .border_t_1()
-                        .border_color(rgb(p.line))
-                        .bg(rgb(p.hover))
-                        .child(crate::rows::tracked(
-                            "↑↓ NAVIGATE    ↵ OPEN",
-                            9.,
-                            0.9,
-                            p.muted,
-                            FontWeight::BLACK,
-                        ))
-                        .child(text(reach.clone(), 9., 13.5, p.quiet).min_w_0().truncate()),
+                        .border_color(rgb(divider))
+                        .bg(rgba(if dark { 0x27272a4d } else { 0xf9fafb80 }))
+                        .child(key("↑↓ NAVIGATE"))
+                        .child(key(action))
+                        .child(
+                            text(detail.clone(), 9., 13.5, color)
+                                .flex_1()
+                                .min_w_0()
+                                .text_right()
+                                .truncate(),
+                        ),
                 )
             });
         match kind {
@@ -1221,6 +1424,49 @@ mod tests {
                 assert_eq!(v.matches[v.active], 0);
             })
         })
+    }
+
+    #[gpui::test]
+    fn switcher_counts_all_workspaces_and_skips_context(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|w, cx| {
+            Overlay::open(
+                Options {
+                    kind: Kind::Palette,
+                    title: "Switch workspace".into(),
+                    description: String::new(),
+                    content: None,
+                    actions: vec![],
+                },
+                crate::theme::LIGHT,
+                w,
+                cx,
+            )
+        });
+        cx.update(|w, app| {
+            view.update(app, |v, cx| {
+                let row = |matched| super::WorkspaceResult {
+                    label: "Sky".into(),
+                    dot: (0, "Offline"),
+                    running: false,
+                    matched,
+                    nested: matched,
+                    parent: None,
+                    current: false,
+                };
+                v.workspace_results(vec![row(false), row(true)], 12, "sky", cx);
+                assert_eq!(v.workspaces.as_ref().unwrap().1, "12 workspaces");
+                assert_eq!(v.active, 1);
+                v.step(true, w, cx);
+                assert_eq!(v.active, 0);
+                v.workspace_results(vec![], 1, "sun", cx);
+                assert!(v.matches.is_empty());
+                assert!(v.options.description.contains("“sun”"));
+                assert_eq!(v.workspaces.as_ref().unwrap().1, "1 workspace");
+                v.workspace_results(vec![], 0, "", cx);
+                assert!(v.options.description.starts_with("No workspaces yet."));
+                assert!(v.workspaces.as_ref().unwrap().1.is_empty());
+            });
+        });
     }
 
     #[gpui::test]

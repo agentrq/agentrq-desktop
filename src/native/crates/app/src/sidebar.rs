@@ -160,8 +160,54 @@ fn nested_results_keep_the_parent_and_rank_exact_names() {
     );
 }
 
-pub(super) fn populate(
+fn workspace_results(
     board: &Board,
+    query: &str,
+    current: Option<&str>,
+    p: Palette,
+    new: bool,
+) -> (Vec<ui::overlay::WorkspaceResult>, Vec<String>) {
+    hits(&board.spaces, query)
+        .into_iter()
+        .map(|(idx, nested, matched)| {
+            let w = &board.spaces[idx];
+            let label = if nested {
+                short_name(w, board.space(&w.parent).unwrap())
+            } else {
+                w.name.clone()
+            };
+            let activity = w
+                .overview
+                .as_ref()
+                .and_then(|v| v.activity)
+                .unwrap_or(Tone::Idle);
+            let row = ui::overlay::WorkspaceResult {
+                label,
+                matched,
+                nested,
+                parent: (!nested && !w.parent.is_empty()).then(|| {
+                    if w.parent_name.is_empty() {
+                        "fork".into()
+                    } else {
+                        w.parent_name.clone()
+                    }
+                }),
+                current: !new && current == Some(&w.id),
+                dot: dot(w, activity, p),
+                running: !w.asking && matches!(activity, Tone::Ongoing | Tone::Stalled),
+            };
+            let path = if new {
+                work::new_task(&w.id, &w.parent)
+            } else {
+                format!("/workspaces/{}", w.id)
+            };
+            (row, path)
+        })
+        .unzip()
+}
+
+pub(super) fn populate(
+    desktop: &Desktop,
     query: &str,
     new: bool,
     p: Palette,
@@ -169,41 +215,85 @@ pub(super) fn populate(
     paths: &mut Vec<String>,
     cx: &mut Context<ui::overlay::Overlay>,
 ) {
-    let mut labels = vec![];
-    let mut marks = vec![];
-    let mut icons = vec![];
-    paths.clear();
-    let rows = hits(&board.spaces, query);
-    let first = rows.iter().position(|v| v.2).unwrap_or(0);
-    for (idx, fork, _) in rows {
-        let w = &board.spaces[idx];
-        let label = if fork {
-            short_name(w, board.space(&w.parent).unwrap())
-        } else {
-            w.name.clone()
-        };
-        labels.push(label);
-        marks.push(dot(
-            w,
-            w.overview
-                .as_ref()
-                .and_then(|v| v.activity)
-                .unwrap_or(Tone::Idle),
-            p,
-        ));
-        icons.push(fork.then_some(ui::icons::FORK));
-        paths.push(if new {
-            work::new_task(&w.id, &w.parent)
-        } else {
-            format!("/workspaces/{}", w.id)
+    let current = router::resolve(&desktop.path).workspace;
+    let (rows, destinations) = workspace_results(&desktop.board, query, current.as_deref(), p, new);
+    *paths = destinations;
+    menu.workspace_results(rows, desktop.board.spaces.len(), query, cx);
+}
+
+#[test]
+fn switcher_keeps_context_and_destinations_together() {
+    let mut board = Board::default();
+    board.spaces = vec![
+        Space {
+            id: "p".into(),
+            name: "North".into(),
+            ..Default::default()
+        },
+        Space {
+            id: "f".into(),
+            name: "North-Sky".into(),
+            parent: "p".into(),
+            overview: Some(Overview {
+                activity: Some(Tone::Ongoing),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        Space {
+            id: "o".into(),
+            name: "West-Sea".into(),
+            parent: "w".into(),
+            parent_name: "West".into(),
+            ..Default::default()
+        },
+    ];
+    let (rows, paths) = workspace_results(&board, "sky", Some("p"), theme::LIGHT, false);
+    assert_eq!(paths, ["/workspaces/p", "/workspaces/f"]);
+    assert!(rows[0].current && !rows[0].matched && !rows[0].nested);
+    assert!(rows[1].nested && rows[1].matched && rows[1].running);
+    assert_eq!(rows[1].label, "sky");
+    assert_eq!(rows[1].dot.0, 0xfb2c36);
+    board.spaces[1].asking = true;
+    let (rows, paths) = workspace_results(&board, "", Some("p"), theme::DARK, true);
+    assert!(rows.iter().all(|r| !r.current && !r.running));
+    assert_eq!(rows[1].dot.0, 0xfdc700);
+    assert_eq!(paths[0], "/workspaces/p/tasks/new");
+    assert_eq!(paths[1], "/workspaces/p/tasks/new?fork=f");
+    assert_eq!(rows[2].parent.as_deref(), Some("West"));
+    board.spaces[2].parent_name.clear();
+    let (rows, _) = workspace_results(&board, "Sea", None, theme::DARK, false);
+    assert_eq!(rows[0].parent.as_deref(), Some("fork"));
+}
+
+#[gpui::test]
+fn switcher_enter_selects_the_filtered_fork(cx: &mut gpui::TestAppContext) {
+    for (key, destination) in [
+        ("w", "/workspaces/w1"),
+        ("n", "/workspaces/w0/tasks/new?fork=w1"),
+    ] {
+        let (app, win) =
+            cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+        win.simulate_resize(gpui::size(px(420.), px(860.)));
+        win.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let focus = app.read(cx).focus.clone().unwrap();
+            w.focus(&focus, cx);
+            w.draw(cx).clear(cx);
+        });
+        win.simulate_keystrokes(key);
+        win.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let picker = app.read(cx).commands.as_ref().unwrap().read(cx);
+            assert!(picker.search_field().unwrap().read(cx).inline.is_some());
+        });
+        win.simulate_input("north");
+        win.simulate_keystrokes("enter");
+        win.update(|_, cx| {
+            assert!(app.read(cx).commands.is_none());
+            assert_eq!(app.read(cx).path, destination);
         });
     }
-    let empty = if board.spaces.is_empty() {
-        "No workspaces yet. Create one from the overview to switch between them.".into()
-    } else {
-        format!("No workspace matches “{query}”.")
-    };
-    menu.grouped_results(labels, empty, first, marks, icons, cx);
 }
 
 pub(super) fn family<'a>(spaces: &'a [Space], id: &str) -> Vec<&'a Space> {
