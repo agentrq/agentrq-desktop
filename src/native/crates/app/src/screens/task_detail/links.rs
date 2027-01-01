@@ -116,7 +116,7 @@ impl Desktop {
                     .when(open, |d| d.w(px(208.)))
                     .when(open && many, |d| d.h_full())
             })
-            .when(!pinned, |d| d.mx(px(14.)).mb(px(8.)))
+            .debug_selector(|| "links-bar".into())
             .child(bar_title(
                 toggle,
                 CHAIN,
@@ -402,5 +402,31 @@ mod tests {
                 assert!(list.bounds_for_item(count - 1).is_none());
             });
         }
+    }
+
+    #[gpui::test]
+    fn the_bars_beside_the_side_panel_are_one_width(cx: &mut gpui::TestAppContext) {
+        let path = "/tasks/active/w0/t0";
+        let key = Key::from_path(path).unwrap();
+        let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+        cx.simulate_resize(gpui::size(px(1280.), px(720.)));
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            app.update(cx, |d, cx| {
+                d.panel = true;
+                let chat = &mut d.threads.get_mut(&key).unwrap().chat;
+                chat.plan = Some(crate::conversation::plan::Plan::parse("- [ ] Review"));
+                chat.links = thread(2);
+                cx.notify();
+            });
+            w.draw(cx).clear(cx);
+            w.draw(cx).clear(cx);
+        });
+        let plan = cx.debug_bounds("plan-bar").unwrap();
+        let links = cx.debug_bounds("links-bar").unwrap();
+        assert_eq!(
+            (plan.left(), plan.size.width),
+            (links.left(), links.size.width)
+        );
     }
 }

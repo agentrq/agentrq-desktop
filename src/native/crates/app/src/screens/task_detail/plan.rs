@@ -338,17 +338,19 @@ impl Desktop {
             let chat = &mut d.threads.get_mut(&k).unwrap().chat;
             chat.plan_open = !chat.plan_open;
         });
-        let mut panel = panel(p).child(bar_title(
-            toggle,
-            PLAN,
-            "Plan",
-            plan.progress.clone(),
-            &plan.summary,
-            open,
-            false,
-            plan.count,
-            p,
-        ));
+        let mut panel = panel(p)
+            .debug_selector(|| "plan-bar".into())
+            .child(bar_title(
+                toggle,
+                PLAN,
+                "Plan",
+                plan.progress.clone(),
+                &plan.summary,
+                open,
+                false,
+                plan.count,
+                p,
+            ));
         let amount = ui::motion::transition("plan-open", f32::from(open), ui::motion::FADE, w, cx);
         if !open && amount == 0. {
             return Some(panel);

@@ -1051,8 +1051,11 @@ impl Desktop {
         } else {
             self.task_blockers(&key, p, cx)
         };
+        // Every bar above the conversation is as wide as the header's text.
+        let blockers = blockers.map(|d| d.mx(px(pad)));
         let links = self.links_panel(&key, p, wide, pos.shown, w, cx);
         let (inline, overlay) = if wide { (None, links) } else { (links, None) };
+        let inline = inline.map(|d| d.mx(px(pad)).mb(px(8.)));
         let plan = self
             .plan_panel(&key, p, w, cx)
             .map(|d| d.mx(px(pad)).mb(px(if inline.is_some() { 4. } else { 8. })));
