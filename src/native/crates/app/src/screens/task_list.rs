@@ -26,12 +26,59 @@ pub(super) fn status_dot(task: &Task, waiting: bool, dark: bool, p: Palette) -> 
         })
 }
 
+#[cfg(test)]
+thread_local! {
+    static PATHS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn list_path(task: &Task, base: &str, suffix: &str) -> String {
+    #[cfg(test)]
+    PATHS_BUILT.set(PATHS_BUILT.get() + 1);
     let mut path = task.key.path(base);
     if base.starts_with("/tasks/") && work::listed_as(&task.status, &task.schedule) == "cron" {
         path.push_str("/instances");
     }
     path + suffix
+}
+
+// A header has no task index. Load More, when present, follows the last row.
+type ListItem = (&'static str, usize, Option<usize>);
+
+fn destination(items: &[ListItem], count: usize, from: usize, key: &str) -> Option<usize> {
+    let stop = |&i: &usize| i == items.len() || items[i].2.is_some();
+    match key {
+        "home" => (0..count).find(stop),
+        "end" => (0..count).rfind(stop),
+        "up" => (0..from).rfind(stop).or(Some(from)),
+        "down" => (from + 1..count).find(stop).or(Some(from)),
+        _ => None,
+    }
+}
+
+#[test]
+fn navigation_skips_headers_and_includes_the_page_button() {
+    let header = ("ongoing", 1, None);
+    let items = [
+        header,
+        ("ongoing", 1, Some(5)),
+        header,
+        ("blocked", 2, Some(0)),
+        header,
+    ];
+    for (from, key, to) in [
+        (1, "up", 1),
+        (1, "down", 3),
+        (3, "up", 1),
+        (3, "down", 3),
+        (1, "end", 3),
+        (3, "home", 1),
+    ] {
+        assert_eq!(destination(&items, 5, from, key), Some(to));
+    }
+    assert_eq!(destination(&items, 6, 3, "down"), Some(5));
+    assert_eq!(destination(&items, 6, 5, "up"), Some(3));
+    assert_eq!(destination(&items, 6, 1, "end"), Some(5));
+    assert_eq!(destination(&items, 6, 1, "enter"), None);
 }
 
 // The live cache is keyed by ID, independent of each filter's server ordering.
@@ -743,7 +790,11 @@ impl Desktop {
         let pad = if narrow { 24. } else { 16. };
         let mut items = Vec::new();
         let mut position = 0;
-        let tasks = self.search_tasks();
+        let tasks = if team && !self.demo {
+            &self.connection.team_tasks
+        } else {
+            &self.board.tasks
+        };
         let mut left = TEAM_PAGE + self.team_extra;
         let mut more = false;
         for &status in groups(filter) {
@@ -788,26 +839,18 @@ impl Desktop {
             .or_else(|| more.then_some(0));
         let count = items.len() + usize::from(next.is_some());
         let base = format!("{}/tasks/{}", self.team(), crate::model::filter(&self.path));
-        let mut stops: Vec<_> = items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, (_, _, task))| {
-                task.map(|i| (index, list_path(&tasks[i], &base, &suffix)))
-            })
-            .collect();
-        let total = stops.len();
-        if next.is_some() {
-            stops.push((items.len(), "next-page".into()));
-        }
-        let stops = std::rc::Rc::new(stops);
+        let total = position;
+        // Share the display order with keyboard handlers. Build a link only when
+        // painting a task or moving focus to an offscreen destination.
+        let items = std::rc::Rc::new(items);
+        let paths = std::rc::Rc::new((base, suffix));
         let names = items
             .iter()
             .map(|(status, _, task)| match task {
-                Some(i) => format!("{}/{}", tasks[*i].key.space, tasks[*i].key.id),
-                None => (*status).to_owned(),
+                Some(i) => RowKey::task(&tasks[*i].key),
+                None => RowKey::Label(status),
             })
-            .chain(next.map(|_| "next-page".into()))
-            .collect();
+            .chain(next.map(|_| RowKey::Label("next-page")));
         let state = keyed_list_state(
             &mut self.lists,
             &mut self.list_rows,
@@ -819,24 +862,26 @@ impl Desktop {
         let list = list(
             state,
             cx.processor(move |this, index: usize, w, cx| {
-                let stops = stops.clone();
+                let order = items.clone();
+                let links = paths.clone();
                 let navigate = cx.listener(move |t, e: &KeyDownEvent, w, cx| {
                     if e.keystroke.modifiers != gpui::Modifiers::default() {
                         return;
                     }
-                    let Ok(position) = stops.binary_search_by_key(&index, |s| s.0) else {
+                    let Some(row) = destination(&order, count, index, &e.keystroke.key) else {
                         return;
                     };
-                    let row = match e.keystroke.key.as_str() {
-                        "home" => 0,
-                        "end" => stops.len() - 1,
-                        "up" => position.saturating_sub(1),
-                        "down" => (position + 1).min(stops.len() - 1),
-                        _ => return,
-                    };
-                    if position != row {
-                        let (index, item) = stops[row].clone();
-                        t.reveal(t.path.clone(), index, item, w, cx);
+                    if row != index {
+                        let item = if row == order.len() {
+                            "next-page".into()
+                        } else {
+                            let Some(task) = order[row].2.and_then(|i| t.search_tasks().get(i))
+                            else {
+                                return;
+                            };
+                            list_path(task, &links.0, &links.1)
+                        };
+                        t.reveal(t.path.clone(), row, item, w, cx);
                     }
                     cx.stop_propagation();
                 });
@@ -923,7 +968,7 @@ impl Desktop {
                                 .tooltip(ui::tooltip::title(name.to_owned())),
                             )
                     };
-                    let path = list_path(task, &format!("{}/tasks/{filter}", this.team()), &suffix);
+                    let path = list_path(task, &paths.0, &paths.1);
                     let waiting =
                         space.is_some_and(|s| s.asking) && task.status == "ongoing" && !task.human;
                     let activity = if waiting {
@@ -1482,4 +1527,42 @@ fn lists_use_queue_order_only_for_the_queue_and_refresh_relative_times() {
     };
     assert_eq!(made_ago(&scheduled, false, now), date.to_uppercase());
     assert_eq!(made_ago(&Task::default(), false, now), "");
+}
+
+#[gpui::test]
+fn scrolling_builds_task_links_only_for_the_viewport(cx: &mut gpui::TestAppContext) {
+    let route = "/tasks/active";
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut desktop = Desktop::new(route.into(), true, false);
+        desktop.board.tasks = (0..5000)
+            .map(|i| Task {
+                key: Key {
+                    space: "w0".into(),
+                    id: i.to_string(),
+                },
+                status: "ongoing".into(),
+                title: format!("Task {i}"),
+                ..Default::default()
+            })
+            .collect();
+        desktop
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        for index in [100, 2500, 4900] {
+            app.update(cx, |d, cx| {
+                d.lists[route].scroll_to(gpui::ListOffset {
+                    item_ix: index,
+                    offset_in_item: px(0.),
+                });
+                cx.notify();
+            });
+            PATHS_BUILT.set(0);
+            w.draw(cx).clear(cx);
+            // 40px rows plus overscan and a second layout pass fit comfortably.
+            let built = PATHS_BUILT.get();
+            assert!((1..=64).contains(&built), "{built} links at row {index}");
+        }
+    });
 }

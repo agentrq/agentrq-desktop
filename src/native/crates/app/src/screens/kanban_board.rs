@@ -527,14 +527,10 @@ impl Desktop {
             let cards = state.indices(i);
             let size = cards.len();
             let count = cards.len().max(1) + usize::from(state.more[i]);
-            let mut names: Vec<_> = cards
+            let names = cards
                 .iter()
-                .map(|&card| {
-                    let key = &state.cards[card].task.key;
-                    format!("{}/{}", key.space, key.id)
-                })
-                .collect();
-            names.resize(count, String::new());
+                .map(|&card| RowKey::task(&state.cards[card].task.key))
+                .chain(std::iter::repeat_n(RowKey::Label(""), count - size));
             let lane_id = format!("board/{}/{}/{i}", scope.team, scope.workspace);
             let handle =
                 keyed_list_state(&mut self.lists, &mut self.list_rows, lane_id.clone(), names);

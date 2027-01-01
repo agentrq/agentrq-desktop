@@ -182,16 +182,59 @@ struct ListRows {
     keys: Vec<String>,
     motion: ui::motion::Rows,
 }
+
+// Compare borrowed IDs on scroll. Only materialize the motion and anchoring
+// snapshot if a row was inserted, removed or moved.
+#[derive(Clone, Copy, PartialEq)]
+enum RowKey<'a> {
+    Task(&'a str, &'a str),
+    Label(&'a str),
+}
+
+impl<'a> RowKey<'a> {
+    fn task(k: &'a Key) -> Self {
+        Self::Task(&k.space, &k.id)
+    }
+
+    fn stored(key: &'a str) -> Self {
+        match key.split_once('/') {
+            Some((space, id)) => Self::Task(space, id),
+            None => Self::Label(key),
+        }
+    }
+
+    fn snapshot(self) -> String {
+        match self {
+            Self::Task(space, id) => format!("{space}/{id}"),
+            Self::Label(label) => label.to_owned(),
+        }
+    }
+}
+
 /// [`list_state`] for rows with names: rows arriving or leaving above the
 /// scrolled place leave what is on screen where it was. At the very top, new
 /// rows show.
-fn keyed_list_state(
+fn keyed_list_state<'a>(
     lists: &mut HashMap<String, gpui::ListState>,
     shown: &mut HashMap<String, ListRows>,
     key: String,
-    rows: Vec<String>,
+    rows: impl Iterator<Item = RowKey<'a>> + Clone,
 ) -> gpui::ListState {
     let records = shown.entry(key.clone()).or_default();
+    if let Some(state) = lists.get(&key)
+        && state.item_count() == records.keys.len()
+        && {
+            let mut current = rows.clone();
+            records
+                .keys
+                .iter()
+                .all(|old| current.next().is_some_and(|row| row == RowKey::stored(old)))
+                && current.next().is_none()
+        }
+    {
+        return state.clone();
+    }
+    let rows = rows.map(RowKey::snapshot).collect();
     let old = std::mem::replace(&mut records.keys, rows);
     let rows = &records.keys;
     let Some(state) = lists.get(&key).cloned() else {
@@ -199,9 +242,6 @@ fn keyed_list_state(
     };
     if old.len() != state.item_count() {
         return list_state(lists, key, rows.len());
-    }
-    if old == *rows {
-        return state;
     }
     let top = state.logical_scroll_top();
     let head = old.iter().zip(rows).take_while(|(a, b)| a == b).count();
@@ -277,10 +317,31 @@ fn list_growth_preserves_position_and_shrink_clamps_it() {
 }
 
 #[std::prelude::v1::test]
+fn scrolling_keeps_the_same_row_keys_until_order_or_membership_changes() {
+    let (mut lists, mut shown) = (HashMap::new(), HashMap::new());
+    let keys = [
+        RowKey::Label("heading"),
+        RowKey::Task("w1", "t"),
+        RowKey::Label(""),
+    ];
+    let mut draw = |rows: &[RowKey<'_>]| {
+        let state = keyed_list_state(&mut lists, &mut shown, "tasks".into(), rows.iter().copied());
+        assert_eq!(state.item_count(), rows.len());
+        shown["tasks"].keys.as_ptr()
+    };
+    let original = draw(&keys);
+    assert_eq!(draw(&keys), original);
+    let changed = [keys[0], RowKey::Task("w2", "t"), keys[2]];
+    assert_ne!(draw(&changed), original);
+    draw(&changed[..2]);
+    assert_eq!(shown["tasks"].keys, ["heading", "w2/t"]);
+}
+
+#[std::prelude::v1::test]
 fn rows_arriving_above_a_scrolled_list_do_not_move_it() {
     let (mut lists, mut shown) = (HashMap::new(), HashMap::new());
     let mut show = |rows: &str| {
-        let rows = rows.split(' ').map(String::from).collect();
+        let rows = rows.split(' ').map(RowKey::Label);
         keyed_list_state(&mut lists, &mut shown, "tasks".into(), rows)
     };
     let place = |state: &gpui::ListState| {
