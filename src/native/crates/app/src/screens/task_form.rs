@@ -651,12 +651,15 @@ fn options(
             for (name, k) in CHOICE {
                 panel = panel.child(field_row(t, name, string(original, k), 1, p, cx))
             }
-            row = row.child(toggle(
-                t,
-                "Clear context",
-                original["clearContext"] == true,
+            let clear = original["clearContext"] == true;
+            row = row.child(toggle(t, "Clear context", clear, p, cx).hint(
+                if t.work.enabled("Clear context", clear) {
+                    "Clear context: the agent will be sent /clear before it picks this task up"
+                } else {
+                    "Start this task on a clean context — sends /clear to the agent first"
+                },
+                Side::Top,
                 p,
-                cx,
             ))
         }
         _ => return div(),
@@ -830,6 +833,36 @@ fn workspace_presets_take_precedence() {
     assert!(task_presets(&Value::Null).is_empty());
 }
 
+fn completion_hint(data: &Value, choice: &str) -> String {
+    match choice.split_once(':') {
+        Some(("workflowId", id)) if !id.is_empty() => {
+            let name = list(data, "workflows")
+                .iter()
+                .find(|v| string(v, "id") == id)
+                .map_or("", |v| string(v, "name"));
+            format!("Runs workflow {name} on completion")
+        }
+        Some(("eventId", id)) if !id.is_empty() => "Event Emitted on Completion".into(),
+        _ => "Emit Event or Run Workflow on Completion".into(),
+    }
+}
+
+#[test]
+fn completion_hint_tracks_selection() {
+    let data = json!({"workflows":[{"id":"w","name":"Review"}]});
+    assert_eq!(
+        completion_hint(&data, "workflowId:w"),
+        "Runs workflow Review on completion"
+    );
+    assert_eq!(
+        completion_hint(&data, "eventId:e"),
+        "Event Emitted on Completion"
+    );
+    assert_eq!(
+        completion_hint(&data, "none"),
+        "Emit Event or Run Workflow on Completion"
+    );
+}
 fn has_triggers(data: &Value) -> bool {
     ["events", "workflows"]
         .iter()
@@ -1118,6 +1151,7 @@ pub(super) fn render(
                 }
                 .to_owned(),
             ),
+            "On completion" => Some(completion_hint(&data, t.work.get("trigger"))),
             "Wait for" => Some(match t.work.get("blockers").split_whitespace().count() {
                 0 => "Wait for other tasks".into(),
                 1 => "Waits for 1 task".into(),
