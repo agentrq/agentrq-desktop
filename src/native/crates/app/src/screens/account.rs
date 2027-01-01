@@ -308,9 +308,14 @@ impl Render for Page {
                 "person-confirm" | "rotate-hook" | "delete-hook"
             );
         let overlay = modal.map(|(content, close)| {
-            let (focus, _) = self.dialog_focus.get_or_insert_with(|| {
-                let prev = window.focused(cx);
-                let handle = cx.focus_handle();
+            let opening = self.dialog_focus.is_none();
+            let (focus, _) = self
+                .dialog_focus
+                .get_or_insert_with(|| (cx.focus_handle(), window.focused(cx)));
+            // On a cold issue the dialog mounts before the project and
+            // parent choices arrive. Move focus when its editor mounts, but
+            // never take it away from an editor the user has already chosen.
+            if opening || focus.is_focused(window) {
                 let field = team_title.filter(|_| !confirmation).and_then(|_| {
                     if self.mode == "describe" {
                         return self.fields.get("description");
@@ -322,11 +327,10 @@ impl Render for Page {
                 if let Some(field) = field {
                     use gpui::Focusable;
                     window.focus(&field.focus_handle(cx), cx);
-                } else {
-                    window.focus(&handle, cx);
+                } else if opening {
+                    window.focus(focus, cx);
                 }
-                (handle, prev)
-            });
+            }
             let overlay = div()
                 .bg(gpui::rgba(0x10182899))
                 .flex()
@@ -476,6 +480,7 @@ impl Render for Page {
                 !webhook
                     && !self.error.is_empty()
                     && team_title.is_none()
+                    && question_title.is_none()
                     && !deleting_account
                     && !(matches!(id, "AV004" | "AV005") && self.data.get("detail").is_none()),
                 |d| {

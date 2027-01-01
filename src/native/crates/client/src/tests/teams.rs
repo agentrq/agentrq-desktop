@@ -906,7 +906,9 @@ async fn issues_tasks_links_blockers_and_history() {
             )
         },
         json!({"version":1,"priority":"high"}),
-        detail,
+        // PATCH returns the issue itself. Unlike the detail response,
+        // tasks and subIssues here are counts, not collections.
+        r#"{"id":"i","version":2,"priority":"high","tasks":0,"subIssues":2,"openBlockers":["ABC-2"]}"#,
     )
     .await;
     check(

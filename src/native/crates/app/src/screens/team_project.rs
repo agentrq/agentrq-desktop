@@ -34,22 +34,32 @@ pub(super) fn issue_form(p: &mut Page, source: Value, cx: &mut Ctx<Page>) -> Vie
                         }
                     }
                     let team = p.segment(2);
-                    let req = if edit {
-                        r::patch_teams_team_issues_id(&team, s(&source["id"]), &Default::default())
+                    if edit {
+                        p.run(
+                            request!(
+                                r::patch_teams_team_issues_id(
+                                    &team,
+                                    s(&source["id"]),
+                                    &Default::default()
+                                )
+                                .json(&fields)
+                            ),
+                            Page::saved,
+                            cx,
+                        );
                     } else {
-                        r::post_teams_team_issues(&team, &Default::default())
-                    };
-                    p.run(
-                        request!(req.json(&fields)),
-                        move |p, v, cx| {
-                            p.refresh();
-                            if !edit {
+                        p.run(
+                            request!(
+                                r::post_teams_team_issues(&team, &Default::default()).json(&fields)
+                            ),
+                            |p, v, cx| {
+                                p.refresh();
                                 p.message.clear();
                                 p.notify(format!("{} created", s(&v["issue"]["identifier"])), cx)
-                            }
-                        },
-                        cx,
-                    )
+                            },
+                            cx,
+                        );
+                    }
                 },
             )),
     )

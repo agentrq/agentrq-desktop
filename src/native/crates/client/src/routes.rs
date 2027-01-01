@@ -5216,11 +5216,7 @@ pub fn get_teams_team_issues_id(team: &str, id: &str) -> Request<IssueResponse> 
     Request::new(Method::GET, "/api/v1/teams/{team}/issues/{id}", &[team, id])
 }
 /// PATCH /api/v1/teams/{team}/issues/{id} — updateIssue
-pub fn patch_teams_team_issues_id(
-    team: &str,
-    id: &str,
-    body: &IssueRequest,
-) -> Request<IssueResponse> {
+pub fn patch_teams_team_issues_id(team: &str, id: &str, body: &IssueRequest) -> Request<Issue> {
     Request::new(
         Method::PATCH,
         "/api/v1/teams/{team}/issues/{id}",
