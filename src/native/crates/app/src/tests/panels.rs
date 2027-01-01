@@ -281,7 +281,7 @@ fn panel_tracks_card_edges(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn pages_start_at_one_height_with_and_without_tabs(cx: &mut TestAppContext) {
-    const SIDES: [&str; 3] = ["sidebar", "sidebar-brand", "guest-card"];
+    const SIDES: [&str; 2] = ["sidebar", "guest-card"];
     for (width, collapsed, zoom) in [
         (1280., false, 0),
         (1280., true, 0),
@@ -331,15 +331,12 @@ fn pages_start_at_one_height_with_and_without_tabs(cx: &mut TestAppContext) {
                     tops[0].is_some(),
                     width >= 1024. || (width >= 768. && !panel)
                 );
-                assert_eq!(tops[1].is_some(), tops[0].is_some());
-                assert_eq!(tops[2].is_some(), panel);
+                assert_eq!(tops[1].is_some(), panel);
                 for top in tops.into_iter().flatten() {
                     assert_eq!(top, card.top(), "{path} at {width}");
                 }
-                let now = (card.top(), tops);
-                assert_eq!(*first.get_or_insert(now), now, "{path} at {width}");
                 if width < 768. {
-                    // The drawer covers the card, from the same height.
+                    // The drawer hides the card, and starts at the same height.
                     view.update(|w, cx| {
                         app.update(cx, |d, cx| {
                             d.menu = true;
@@ -347,10 +344,61 @@ fn pages_start_at_one_height_with_and_without_tabs(cx: &mut TestAppContext) {
                         });
                         w.draw(cx).clear(cx);
                     });
-                    let logo = view.debug_bounds("sidebar-brand").unwrap();
-                    assert_eq!(logo.top(), bar, "{path} in the drawer");
-                    view.update(|_, cx| app.update(cx, |d, _| d.menu = false));
                 }
+                let logo = view.debug_bounds("sidebar-brand").map(|b| b.center().y);
+                assert_eq!(logo.is_some(), width < 768. || tops[0].is_some());
+                let now = (card.top(), tops, logo);
+                assert_eq!(*first.get_or_insert(now), now, "{path} at {width}");
+                view.update(|_, cx| app.update(cx, |d, _| d.menu = false));
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn sidebar_arrow_is_level_with_the_back_arrow_of_a_task(cx: &mut TestAppContext) {
+    for path in [
+        ROUTE,
+        "/workspaces/w2/tasks/t2",
+        "/teams/sky/tasks/active/w3/t3",
+    ] {
+        for (width, collapsed, panel, scale) in [
+            (1280., false, false, 1.),
+            (1280., false, false, 2.),
+            (1280., true, false, 2.),
+            (1280., false, true, 2.),
+            (900., false, false, 2.),
+        ] {
+            let (_, view) = cx.add_window_view(|_, _| {
+                let mut d = Desktop::new(path.into(), true, false);
+                d.titlebar.mac = true;
+                d.panel = panel;
+                d.collapsed = collapsed;
+                d.sidebar_initialized = true;
+                d
+            });
+            let window = view.update(|w, _| w.window_handle());
+            view.simulate_window_scale_factor_change(window, scale);
+            view.simulate_resize(size(px(width), px(720.)));
+            view.update(|w, cx| {
+                cx.set_reduce_motion(true);
+                w.draw(cx).clear(cx);
+                w.draw(cx).clear(cx);
+            });
+            let mut centre = |name| f32::from(view.debug_bounds(name).expect(name).center().y);
+            let back = centre("Back");
+            assert!((centre("task-title") - back).abs() <= 0.5);
+            let arrow = if collapsed {
+                "sidebar-brand"
+            } else {
+                "collapse-sidebar"
+            };
+            for name in ["sidebar-brand", arrow] {
+                let gap = (centre(name) - back).abs();
+                assert!(
+                    gap <= 0.5,
+                    "{name} is {gap} pt off at {path}, {width}×{scale}"
+                );
             }
         }
     }

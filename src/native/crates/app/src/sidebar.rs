@@ -1221,10 +1221,11 @@ fn project_note_position_and_exact_status_routes() {
     }
 }
 impl Desktop {
-    /// Space above the logo row. Under the Mac's title bar the row starts level
-    /// with the page's card. The web leaves 16 pt there: this differs on purpose.
+    /// Space above the logo row. Under the Mac's title bar its centre, and so
+    /// the fold arrow's, is level with the back arrow and title of a task. The
+    /// web leaves 16 pt there: this differs on purpose.
     fn sidebar_top(&self) -> f32 {
-        if self.titlebar.mac { 0. } else { 16. }
+        if self.titlebar.mac { 7.5 } else { 16. }
     }
 
     pub(super) fn pro_note(
