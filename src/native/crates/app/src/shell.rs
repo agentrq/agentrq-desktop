@@ -999,6 +999,9 @@ impl Desktop {
         cx.subscribe_in(&overlay, w, move |t, _, event, _, cx| {
             t.commands = None;
             if let Outcome::Chosen(i) = event {
+                if popup == Popup::Find {
+                    t.finder_event("ui_search_open", cx);
+                }
                 t.visit(paths.borrow()[*i].clone())
             }
             cx.notify()

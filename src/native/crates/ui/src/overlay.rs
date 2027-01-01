@@ -101,7 +101,14 @@ impl MenuStyle {
     }
 }
 
+pub struct SearchResult {
+    pub title: String,
+    pub detail: String,
+    pub status: String,
+}
+
 pub struct Overlay {
+    search_results: Option<(Vec<SearchResult>, String)>,
     menu_style: MenuStyle,
     options: Options,
     p: Palette,
@@ -138,6 +145,14 @@ impl Overlay {
                     "Find a task by title or ID" => "Task ID, or part of a recent title",
                     _ => "Search",
                 });
+                if options.title == "Find a task by title or ID" {
+                    field.inline = Some(crate::editor::Inline {
+                        size: 14.,
+                        line: 21.,
+                        height: 21.,
+                        weight: FontWeight::NORMAL,
+                    });
+                }
                 field
             });
             cx.subscribe_in(&field, w, |this, field, event, w, cx| match event {
@@ -158,6 +173,7 @@ impl Overlay {
             None
         };
         Self {
+            search_results: None,
             menu_style: MenuStyle::Standard,
             root,
             previous,
@@ -200,6 +216,21 @@ impl Overlay {
         self.active = 0;
         self.scroll.reset(self.matches.len());
         cx.notify();
+    }
+    /// Two-line results share the keyboard and selection handling of the plain palette.
+    pub fn search_results(
+        &mut self,
+        rows: Vec<SearchResult>,
+        empty: String,
+        reach: String,
+        cx: &mut Context<Self>,
+    ) {
+        let labels = rows
+            .iter()
+            .map(|r| format!("{}, {}, {}", r.title, r.detail, r.status))
+            .collect();
+        self.results(labels, empty, cx);
+        self.search_results = Some((rows, reach));
     }
     /// Include context rows without selecting them ahead of the first hit.
     pub fn grouped_results(
@@ -400,7 +431,37 @@ impl Render for Overlay {
                 .map_or(empty.clone(), |&i| self.options.actions[i].clone());
             card = card
                 .child(crate::rows::status_message("selection", status, false))
-                .child(div().p(px(12.)).child(query.clone()))
+                .child(if self.search_results.is_some() {
+                    div()
+                        .flex()
+                        .items_center()
+                        .px(px(16.))
+                        .py(px(12.))
+                        .gap(px(12.))
+                        .border_b_1()
+                        .border_color(rgb(p.line))
+                        .child(crate::icons::icon(crate::icons::SEARCH, 16., p.muted))
+                        .child(div().flex_1().min_w_0().child(query.clone()))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .h(px(20.))
+                                .px(px(6.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .child(crate::rows::tracked(
+                                    "ESC",
+                                    9.,
+                                    0.9,
+                                    p.muted,
+                                    FontWeight::BLACK,
+                                )),
+                        )
+                } else {
+                    div().p(px(12.)).child(query.clone())
+                })
         } else if !menu {
             card = card
                 .child(
@@ -466,7 +527,7 @@ impl Render for Overlay {
             let i = this.matches[pos];
             let label = this.options.actions[i].clone();
             let selected = pos == this.active && (!titled || keyboard);
-            button(
+            let item = button(
                 i,
                 label.clone(),
                 p.on(if selected {
@@ -516,8 +577,41 @@ impl Render for Overlay {
             })
             .when_some(this.icons.get(i).copied().flatten(), |d, svg| {
                 d.gap(px(12.)).child(crate::icons::icon(svg, 16., p.muted))
-            })
-            .child(
+            });
+            if let Some(row) = this
+                .search_results
+                .as_ref()
+                .and_then(|(rows, _)| rows.get(i))
+            {
+                return item
+                    .h(px(54.5))
+                    .px(px(16.))
+                    .gap(px(12.))
+                    .rounded(px(0.))
+                    .when(selected, |d| d.bg(rgb(p.hover)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                text(row.title.clone(), 13., 19.5, p.ink)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .truncate(),
+                            )
+                            .child(text(row.detail.clone(), 10., 15., p.muted).truncate()),
+                    )
+                    .child(crate::rows::tracked(
+                        &row.status.to_uppercase(),
+                        9.,
+                        0.9,
+                        p.muted,
+                        FontWeight::BLACK,
+                    ))
+                    .into_any_element();
+            }
+            item.child(
                 text(
                     label,
                     if titled {
@@ -580,7 +674,9 @@ impl Render for Overlay {
                 );
             }
         } else if vertical && !self.matches.is_empty() {
-            let height = if palette {
+            let height = if self.search_results.is_some() {
+                54.5
+            } else if palette {
                 42.
             } else if titled {
                 28.
@@ -595,7 +691,30 @@ impl Render for Overlay {
                 actions = actions.child(action(self, pos, w, cx));
             }
         }
-        let card = card.child(actions);
+        let card = card
+            .child(actions)
+            .when_some(self.search_results.as_ref(), |d, (_, reach)| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(16.))
+                        .px(px(16.))
+                        .py(px(8.))
+                        .border_t_1()
+                        .border_color(rgb(p.line))
+                        .bg(rgb(p.hover))
+                        .child(crate::rows::tracked(
+                            "↑↓ NAVIGATE    ↵ OPEN",
+                            9.,
+                            0.9,
+                            p.muted,
+                            FontWeight::BLACK,
+                        ))
+                        .child(text(reach.clone(), 9., 13.5, p.quiet).min_w_0().truncate()),
+                )
+            });
         match kind {
             Kind::Menu(_) => {
                 let area = placement.unwrap();

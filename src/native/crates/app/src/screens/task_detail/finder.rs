@@ -10,6 +10,8 @@ use ui::overlay::Overlay;
 #[derive(Default)]
 struct Finder {
     loaded: bool,
+    searched: bool,
+    error: Option<String>,
     local: bool,
     tasks: Vec<r::Task>,
     query: String,
@@ -48,6 +50,9 @@ impl Finder {
         let count = self.tasks.len();
         if !self.loaded {
             return "Loading recent tasks…".into();
+        }
+        if let Some(error) = &self.error {
+            return error.clone();
         }
         if full_id(&self.query) {
             return if matches!(self.looked_up.get(&self.query), Some(Some(None))) {
@@ -91,20 +96,34 @@ impl Finder {
                 continue;
             };
             let name = t.board.space(space).map_or(space.as_str(), |w| &w.name);
-            labels.push(format!(
-                "{}  ·  {name}  ·  {id}",
-                task.title.as_deref().unwrap_or("Untitled task")
-            ));
+            labels.push(ui::overlay::SearchResult {
+                title: task.title.clone().unwrap_or_else(|| "Untitled task".into()),
+                detail: format!("{id} · {name}"),
+                status: task.status.clone().unwrap_or_default(),
+            });
             paths.push(format!("/workspaces/{space}/tasks/{id}"));
         }
         if self.enter
             && let Some(path) = paths.first()
         {
             t.commands = None;
+            t.finder_event("ui_search_open", cx);
             t.visit(path.clone());
             return None;
         }
-        menu.update(cx, |m, cx| m.results(labels, self.empty(), cx));
+        let reach = if self.local {
+            "saved here".into()
+        } else {
+            format!("{} recent", self.tasks.len())
+        };
+        menu.update(cx, |m, cx| {
+            m.search_results(
+                labels,
+                self.empty(),
+                format!("Titles: {reach} · IDs: every workspace"),
+                cx,
+            )
+        });
         if paths.is_empty()
             && self.loaded
             && full_id(&self.query)
@@ -170,7 +189,52 @@ fn update(
     );
 }
 
+// Attribute the interaction to the page before navigation. Never send the query.
+fn source_workspace(path: &str) -> Option<&str> {
+    let path = path.split(['?', '#']).next()?;
+    let parts: Vec<_> = path.split('/').collect();
+    match parts.as_slice() {
+        ["", "workspaces", id, ..]
+        | ["", "tasks", _, id, _, ..]
+        | ["", "kanban", "chat", id, _]
+            if !id.is_empty() =>
+        {
+            Some(id)
+        }
+        _ => None,
+    }
+}
+
+async fn record(
+    api: &client::api::Api,
+    action: &str,
+    workspace: String,
+) -> client::api::Result<()> {
+    r::post_telemetry(&r::PostTelemetryBody {
+        action: Some(action.into()),
+        workspace_id: Some(workspace),
+        ..Default::default()
+    })
+    .send(api)
+    .await
+}
+
 impl Desktop {
+    pub(super) fn finder_event(&self, action: &'static str, cx: &mut Context<Self>) {
+        if self.demo || !self.connection.signed {
+            return;
+        }
+        let Some(space) = source_workspace(&self.path).map(str::to_owned) else {
+            return;
+        };
+        boards::run(
+            self.profile.clone(),
+            cx,
+            move |api| async move { record(&api, action, space).await },
+            |_, _, _| {},
+        );
+    }
+
     pub(super) fn find_tasks(
         &self,
         overlay: &Entity<Overlay>,
@@ -184,7 +248,9 @@ impl Desktop {
             paths,
             ..Default::default()
         }));
-        overlay.update(cx, |m, cx| m.results(vec![], state.borrow().empty(), cx));
+        overlay.update(cx, |m, cx| {
+            m.search_results(vec![], state.borrow().empty(), String::new(), cx)
+        });
         let picker = overlay.downgrade();
         let typing = state.clone();
         cx.subscribe(
@@ -196,6 +262,10 @@ impl Desktop {
                         let mut state = typing.borrow_mut();
                         state.query = field.read(cx).value().trim().to_string();
                         state.enter = false;
+                        if !state.query.is_empty() && !state.searched {
+                            state.searched = true;
+                            t.finder_event("ui_search", cx);
+                        }
                     }
                     ui::editor::EditorEvent::Submit(_)
                         if typing.borrow().paths.borrow().is_empty() =>
@@ -249,7 +319,13 @@ impl Desktop {
                         },
                         move |t, result, cx| {
                             let Some(menu) = picker.upgrade() else { return };
-                            state.borrow_mut().tasks = result.unwrap_or_default();
+                            match result {
+                                Ok(tasks) => state.borrow_mut().tasks = tasks,
+                                Err(err) => {
+                                    state.borrow_mut().error =
+                                        Some(format!("Could not load recent tasks. {err}"))
+                                }
+                            }
                             state.borrow_mut().loaded = true;
                             update(t, &menu, state, cx);
                         },
@@ -285,4 +361,39 @@ fn search_limits_and_id_gate() {
     assert!(state.empty().contains("Looking"));
     state.looked_up.insert(state.query.clone(), Some(None));
     assert!(state.empty().contains("No task"));
+}
+
+#[tokio::test]
+async fn finder_reports_only_the_source_workspace_and_event() {
+    use super::actions::test_server::{TestServer, reply};
+    for path in [
+        "/tasks/active",
+        "/events/e",
+        "/teams/t/tasks/active/w/x",
+        "/workspaces/",
+    ] {
+        assert_eq!(source_workspace(path), None);
+    }
+    for path in [
+        "/tasks/active/w/x/instances",
+        "/workspaces/w?filter=scheduled",
+        "/kanban/chat/w/x",
+    ] {
+        assert_eq!(source_workspace(path), Some("w"));
+    }
+    let server = TestServer::start(|_| reply("204 No Content", &[], "")).await;
+    let api = client::api::Api::new(&server.url).unwrap();
+    for action in ["ui_search", "ui_search_open"] {
+        record(&api, action, "w".into()).await.unwrap();
+    }
+    let seen = server.requests();
+    assert_eq!(seen.len(), 2);
+    for (req, action) in seen.iter().zip(["ui_search", "ui_search_open"]) {
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.target, "/api/v1/telemetry");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&req.body).unwrap(),
+            serde_json::json!({"action":action,"workspaceId":"w"})
+        );
+    }
 }
