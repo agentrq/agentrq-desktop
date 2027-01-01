@@ -32,20 +32,24 @@ pub(crate) fn size(quoting: bool) -> Size<Pixels> {
 /// The selection as a markdown quote: every line behind `> `, then a blank
 /// line, so the reply starts under it.
 pub fn quote_text(text: &str, eol: &str) -> String {
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let lines = text.trim_matches('\n').split('\n');
-    lines
-        .map(|line| {
-            if line.is_empty() {
-                ">".to_owned()
-            } else {
-                format!("> {line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(eol)
-        + eol
-        + eol
+    let normalized;
+    let text = if text.contains('\r') {
+        normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        &normalized
+    } else {
+        text
+    };
+    let mut quote = String::with_capacity(text.len() + 2 + eol.len() * 2);
+    for line in text.trim_matches('\n').split('\n') {
+        quote.push('>');
+        if !line.is_empty() {
+            quote.push(' ');
+            quote.push_str(line);
+        }
+        quote.push_str(eol);
+    }
+    quote.push_str(eol);
+    quote
 }
 
 /// What goes after a draft so that `quote` starts on a line of its own.

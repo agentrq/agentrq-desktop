@@ -249,6 +249,33 @@ fn copy_target(link: &str) -> String {
     link.to_owned()
 }
 
+fn table_text(rows: &[Vec<Line>]) -> String {
+    let mut text = String::new();
+    for (r, row) in rows.iter().enumerate() {
+        if r > 0 {
+            text.push('\n');
+        }
+        for (j, cell) in row.iter().enumerate() {
+            if j > 0 {
+                text.push('\t');
+            }
+            text.push_str(&cell.text);
+        }
+    }
+    text
+}
+
+#[std::prelude::v1::test]
+fn table_copy_keeps_empty_cells_and_rows() {
+    let rows = [
+        vec![Line::plain("a"), Line::default()],
+        vec![],
+        vec![Line::default(), Line::plain("é")],
+    ];
+    assert_eq!(table_text(&rows), "a\t\n\n\té");
+    assert_eq!(table_text(&[]), "");
+}
+
 // A full-width table distributes extra space in proportion to each
 // column's widest cell, including padding and the inner vertical rules.
 fn table_widths(rows: &[Vec<Line>], system: &std::sync::Arc<TextSystem>) -> Vec<f32> {
@@ -300,10 +327,10 @@ impl Page<'_> {
             self.plain.push_str(sep)
         }
         let offset = self.plain.len();
-        let mut display = String::new();
+        let mut display = String::with_capacity(line.text.len());
         let mut targets = vec![];
         let sel = self.selected.clone();
-        let mut runs = vec![];
+        let mut runs = Vec::with_capacity(line.runs.len());
         let mut links = vec![];
         let mut urls = vec![];
         for (idx, (r, s)) in line.runs.iter().enumerate() {
@@ -527,16 +554,7 @@ impl Page<'_> {
             }
             table = table.child(tr)
         }
-        let value = rows
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|cell| cell.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\t")
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let value = table_text(rows);
         div()
             .relative()
             .group("markdown-table")

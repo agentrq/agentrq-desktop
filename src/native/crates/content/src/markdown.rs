@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+//! Markdown parsing with incremental updates for streaming messages.
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::{
     ops::Range,
@@ -52,8 +53,9 @@ impl Line {
         Some((Line::plain(marker), body))
     }
     fn prose(&mut self, text: &str, style: &Style) {
-        static URL: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new(r#"(?i)\bhttps?://[^\s<>"']+"#).unwrap());
+        static URL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r#"(?i)\bhttps?://[^\s<>"']+"#).expect("static URL pattern")
+        });
         if style.link.is_some() || style.mono || !text.contains("://") {
             return self.push(text, style);
         }
@@ -161,12 +163,9 @@ impl Document {
                 start = source[..start].rfind('\n').map_or(0, |i| i + 1);
             }
         }
-        let mut blocks: Vec<_> = self
-            .blocks
-            .iter()
-            .take_while(|b| b.0 < start)
-            .cloned()
-            .collect();
+        let keep = self.blocks.partition_point(|b| b.0 < start);
+        let mut blocks = Vec::with_capacity(keep + 1);
+        blocks.extend_from_slice(&self.blocks[..keep]);
         let mut block = Block::default();
         let mut lists: Vec<Option<u64>> = vec![];
         let mut style = Style::default();
