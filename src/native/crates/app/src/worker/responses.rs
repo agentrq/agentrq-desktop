@@ -17,11 +17,9 @@ pub fn preview(name: &str, bytes: &[u8]) -> Preview {
     };
     Preview::parse(kind, bytes)
 }
-pub(crate) fn uploads(paths: Vec<PathBuf>) -> Result<Vec<r::Attachment>> {
-    encode_files(paths.into_iter().map(Upload::File))
-}
+
 /// Read and encode a batch on a worker thread, sharing the upload limit across files.
-pub(crate) fn encode_files(paths: impl IntoIterator<Item = Upload>) -> Result<Vec<r::Attachment>> {
+pub(crate) fn encode_files(paths: Vec<Upload>) -> Result<Vec<r::Attachment>> {
     let mut remaining = 32 * 1024 * 1024_u64;
     paths
         .into_iter()

@@ -17,14 +17,14 @@ use client::{
     session::{Profiles, Session},
 };
 use content::preview::{FileKind, Preview};
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use crate::shell::workspace_menu::{Reply as WorkspaceReply, Request as WorkspaceRequest};
 
 mod responses;
 pub use responses::preview;
 use responses::terminal_for;
-pub(crate) use responses::{encode_files, launchable, machine, post, start_agent, uploads};
+pub(crate) use responses::{encode_files, launchable, machine, post, start_agent};
 mod online;
 use online::online;
 mod session;
@@ -664,6 +664,7 @@ mod tests {
     use super::*;
     use client::live;
     use serde_json::json;
+    use std::path::PathBuf;
 
     fn frame() -> Frame {
         let mut frame = Frame {
@@ -818,7 +819,7 @@ mod tests {
     #[test]
     fn stored_upload_keeps_its_bytes_and_position_after_a_local_file() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let files = encode_files([
+        let files = encode_files(vec![
             Upload::File(path),
             Upload::Stored {
                 name: "note.txt".into(),
@@ -836,9 +837,9 @@ mod tests {
     #[test]
     fn upload_reads_selected_file_and_rejects_directories() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        assert!(uploads(vec![root.clone()]).is_err());
+        assert!(encode_files(vec![Upload::File(root.clone())]).is_err());
         let path = root.join("Cargo.toml");
-        let files = uploads(vec![path.clone()]).unwrap();
+        let files = encode_files(vec![Upload::File(path.clone())]).unwrap();
         assert_eq!(files[0].filename.as_deref(), Some("Cargo.toml"));
         assert_eq!(
             STANDARD.decode(files[0].data.as_ref().unwrap()).unwrap(),
