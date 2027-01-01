@@ -186,6 +186,7 @@ impl Desktop {
         let height = px(40.).max(gpui::px(36.));
         if self.titlebar.lights != Some(height) {
             self.titlebar.lights = Some(height);
+            #[cfg(target_os = "macos")]
             w.set_traffic_light_position(traffic_lights(height));
         }
         let width = w.viewport_size().width;
