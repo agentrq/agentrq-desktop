@@ -116,6 +116,16 @@ enum Popup {
 }
 #[cfg(feature = "preview")]
 pub use connection::smoke;
+enum FilePreview {
+    Fetch {
+        key: Key,
+        file: Attachment,
+        request: u64,
+        error: Option<&'static str>,
+    },
+    Ready(crate::attachment::Document),
+}
+
 pub struct Desktop {
     #[cfg(feature = "voice")]
     voice: Option<dictation::State>,
@@ -201,7 +211,7 @@ pub struct Desktop {
     account: String,
     trajectory: bool,
     panel: bool,
-    preview: Option<crate::attachment::Document>,
+    preview: Option<FilePreview>,
     connection: connection::Connection,
     work: work::Pages,
     profile: String,
@@ -1228,7 +1238,7 @@ impl Desktop {
                         p.downloading = false;
                         cx.notify()
                     });
-                } else if let Some(doc) = &mut t.preview
+                } else if let Some(FilePreview::Ready(doc)) = &mut t.preview
                     && std::sync::Arc::ptr_eq(&doc.data, &bytes)
                 {
                     doc.downloading = false;
@@ -1255,7 +1265,7 @@ impl Desktop {
                 self.panel = true;
             }
             crate::attachment::Display::Native(doc) => {
-                self.preview = Some(doc);
+                self.preview = Some(FilePreview::Ready(doc));
             }
         }
     }

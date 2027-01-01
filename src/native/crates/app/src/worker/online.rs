@@ -626,22 +626,32 @@ pub(super) async fn online(
                 Command::File(key, request, file) => {
                     let (api, team) = (api.clone(), state.team.clone());
                     files.spawn(async move {
-                        use crate::attachment::{Display, open};
+                        use crate::attachment::open;
                         let bytes = match attachment_bytes(&api, &team, &key, &file.id).await {
                             Ok(bytes) => bytes,
                             Err(Error::Http(404, _)) => {
-                                return Update::Preview(key, request, Display::Unavailable);
+                                return Update::Preview(
+                                    key,
+                                    request,
+                                    Err("File no longer available"),
+                                );
                             }
-                            Err(e) => return Update::Notice(e.to_string()),
+                            Err(_) => {
+                                return Update::Preview(
+                                    key,
+                                    request,
+                                    Err("Could not load this file"),
+                                );
+                            }
                         };
                         // Encoding a large one or drawing a diagram takes a while.
                         let link = file.url.filter(|_| team.is_empty());
-                        tokio::task::spawn_blocking(move || {
+                        let result = tokio::task::spawn_blocking(move || {
                             open(file.filename, &file.mime, bytes).with_link(link)
                         })
                         .await
-                        .map(|display| Update::Preview(key, request, display))
-                        .unwrap_or_else(|_| Update::Notice("Could not open this file".into()))
+                        .map_err(|_| "Could not open this file");
+                        Update::Preview(key, request, result)
                     });
                 }
                 Command::Machines

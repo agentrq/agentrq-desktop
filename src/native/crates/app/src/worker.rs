@@ -177,7 +177,11 @@ pub enum Update {
     Terminal(u64, String),
     AnswerRefused(Key, String, String),
     Failed(Option<Key>, String),
-    Preview(Key, u64, crate::attachment::Display),
+    Preview(
+        Key,
+        u64,
+        std::result::Result<crate::attachment::Display, &'static str>,
+    ),
     Notice(String),
     /// What became of a change its screen waits for.
     Answered(Key, crate::shell::actions::Change, Result<()>),
