@@ -775,6 +775,26 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
             .child(graph.when(!stack, |d| d.flex_1().flex_grow(2.2))),
     )
 }
+// A failed range request must leave the filters describing the report still
+// on screen. Keep the last successful response through rapid successive clicks.
+pub(super) struct PreviousReport {
+    data: Value,
+    filters: [String; 4],
+}
+
+const FILTERS: [&str; 4] = ["range", "aggregate", "From", "To"];
+
+fn refresh_report(work: &mut Pages) {
+    if let Some(data) = work.data.take() {
+        let mut filters = FILTERS.map(|key| work.get(key).to_owned());
+        if waiting_for_dates(&filters[0], &filters[2], &filters[3]) {
+            filters[0] = work.or("previous-range", "7d").to_owned();
+        }
+        work.previous_report = Some(PreviousReport { data, filters });
+    }
+    work.refresh();
+}
+
 fn stats_tabs<const N: usize>(
     key: &'static str,
     label: &str,
@@ -806,11 +826,11 @@ fn stats_tabs<const N: usize>(
                     let previous = t.work.or("range", "7d").to_owned();
                     t.work.set("previous-range", previous);
                 }
+                if !waiting_for_dates(value, t.work.get("From"), t.work.get("To")) {
+                    refresh_report(&mut t.work);
+                }
                 t.work.set(key, value);
                 t.work.set("calendar", "");
-                if !waiting_for_dates(value, t.work.get("From"), t.work.get("To")) {
-                    t.work.refresh();
-                }
                 cx.notify();
             });
         },
@@ -864,11 +884,12 @@ fn calendar_handles_short_months_and_year_boundaries() {
 
 fn pick_day(t: &mut Desktop, field: &str, day: Option<NaiveDate>) {
     t.work.set("calendar", "");
+    let other = if field == "From" { "To" } else { "From" };
+    if day.is_none() || !t.work.get(other).is_empty() {
+        refresh_report(&mut t.work);
+    }
     t.work
         .set(field, day.map(|d| d.to_string()).unwrap_or_default());
-    if day.is_none() || !waiting_for_dates("custom", t.work.get("From"), t.work.get("To")) {
-        t.work.refresh()
-    }
 }
 fn date_input(t: &Desktop, field: &'static str, p: Palette, cx: &Cx) -> Div {
     let value = t.work.get(field);
@@ -1025,6 +1046,14 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     team: bool,
     read: impl FnOnce(Api, Range) -> F + Send + 'static,
 ) -> Div {
+    if !t.work.error.is_empty()
+        && let Some(previous) = t.work.previous_report.take()
+    {
+        for (key, value) in FILTERS.into_iter().zip(previous.filters) {
+            t.work.set(key, value);
+        }
+        t.work.data = Some(previous.data);
+    }
     let selected = t.work.or("range", "7d").to_owned();
     let tabs =
         stats_tabs("range", "Range", small, RANGES, &selected, p, cx).when(small, |d| d.w_full());
@@ -1040,14 +1069,16 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
                     .child(text("–", 10., 16., p.quiet))
                     .child(date_input(t, "To", p, cx))
                     .child(
-                        button("apply", "Apply", p, cx, |t, _, _| t.work.refresh())
-                            .size(px(24.))
-                            .justify_center()
-                            .child(ui::icons::icon(
-                                r#"<path stroke-width="3" d="m5 13 4 4L19 7"/>"#,
-                                16.,
-                                p.quiet,
-                            )),
+                        button("apply", "Apply", p, cx, |t, _, _| {
+                            refresh_report(&mut t.work)
+                        })
+                        .size(px(24.))
+                        .justify_center()
+                        .child(ui::icons::icon(
+                            r#"<path stroke-width="3" d="m5 13 4 4L19 7"/>"#,
+                            16.,
+                            p.quiet,
+                        )),
                     ),
             )
         });
@@ -1083,6 +1114,7 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     ) else {
         return shell.child(page.child(t.pending(p)));
     };
+    t.work.previous_report = None;
     if !data["summary"].is_object()
         && !data["timeseries"].is_object()
         && !data["heatmap"].is_object()

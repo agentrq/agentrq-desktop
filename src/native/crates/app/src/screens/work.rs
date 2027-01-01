@@ -92,6 +92,7 @@ pub(super) struct Pages {
     fields: HashMap<(String, String), Entity<Editor>>,
     values: HashMap<(String, String), String>,
     data: Option<Value>,
+    previous_report: Option<analytics::PreviousReport>,
     loading: bool,
     retry_seconds: u64,
     saving: bool,
@@ -518,6 +519,7 @@ impl Desktop {
             self.work.set("confirm", "");
             self.work.reader = Default::default();
             self.work.form_size = Default::default();
+            self.work.previous_report = None;
             self.work.refresh();
             self.work.route = self.path.clone();
             if id == "V033" {

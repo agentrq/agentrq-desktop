@@ -499,3 +499,34 @@ fn reply_choices_configure_handoff_and_fork(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn refused_report_restores_the_previous_range_and_can_retry(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
+        let (app, win, rx) = h.open(cx, "/analytics", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(1250.)));
+        h.settle(&app, win, &rx);
+        pick_button(win, "30D", keyboard);
+        h.settle(&app, win, &rx);
+        h.mode(Forbidden);
+        pick_button(win, "1D", keyboard);
+        let tree = h.settle(&app, win, &rx);
+        assert!(tree.to_string().contains("Access denied"));
+        assert!(
+            nodes(&tree).any(|a| a["label"] == "MAX"),
+            "latency controls were lost"
+        );
+        h.mode(Choices);
+        let from = h.count();
+        pick_button(win, "MAX", keyboard);
+        h.settle(&app, win, &rx);
+        assert!(
+            h.server.seen.lock().unwrap()[from..]
+                .iter()
+                .any(|r| r.target.ends_with("aggregate=max&range=30d"))
+        );
+        win.update(|w, _| w.remove_window());
+    }
+}
