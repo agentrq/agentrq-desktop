@@ -6,7 +6,7 @@
 use super::*;
 use ui::tooltip::{Hint, Side};
 #[path = "workflow_graph.rs"]
-mod graph;
+pub(super) mod graph;
 use graph::Graph;
 
 pub(super) fn demo(key: &str) -> Value {

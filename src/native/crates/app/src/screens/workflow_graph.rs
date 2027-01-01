@@ -220,7 +220,7 @@ impl Graph {
         self.index.contains_key(key)
     }
 }
-pub(super) fn cycle(steps: &[Value], editing: &str, source: &str, target: &str) -> bool {
+pub(in super::super) fn cycle(steps: &[Value], editing: &str, source: &str, target: &str) -> bool {
     let mut seen = HashSet::new();
     let mut stack = vec![target];
     while let Some(event) = stack.pop() {

@@ -413,7 +413,20 @@ impl Ops {
     ) -> Div {
         let mut choices: Vec<_> = list(&self.data[source])
             .iter()
-            .filter(|v| key != "emitEventId" || self.key != "V006" || id(v) != self.id)
+            .filter(|v| {
+                if key != "emitEventId" {
+                    return true;
+                }
+                if self.key == "V006" {
+                    return id(v) != self.id;
+                }
+                !workflow_detail::graph::cycle(
+                    list(&self.data["steps"]),
+                    s(&self.item["id"]),
+                    s(&self.item["eventId"]),
+                    s(&v["id"]),
+                )
+            })
             .map(|v| (id(v), name(v)))
             .collect();
         if empty {
@@ -424,6 +437,8 @@ impl Ops {
                     match (key, self.panel.as_str()) {
                         ("startEventId", "Edit workflow") => "None: nothing can run it",
                         ("startEventId", _) => "Choose later",
+                        ("emitEventId", _) => "No event",
+                        (route, _) if route.starts_with("route-") => "Not routed",
                         _ => "None",
                     }
                     .into(),
