@@ -20,6 +20,7 @@ pub use toolbar::{Quote, appended_quote, quote_text};
 use ui::scale::px;
 use ui::theme::{Palette, face};
 
+/// An interaction for the owning window to handle.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     AttachmentPreview {
@@ -36,8 +37,11 @@ pub enum Action {
     Media(String),
     Link(String),
 }
+/// Dispatch a content interaction in its originating window.
 pub type SendAction = Rc<dyn Fn(Action, &mut Window, &mut App)>;
+/// Resolve a permitted image reference to a native source.
 pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
+/// Host callbacks and persistent interaction state for one content view.
 #[derive(Clone)]
 pub struct View {
     text_system: std::sync::Arc<TextSystem>,
@@ -196,6 +200,7 @@ impl View {
         }
         font
     }
+    /// Create an independent view with the given palette and action handler.
     pub fn new(palette: Palette, send: SendAction, cx: &mut App) -> Self {
         Self {
             text_system: cx.text_system().clone(),
@@ -577,6 +582,7 @@ impl Page<'_> {
     }
 }
 impl Document {
+    /// Render the document with the default fenced code controls.
     pub fn view(&self, v: &View) -> Div {
         self.view_with_code(v, |_, _| None)
     }

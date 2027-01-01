@@ -7,6 +7,7 @@ use gpui::{prelude::*, *};
 use std::{cell::OnceCell, rc::Rc};
 use ui::{scale::px, theme::Palette};
 
+/// A unified diff with lazily computed file layouts.
 #[derive(Default)]
 pub struct Patch(Vec<File>);
 struct File {
@@ -35,6 +36,7 @@ struct Line {
     text: SharedString,
 }
 
+/// Keep the last two components of an absolute path.
 pub fn short_path(s: &str) -> &str {
     if s.starts_with('/') {
         if let Some((i, _)) = s.rmatch_indices('/').nth(1).filter(|(i, _)| *i > 0) {
@@ -57,6 +59,7 @@ fn start(s: &str) -> Option<(u64, u64)> {
     Some((number(a)?, number(b)?))
 }
 impl Patch {
+    /// Read files and hunks from a unified diff.
     pub fn parse(source: &str) -> Self {
         let mut files = Vec::<File>::new();
         let mut input = source.lines().peekable();
@@ -103,6 +106,7 @@ impl Patch {
         Self(files)
     }
 
+    /// Render the patch in split or unified mode.
     pub fn view(&self, id: &str, split: bool, p: Palette, dark: bool) -> Div {
         let header = |s: String| {
             div()

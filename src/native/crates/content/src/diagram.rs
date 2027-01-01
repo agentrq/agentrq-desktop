@@ -6,6 +6,7 @@
 use resvg::{tiny_skia, usvg};
 use std::sync::LazyLock;
 
+/// Render a supported diagram or formula to PNG, returning None for a source fallback.
 pub fn raster(language: &str, source: &str) -> Option<Vec<u8>> {
     if source.len() > crate::preview::LIMIT || source.trim().is_empty() {
         return None;

@@ -12,6 +12,7 @@ use std::{
     },
 };
 
+/// Formatting and optional destination of an inline span.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Style {
     pub colors: Option<[u32; 2]>,
@@ -22,6 +23,7 @@ pub struct Style {
     pub inline: bool,
     pub link: Option<String>,
 }
+/// Display text with byte ranges for each styled span.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Line {
     pub text: String,
@@ -81,12 +83,14 @@ impl Line {
         }
         self.push(&text[start..], style);
     }
+    /// Build an unformatted line without parsing Markdown.
     pub fn plain(s: &str) -> Self {
         let mut line = Self::default();
         line.push(s, &Style::default());
         line
     }
 }
+/// Block layout and data specific to that layout.
 #[derive(Debug, PartialEq, Default)]
 pub enum Kind {
     #[default]
@@ -97,6 +101,7 @@ pub enum Kind {
     Code(String),
     Table(Vec<Vec<Line>>),
 }
+/// A parsed block with its indentation and quote depth.
 #[derive(Debug, Default, PartialEq)]
 pub struct Block {
     pub formatted: Option<Line>,
@@ -105,6 +110,7 @@ pub struct Block {
     pub indent: usize,
     pub quote: usize,
 }
+/// A Markdown snapshot whose unchanged blocks can be reused on update.
 #[derive(Clone, Default, Debug)]
 pub struct Document {
     /// Kept by `update`, so a selection stays on the document it was made in.
@@ -125,6 +131,7 @@ impl Document {
             blocks: vec![(0, Arc::new(block))],
         }
     }
+    /// Parse a new Markdown document.
     pub fn parse(source: &str) -> Self {
         Self::default().update(source)
     }
@@ -325,6 +332,7 @@ impl Document {
             blocks,
         }
     }
+    /// Update a streaming snapshot on the background executor.
     pub fn background(&self, source: String, cx: &gpui::App) -> gpui::Task<Self> {
         let old = self.clone();
         cx.background_executor()

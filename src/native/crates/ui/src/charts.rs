@@ -12,18 +12,22 @@ use chrono::{Datelike, Days, NaiveDate, NaiveDateTime};
 use gpui::{prelude::*, *};
 use std::collections::HashMap;
 
+/// A labelled value emitted when a chart point is activated.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
     pub label: String,
     pub count: u64,
 }
 impl EventEmitter<Sample> for Chart {}
+/// Time series and optional fixed calendar range for a line plot.
+/// Interactive line chart or heatmap with keyboard navigation.
 pub struct ChartSvg {
     pub data: Vec<Sample>,
     pub color: u32,
     /// The number of calendar days shown, including the end date.
     pub fixed: Option<(usize, NaiveDate)>,
 }
+/// Colour ramp for heatmap cells.
 #[derive(Clone, Copy)]
 pub enum Scale {
     Gray,
@@ -31,11 +35,13 @@ pub enum Scale {
     Violet,
     Custom(u32),
 }
+/// Calendar interval represented by a heatmap cell.
 #[derive(Clone, Copy)]
 pub enum Granularity {
     Day,
     Hour { weekday_labels: bool, clock24: bool },
 }
+/// Counts keyed by date or hour within the displayed range.
 pub struct HeatmapChart {
     pub data: HashMap<String, u64>,
     pub start: NaiveDateTime,
@@ -43,6 +49,7 @@ pub struct HeatmapChart {
     pub granularity: Granularity,
     pub scale: Scale,
 }
+/// Data and geometry for a chart.
 pub enum Plot {
     Line(ChartSvg),
     Heat(HeatmapChart),
@@ -441,6 +448,7 @@ fn next(cells: &[Option<Sample>], index: usize, delta: isize) -> usize {
     }
 }
 impl Chart {
+    /// Create a focusable plot with an accessible label.
     pub fn new(
         label: impl Into<String>,
         plot: Plot,

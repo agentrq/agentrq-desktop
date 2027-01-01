@@ -7,6 +7,7 @@ use crate::{Action, Document, View};
 use gpui::{prelude::*, *};
 use ui::scale::px;
 
+/// A response the host can send for an activity.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Decision {
     Allow,
@@ -15,18 +16,21 @@ pub enum Decision {
     RequestChanges,
     Open,
 }
+/// Delivery state of an answer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum State {
     Waiting,
     Sending,
     Answered(Decision),
 }
+/// Execution state shown beside a tool call.
 #[derive(Debug, Clone, Copy)]
 pub enum ToolState {
     Running,
     Failed,
     Complete,
 }
+/// A snapshot of one tool invocation and its output.
 pub struct Tool {
     pub created_ms: i64,
     pub id: String,
@@ -36,6 +40,7 @@ pub struct Tool {
     pub state: ToolState,
     pub elapsed_ms: Option<u64>,
 }
+/// Token counts reported for a conversation.
 pub struct Usage {
     pub text: String,
     pub tokens: Option<u64>,
@@ -43,6 +48,7 @@ pub struct Usage {
     pub cost: Option<(f64, String)>,
     pub ended: bool,
 }
+/// An item in the conversation timeline.
 pub enum Activity {
     Tool(Tool),
     Trajectory(Vec<Tool>),
@@ -63,6 +69,7 @@ pub enum Activity {
     Usage(Usage),
 }
 impl Usage {
+    /// Format usage for the compact timeline label.
     pub fn summary(&self) -> String {
         let mut fields = vec![];
         if !self.text.trim().is_empty() {
@@ -179,9 +186,11 @@ impl Decision {
     }
 }
 impl Activity {
+    /// Render the activity with its normal controls.
     pub fn view(&self, v: &View) -> Div {
         self.view_with_preview(v, None, false)
     }
+    /// Render with an optional excerpt and explicit read-only state.
     pub fn view_with_preview(&self, v: &View, excerpt: Option<&str>, readonly: bool) -> Div {
         let p = v.palette;
         let mut d = div()

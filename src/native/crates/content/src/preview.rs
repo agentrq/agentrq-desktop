@@ -7,7 +7,9 @@ use crate::{Action, Block, Document, Kind, Line, View, code, markdown::Style};
 use gpui::{prelude::*, *};
 use ui::scale::px;
 
+/// Byte threshold for non-Markdown text previews.
 pub const LIMIT: usize = 64 * 1024;
+/// Syntax and layout requested by the file host.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FileKind {
     Text,
@@ -16,6 +18,7 @@ pub enum FileKind {
     Json,
     Code(String),
 }
+/// Content available to the preview pane.
 #[derive(Debug)]
 pub enum Preview {
     TooLarge,
@@ -27,6 +30,7 @@ pub enum Preview {
     },
 }
 impl Preview {
+    /// Prepare a file and its optional formatted representation.
     pub fn parse(kind: FileKind, bytes: &[u8]) -> Self {
         if kind != FileKind::Markdown && bytes.len() >= LIMIT {
             return Self::TooLarge;
@@ -83,6 +87,7 @@ impl Preview {
             label,
         }
     }
+    /// Render the selected representation at the available width.
     pub fn view(&self, raw: bool, v: &View, width: f32) -> Div {
         let p = v.palette;
         let root = div()
