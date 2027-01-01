@@ -1353,11 +1353,22 @@ impl Render for Desktop {
                 }),
             ));
         } else if compact || self.collapsed {
+            // A native guest sits above GPUI. Center in the remaining pane,
+            // or reserve a strip below a full-width or very narrow split.
+            let mut room = width;
+            if let Some(panel) = &self.guest {
+                room -= panel.read(cx).layout_width(width);
+                if room < 96. {
+                    frame = frame.pb(px(41.));
+                    room = width;
+                }
+            }
             frame = frame.child(
                 row()
                     .absolute()
                     .bottom(px(12.))
-                    .w_full()
+                    .left_0()
+                    .w(px(room))
                     .justify_center()
                     .child(
                         button("menu", "Menu", p, cx, move |this, _, _| {
@@ -1367,6 +1378,7 @@ impl Render for Desktop {
                                 this.collapsed = false
                             }
                         })
+                        .debug_selector(|| "floating-menu".into())
                         .aria_label(if self.menu { "Close menu" } else { "Menu" })
                         .aria_expanded(self.menu)
                         .occlude()

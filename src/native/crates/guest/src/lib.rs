@@ -241,6 +241,13 @@ impl Panel {
     pub fn contains_focus(&self, w: &Window, cx: &App) -> bool {
         self.focus.contains_focused(w, cx)
     }
+    pub fn layout_width(&self, room: f32) -> f32 {
+        if self.full {
+            room
+        } else {
+            policy::width(self.width, room)
+        }
+    }
     pub fn layout(&mut self, inset: f32, covered: bool, cx: &mut Context<Self>) {
         if self.inset != inset || self.covered != covered {
             self.inset = inset;

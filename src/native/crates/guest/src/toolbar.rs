@@ -499,16 +499,13 @@ impl Render for Panel {
         }
         let right = ui::scale::units(w.viewport_size().width);
         let room = (right - self.inset).max(0.);
-        let width = if self.full {
-            room
-        } else {
-            policy::width(self.width, room)
-        };
+        let width = self.layout_width(room);
         let view = cx.weak_entity();
         div()
             .relative()
             .flex()
             .flex_shrink_0()
+            .debug_selector(|| "guest-panel".into())
             .w(px(width))
             .h_full()
             .py(px(16.))

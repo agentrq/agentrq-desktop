@@ -760,3 +760,41 @@ fn minimap_jumps_and_resumes_on_a_narrow_thread(cx: &mut TestAppContext) {
         assert!(!t.chat.map.paused && t.list.is_following_tail());
     });
 }
+
+#[gpui::test]
+fn floating_menu_stays_clear_of_the_native_panel(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut desktop = Desktop::new(ROUTE.into(), true, false);
+        desktop.panel = true;
+        desktop
+    });
+    for (width, full, center) in [
+        (1000., false, 240.),
+        (420., false, 50.),
+        (390., false, 195.),
+        (1000., true, 500.),
+    ] {
+        cx.simulate_resize(size(px(width), px(670.)));
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let guest = app.read(cx).guest.clone().unwrap();
+            guest.update(cx, |p, cx| {
+                p.full = full;
+                cx.notify()
+            });
+            w.draw(cx).clear(cx);
+        });
+        let menu = cx.debug_bounds("floating-menu").unwrap();
+        let panel = cx.debug_bounds("guest-panel").unwrap();
+        assert!(!menu.intersects(&panel), "{menu:?} overlaps {panel:?}");
+        assert!((menu.center().x - px(center)).abs() <= px(1.));
+        cx.simulate_click(menu.center(), Default::default());
+        cx.update(|_, cx| {
+            app.update(cx, |d, cx| {
+                assert!(d.menu);
+                d.menu = false;
+                cx.notify();
+            })
+        });
+    }
+}
