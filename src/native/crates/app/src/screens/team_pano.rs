@@ -133,6 +133,7 @@ impl Desktop {
                         ),
                 );
                 Some(paper_card::card(
+                    paper_card::Board::Team,
                     id,
                     color,
                     self.dark,

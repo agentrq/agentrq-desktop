@@ -5,7 +5,32 @@
 //! A note's surface owns hover. Links inside it must leave its ink and paper intact.
 use super::*;
 use gpui::{App, Bounds, BoxShadow, IntoElement, PathBuilder, Pixels, canvas, point};
-use ui::motion::{FADE, mix, transition};
+use ui::motion::{DEFAULT, Timing, mix, transition};
+
+const PAPER: Timing = Timing(200, DEFAULT);
+
+#[derive(Clone, Copy)]
+pub(in super::super) enum Board {
+    Personal,
+    Team,
+}
+
+impl Board {
+    fn targets(self, hovered: bool, focused: bool) -> (f32, f32) {
+        (
+            f32::from(hovered || focused),
+            f32::from(hovered && matches!(self, Self::Personal)),
+        )
+    }
+}
+
+pub(super) fn tape(paper: Paper) -> u32 {
+    if paper.name == "amber" {
+        0xfcd34d
+    } else {
+        paper.swatch
+    }
+}
 
 fn tilt(id: &str) -> f32 {
     const ANGLES: [f32; 6] = [-2., -1.4, -0.8, 0.7, 1.3, 1.9];
@@ -88,6 +113,7 @@ fn paper_shape(color: u32, angle: f32, radius: f32) -> impl IntoElement {
 
 #[derive(IntoElement)]
 struct PaperCard {
+    board: Board,
     id: String,
     paper: Paper,
     dark: bool,
@@ -101,8 +127,9 @@ impl RenderOnce for PaperCard {
             (false, cx.focus_handle())
         });
         let (hovered, scope) = state.read(cx).clone();
-        let active = hovered || scope.contains_focused(w, cx);
-        let t = transition(format!("tilt-{}", self.id), f32::from(active), FADE, w, cx);
+        let (straight, lifted) = self.board.targets(hovered, scope.contains_focused(w, cx));
+        let t = transition(format!("tilt-{}", self.id), straight, PAPER, w, cx);
+        let shadow = transition(format!("shadow-{}", self.id), lifted, PAPER, w, cx);
         let angle = tilt(&self.id) * (1. - t);
         let surface = column()
             .id(format!("card-{}", self.id))
@@ -116,7 +143,7 @@ impl RenderOnce for PaperCard {
             .relative()
             .size_full()
             .rounded(px(6.))
-            .shadow(shadows(self.dark, t))
+            .shadow(shadows(self.dark, shadow))
             .child(paper_shape(self.paper.bg, angle, 6.))
             .child(
                 div()
@@ -127,7 +154,7 @@ impl RenderOnce for PaperCard {
                     .w(px(80.))
                     .h(px(20.))
                     .opacity(0.8)
-                    .child(paper_shape(self.paper.swatch, angle - 2., 2.)),
+                    .child(paper_shape(tape(self.paper), angle - 2., 2.)),
             )
             .child(self.body.p(px(1.)));
         // Deferring a focused card moves its controls to the end of the tab
@@ -140,8 +167,16 @@ impl RenderOnce for PaperCard {
     }
 }
 
-pub(in super::super) fn card(id: &str, paper: Paper, dark: bool, body: Div, raise: bool) -> Div {
+pub(in super::super) fn card(
+    board: Board,
+    id: &str,
+    paper: Paper,
+    dark: bool,
+    body: Div,
+    raise: bool,
+) -> Div {
     column().flex_1().min_w_0().h(px(288.)).child(PaperCard {
+        board,
         id: id.into(),
         paper,
         dark,
@@ -167,6 +202,24 @@ pub(in super::super) fn link(
             act(d, w, cx);
             cx.notify()
         }))
+}
+
+#[test]
+fn card_states_and_tape() {
+    for board in [Board::Personal, Board::Team] {
+        assert_eq!(board.targets(false, false), (0., 0.));
+        assert_eq!(board.targets(false, true), (1., 0.));
+    }
+    for focused in [true, false] {
+        assert_eq!(Board::Personal.targets(true, focused), (1., 1.));
+        assert_eq!(Board::Team.targets(true, focused), (1., 0.));
+    }
+    assert_eq!(
+        PAPERS.map(tape),
+        [
+            0xfef08a, 0xfbcfe8, 0xbbf7d0, 0xbfdbfe, 0xfecdd3, 0xe9d5ff, 0xfcd34d
+        ]
+    );
 }
 
 #[test]

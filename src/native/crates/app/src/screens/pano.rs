@@ -401,7 +401,7 @@ pub(super) fn sheet(paper: Paper) -> Div {
                 .w(px(80.))
                 .h(px(20.))
                 .rounded(px(2.))
-                .bg(rgb(paper.swatch))
+                .bg(rgb(paper_card::tape(paper)))
                 .opacity(0.8),
         )
 }
@@ -844,7 +844,13 @@ impl Desktop {
             .tooltip(ui::tooltip::title(label))
             .child(icon(svg, 16., color.muted()));
             foot = if disabled {
-                foot.child(action.opacity(0.4).tab_stop(false).cursor_default())
+                foot.child(
+                    action
+                        .opacity(0.4)
+                        .tab_stop(false)
+                        .cursor_default()
+                        .a11y_synthetic_children(ui::rows::disabled),
+                )
             } else {
                 foot.child(ui::motion::Hover(
                     format!("tool-{label}-{id}").into(),
@@ -853,6 +859,7 @@ impl Desktop {
             };
         }
         paper_card::card(
+            paper_card::Board::Personal,
             &id,
             color,
             self.dark,
@@ -1143,14 +1150,19 @@ impl Desktop {
                     let c = &mut t.pages.notes.color;
                     *c = if c == id { String::new() } else { id.into() }
                 })
+                .role(Role::RadioButton)
+                .aria_toggled(if selected {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
                 .px(px(10.))
                 .h(px(26.5))
                 .gap(px(6.))
                 .border_1()
                 .rounded_full()
-                .when(selected, |d| {
-                    d.border_color(rgb(0xd97706)).bg(rgb(0xd97706))
-                })
+                .border_color(rgba(0))
+                .when(selected, |d| d.bg(rgb(0xd97706)))
                 .when(!selected && i == 0, |d| {
                     d.bg(rgb(if dark { 0x27272a } else { 0xe7e5e4 }))
                 })
