@@ -54,6 +54,7 @@ pub(crate) use workspace_settings::{
 #[derive(Default)]
 pub(super) struct Pages {
     terminals: [terminal_text::TerminalText; 2],
+    reader: skills::Reader,
     launch_panel: Option<Entity<crate::agent_picker::Picker>>,
     pub(super) signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
     form_size: task_form::FormSize,
@@ -308,6 +309,7 @@ impl Desktop {
         self.work.narrow = small;
         if self.work.route != self.path {
             self.work.set("confirm", "");
+            self.work.reader = Default::default();
             self.work.form_size = Default::default();
             self.work.refresh();
             self.work.route = self.path.clone();

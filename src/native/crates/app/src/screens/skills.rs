@@ -56,10 +56,21 @@ pub(super) fn groups(data: &Value) -> Vec<(String, String)> {
     groups
 }
 fn demo(s: &Scope) -> Value {
-    let mut data = json!({"groups":[["tw0","Observatory"]],"workspace":"tw0","skills":[{"id":"review","name":"review","description":"Review observations before publication.","workspaceEnabled":true,"files":[{"path":"SKILL.md"}]}]});
+    let mut data = json!({"groups":[["tw0","Observatory"]],"workspace":"tw0","skills":[{"id":"review","name":"review","description":"Review observations before publication.","workspaceEnabled":true,"workspaceIds":["w0"],"totalBytes":1460,"fileCount":3,"files":[{"path":"SKILL.md","sizeBytes":70},{"path":"references/log.md","sizeBytes":1250},{"path":"check.txt","sizeBytes":140}]}]});
     if !s.name.is_empty() {
         data["skill"] = data["skills"][0].clone();
-        data["file"] = json!({"content":"# Review\n\nCheck the calibration log and compare readings.","version":1})
+        data["skill"]["name"] = json!(s.name);
+        if !s.team.is_empty() {
+            data["skill"]["files"] = json!([{"path":"SKILL.md"}]);
+        }
+        data["file"] = json!({"content":"# Review\n\nCheck the [calibration log](references/log.md) and compare readings.","version":1});
+        if s.file == "references/log.md" {
+            data["file"]["content"] =
+                json!("# Calibration log\n\nSee [review](../SKILL.md) or `check.txt`.")
+        }
+        if s.file == "check.txt" {
+            data["file"]["content"] = json!("Check the exposure.")
+        }
     }
     data
 }
@@ -185,19 +196,68 @@ fn skill_size_and_front_matter() {
 fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
     let name = s.name.clone();
     let back = s.route("", "");
-    let mut body=column().gap(px(12.))
-        .child(hint(string(skill,"description").to_owned(),p))
-        .when(skill["locallyModified"]==true,|d|d.child(caption("Modified locally",p)))
-        .child(warning(t,"delete-skill","Delete",format!("Delete the skill '{name}' and all its files? Every workspace loses it. This cannot be undone."),p,cx,move|t,cx|{
-            let dest=back.clone();
-            let notice=format!("Deleted {name}");
-            t.save(call!(r::delete_skills_name(&name)),move|t,_,_|{t.visit(dest);t.toast=Some(notice)},cx);
-        }));
+    let count = skill["fileCount"]
+        .as_u64()
+        .unwrap_or(list(skill, "files").len() as u64);
+    let message = format!(
+        "Delete the skill '{name}' and all its files? Every workspace loses it. This cannot be undone."
+    );
+    let delete = warning(t, "delete-skill", "Delete", message, p, cx, move |t, cx| {
+        let dest = back.clone();
+        let notice = format!("Deleted {name}");
+        t.save(
+            call!(r::delete_skills_name(&name)),
+            move |t, _, _| {
+                t.visit(dest);
+                t.toast = Some(notice)
+            },
+            cx,
+        );
+    });
+    let mut body = column()
+        .gap(px(8.))
+        .child(
+            row()
+                .items_start()
+                .gap(px(8.))
+                .child(
+                    text(s.name.clone(), 16., 24., p.ink)
+                        .font_weight(FontWeight::BOLD)
+                        .font_family(ui::fonts::system_mono())
+                        .flex_1(),
+                )
+                .when(skill["locallyModified"] == true, |d| {
+                    d.child(caption("Modified locally", p))
+                })
+                .child(delete),
+        )
+        .when(!string(skill, "description").is_empty(), |d| {
+            d.child(text(
+                string(skill, "description").to_owned(),
+                12.,
+                18.,
+                p.button,
+            ))
+        })
+        .child(
+            text(
+                format!(
+                    "{} · {count} file{} · {}",
+                    size_label(&skill["totalBytes"]),
+                    if count == 1 { "" } else { "s" },
+                    source_label(skill)
+                ),
+                10.,
+                15.,
+                p.muted,
+            )
+            .mb(px(12.)),
+        );
     let name = s.name.clone();
     let on = skill["enabled"] != false;
     let control = ui::forms::Toggle::Switch.render(
         "available",
-        "Available to agents",
+        "",
         on,
         p,
         cx.processor(move |t, next: bool, _, cx| {
@@ -219,7 +279,27 @@ fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
             );
         }),
     );
-    body=body.child(control).child(hint(if on{"On: agents find it with searchSkills in the workspaces it is on in, and load it when a task needs it."}else{"Off: kept, but no agent finds or loads it, whichever workspaces it is on in."},p));
+    let label = |name: &'static str| ui::rows::tracked(name, 9., 0.9, p.muted, FontWeight::BLACK);
+    let explanation = if on {
+        "On: agents find it with searchSkills in the workspaces it is on in, and load it when a task needs it."
+    } else {
+        "Off: kept, but no agent finds or loads it, whichever workspaces it is on in."
+    };
+    body = body.child(
+        row()
+            .items_start()
+            .gap(px(16.))
+            .mb(px(12.))
+            .child(
+                column()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .child(label("AVAILABLE TO AGENTS"))
+                    .child(text(explanation, 11., 16.5, p.quiet)),
+            )
+            .child(control.aria_label("Available to agents").gap_0()),
+    );
     let mut choices = actions();
     let mut any = false;
     for w in t.board.spaces.iter().filter(|w| w.parent.is_empty()) {
@@ -232,7 +312,7 @@ fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
             ui::forms::Toggle::CheckBox
                 .render(
                     format!("skill-{id}"),
-                    &w.name,
+                    "",
                     enabled,
                     p,
                     cx.processor(move |t, next: bool, _, cx| {
@@ -252,13 +332,494 @@ fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
                         );
                     }),
                 )
-                .aria_label(format!("Turn on in {}", w.name)),
+                .aria_label(format!("Turn on in {}", w.name))
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(2.))
+                .gap(px(4.))
+                .border_1()
+                .border_color(rgb(if enabled { p.ink } else { p.line }))
+                .child(
+                    text(
+                        w.name.clone(),
+                        11.,
+                        16.5,
+                        if enabled { p.ink } else { p.quiet },
+                    )
+                    .truncate(),
+                ),
         );
     }
-    body.when(any, |d| d.child(caption("Workspaces", p)).child(choices))
+    body.when(any, |d| d.child(label("WORKSPACES")).child(choices))
         .when(t.work.saving, |d| d.opacity(0.5))
 }
 
+#[derive(Default)]
+pub(super) struct Reader {
+    collapsed: HashSet<String>,
+    expanded: bool,
+    raw: bool,
+    history: Vec<(String, String)>,
+    current: Option<(String, String)>,
+    loaded: Option<Value>,
+    request: Rc<()>,
+    loading: bool,
+}
+fn from_dir(dir: &str, rel: &str) -> Option<String> {
+    let mut stack = vec![];
+    for part in dir.split('/').chain(rel.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                stack.pop()?;
+            }
+            _ if part.starts_with('.') || part.contains(['\\', '\0']) => return None,
+            _ => stack.push(part),
+        }
+    }
+    (!stack.is_empty()).then(|| stack.join("/"))
+}
+fn skill_uri(href: &str) -> Option<(String, String)> {
+    let (prefix, path) = href.trim().split_once(':')?;
+    if !prefix.eq_ignore_ascii_case("skill") {
+        return None;
+    }
+    let root = path
+        .strip_prefix("//")
+        .or_else(|| path.strip_prefix('/'))
+        .unwrap_or(path);
+    let (name, tail) = root.split_once('/').unwrap_or((root, ""));
+    if !name
+        .split('-')
+        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric()))
+    {
+        return None;
+    }
+    Some((
+        name.to_ascii_lowercase(),
+        if tail.trim_matches('/').is_empty() {
+            "SKILL.md".into()
+        } else {
+            from_dir("", tail)?
+        },
+    ))
+}
+fn local_link(raw: &str, inline: bool, skill: &str, file: &str, files: &[Value]) -> Option<String> {
+    let raw = raw.trim();
+    let dir = file.rsplit_once('/').map_or("", |pair| pair.0);
+    let path = if inline {
+        if raw.contains(char::is_whitespace) {
+            return None;
+        }
+        let mut choices = vec![];
+        if let Some((name, path)) = skill_uri(raw) {
+            if name != skill {
+                return None;
+            }
+            choices.push(Some(path));
+        } else if !raw.contains(':') {
+            choices.extend([from_dir(dir, raw), from_dir("", raw)]);
+            if let Some((_, tail)) = format!("/{raw}").rsplit_once(&format!("/{skill}/")) {
+                choices.push(from_dir("", tail))
+            }
+        }
+        choices
+            .into_iter()
+            .flatten()
+            .find(|path| files.iter().any(|f| f["path"] == *path))?
+    } else {
+        if raw.is_empty() || raw.starts_with(['/', '#']) || raw.contains(':') {
+            return None;
+        }
+        let rel = raw.split(['?', '#']).next()?;
+        let rel = decode(&rel.replace('+', "%2B"));
+        if rel.contains('%') && !raw.to_ascii_lowercase().contains("%25") {
+            return None;
+        }
+        from_dir(dir, &rel)?
+    };
+    Some(format!("skill://{skill}/{path}"))
+}
+fn size_label(n: &Value) -> String {
+    match n.as_u64() {
+        None => String::new(),
+        Some(1) => "1 byte".into(),
+        Some(n) if n < 1024 => format!("{n} bytes"),
+        Some(n) => format!("{:.1} KB", n as f64 / 1024.),
+    }
+}
+fn source_label(skill: &Value) -> String {
+    let host = match string(skill, "sourceType") {
+        "github" => "GitHub",
+        "gitlab" => "GitLab",
+        _ => return "manual".into(),
+    };
+    let repo = string(skill, "sourceRepo");
+    if repo.is_empty() {
+        return "manual".into();
+    }
+    let mut at = string(skill, "sourceCommit")
+        .chars()
+        .take(7)
+        .collect::<String>();
+    if at.is_empty() {
+        at = string(skill, "sourceRef").to_owned()
+    }
+    if !at.is_empty() {
+        at.insert(0, '@')
+    }
+    format!("{host} {repo}{at}")
+}
+fn tree(files: &[Value], collapsed: &HashSet<String>) -> Vec<(String, Option<String>)> {
+    use std::collections::BTreeMap;
+    let mut rows = BTreeMap::new();
+    for f in files {
+        let path = string(f, "path");
+        let mut sort = vec![];
+        let mut hidden = false;
+        for (end, _) in path.match_indices('/') {
+            let dir = &path[..end];
+            sort.push((1, dir.rsplit('/').next().unwrap().to_lowercase(), dir));
+            rows.insert(sort.clone(), (dir.to_owned(), None));
+            if collapsed.contains(dir) {
+                hidden = true;
+                break;
+            }
+        }
+        if !hidden {
+            sort.push((
+                if path == "SKILL.md" { 0 } else { 2 },
+                path.rsplit('/').next().unwrap().to_lowercase(),
+                path,
+            ));
+            rows.insert(sort, (path.to_owned(), Some(size_label(&f["sizeBytes"]))));
+        }
+    }
+    rows.into_values().collect()
+}
+#[test]
+fn tree_links_and_sizes() {
+    let files = json!([{"path":"z.txt"},{"path":"b/log.md"},{"path":"b/a/x"},{"path":"SKILL.md"}]);
+    let files = files.as_array().unwrap();
+    let paths = |set: HashSet<_>| {
+        tree(files, &set)
+            .into_iter()
+            .map(|v| v.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        paths(Default::default()),
+        ["SKILL.md", "b", "b/a", "b/a/x", "b/log.md", "z.txt"]
+    );
+    assert_eq!(
+        paths(HashSet::from(["b".into()])),
+        ["SKILL.md", "b", "z.txt"]
+    );
+    let link = |s, code| local_link(s, code, "review", "b/log.md", files);
+    assert_eq!(
+        link("../z.txt#here", false).as_deref(),
+        Some("skill://review/z.txt")
+    );
+    assert_eq!(
+        link("a%20b+v.md", false).as_deref(),
+        Some("skill://review/b/a b+v.md")
+    );
+    for raw in [
+        "../..",
+        "%2E%2E/../oops",
+        "/tmp",
+        ".config",
+        "%zz",
+        "javascript:x",
+        "#here",
+    ] {
+        assert!(link(raw, false).is_none())
+    }
+    for raw in [
+        "a/x",
+        "b/a/x",
+        "skills/review/b/a/x",
+        "skill://review/b/a/x",
+    ] {
+        assert_eq!(link(raw, true).as_deref(), Some("skill://review/b/a/x"))
+    }
+    assert!(link("not here", true).is_none());
+    assert_eq!(
+        skill_uri("skill:Other-skill"),
+        Some(("other-skill".into(), "SKILL.md".into()))
+    );
+    assert!(skill_uri("skill://bad--name/file").is_none());
+    assert_eq!(size_label(&json!(1)), "1 byte");
+    assert_eq!(size_label(&json!(1536)), "1.5 KB");
+    assert_eq!(
+        source_label(
+            &json!({"sourceType":"gitlab","sourceRepo":"org/r","sourceCommit":"012345678"})
+        ),
+        "GitLab org/r@0123456"
+    )
+}
+fn open(t: &mut Desktop, ws: String, target: (String, String), push: bool, cx: &mut Cx) {
+    let reader = &mut t.work.reader;
+    reader.expanded = false;
+    if push && reader.current.as_ref() == Some(&target) {
+        return;
+    }
+    if let Some(old) = reader.current.replace(target.clone())
+        && push
+    {
+        reader.history.push(old)
+    }
+    let scope = Scope {
+        ws,
+        name: target.0,
+        file: target.1,
+        ..Default::default()
+    };
+    reader.request = Rc::new(());
+    let request = reader.request.clone();
+    reader.loaded = None;
+    reader.loading = !t.demo;
+    if t.demo {
+        reader.loaded = Some(demo(&scope));
+        return;
+    }
+    boards::run(
+        t.profile.clone(),
+        cx,
+        move |api| read(api, scope),
+        move |t, res, _| {
+            let reader = &mut t.work.reader;
+            if Rc::ptr_eq(&reader.request, &request) {
+                reader.loading = false;
+                reader.loaded = Some(res.unwrap_or_else(|e| json!({"fileError":failure(e)})));
+            }
+        },
+    )
+}
+fn viewer(
+    t: &Desktop,
+    s: &Scope,
+    skill: &Value,
+    base_data: &Value,
+    p: Palette,
+    cx: &mut Cx,
+) -> Div {
+    let reader = &t.work.reader;
+    let (name, file) = reader.current.as_ref().unwrap();
+    let small = t.work.narrow;
+    let files = list(skill, "files");
+    let tag = |s: &str| ui::rows::tracked(s, 9., 0.9, p.muted, FontWeight::BLACK);
+    let mut nav = column()
+        .gap(px(6.))
+        .when(!small, |d| d.w(px(224.)).flex_none());
+    if small {
+        nav = nav.child(
+            button("file-tree", "Files", p, cx, |t, _, _| {
+                t.work.reader.expanded = !t.work.reader.expanded
+            })
+            .child(tag(&format!(
+                "FILES ({}) {}",
+                files.len(),
+                if reader.expanded { "⌄" } else { "›" }
+            ))),
+        );
+    } else {
+        nav = nav.child(tag("FILES"))
+    }
+    if !small || reader.expanded {
+        let mut rows = column()
+            .id("skill-tree")
+            .gap(px(1.))
+            .when(small, |d| d.max_h(px(240.)).overflow_y_scroll());
+        for (path, size) in tree(files, &reader.collapsed) {
+            let depth = path.matches('/').count();
+            let label = path.rsplit('/').next().unwrap().to_owned();
+            let selected = name == &s.name && file == &path;
+            let key = path.clone();
+            let ws = s.ws.clone();
+            let root = s.name.clone();
+            let dir = size.is_none();
+            let folded = reader.collapsed.contains(&path);
+            let mut item = button(
+                format!("file-{path}"),
+                path.clone(),
+                p,
+                cx,
+                move |t, _, cx| {
+                    if dir {
+                        let set = &mut t.work.reader.collapsed;
+                        if !set.remove(&key) {
+                            set.insert(key.clone());
+                        }
+                    } else {
+                        open(t, ws.clone(), (root.clone(), key.clone()), true, cx)
+                    }
+                },
+            )
+            .w_full()
+            .h(px(24.5))
+            .flex_none()
+            .rounded(px(2.))
+            .gap(px(8.))
+            .pl(px(8.
+                + depth as f32 * 12.
+                + if depth > 0 && !dir { 16. } else { 0. }))
+            .pr(px(8.))
+            .tooltip(ui::tooltip::title(path))
+            .when(selected, |d| {
+                d.bg(rgb(if t.dark { 0x27272a } else { 0xf3f4f6 }))
+            });
+            if dir {
+                item = item.child(text(if folded { "›" } else { "⌄" }, 12., 16., p.quiet))
+            }
+            item = item.child(
+                text(
+                    if dir { format!("{label}/") } else { label },
+                    11.,
+                    16.5,
+                    if selected { p.ink } else { p.quiet },
+                )
+                .font_family(ui::fonts::system_mono())
+                .when(selected, |d| d.font_weight(FontWeight::BOLD))
+                .flex_1()
+                .min_w_0()
+                .truncate(),
+            );
+            if let Some(size) = size {
+                item = item.child(text(size, 9., 13.5, p.muted))
+            }
+            rows = rows.child(item)
+        }
+        nav = nav.child(rows)
+    }
+    let mut head = actions().gap(px(8.));
+    if !reader.history.is_empty() {
+        let ws = s.ws.clone();
+        head = head.child(
+            button("reader-back", "Back", p, cx, move |t, _, cx| {
+                if let Some(dest) = t.work.reader.history.pop() {
+                    open(t, ws.clone(), dest, false, cx)
+                }
+            })
+            .child(tag("← BACK")),
+        )
+    }
+    let mut parts = vec![name.as_str()];
+    parts.extend(file.split('/'));
+    let last = parts.pop().unwrap().to_string();
+    head = head
+        .child(
+            text(format!("{} /", parts.join(" / ")), 10., 15., p.quiet)
+                .font_family(ui::fonts::system_mono()),
+        )
+        .child(
+            text(last, 10., 15., p.ink)
+                .font_family(ui::fonts::system_mono())
+                .font_weight(FontWeight::BOLD),
+        )
+        .child(div().flex_1());
+    let data = reader.loaded.as_ref().unwrap_or(base_data);
+    let current_files = list(&data["skill"], "files");
+    if file == "SKILL.md"
+        && let Some(n) = current_files
+            .iter()
+            .find(|f| f["path"] == *file)
+            .and_then(|v| v["sizeBytes"].as_u64())
+            .filter(|n| *n > 0)
+    {
+        head = head.child(tag(&format!("{}% OF THE 96 KB LIMIT", fullness(n))))
+    }
+    head = head.child(
+        button("reader-raw", "Raw", p, cx, |t, _, _| {
+            t.work.reader.raw = !t.work.reader.raw
+        })
+        .child(ui::rows::tracked(
+            "RAW",
+            8.,
+            0.4,
+            if reader.raw { p.button } else { p.muted },
+            FontWeight::BLACK,
+        )),
+    );
+    let mut body = column()
+        .gap(px(12.))
+        .min_w_0()
+        .when(!small, |d| d.flex_1())
+        .child(head);
+    let content = string(&data["file"], "content");
+    body = if reader.loading {
+        body.child(hint("Loading…", p))
+    } else if let Some(message) = data["fileError"].as_str() {
+        body.child(text(message.to_owned(), 11., 16.5, 0xe7000b))
+    } else if data["skill"].is_null() {
+        body.child(text(
+            format!("There is no skill called {name}."),
+            11.,
+            16.5,
+            0xd97706,
+        ))
+    } else if !data["file"].is_object() {
+        body.child(text(
+            format!("There is no {file} in the skill {name}."),
+            11.,
+            16.5,
+            0xd97706,
+        ))
+    } else if reader.raw
+        || !matches!(
+            file.rsplit('.')
+                .next()
+                .unwrap_or_default()
+                .to_lowercase()
+                .as_str(),
+            "md" | "markdown"
+        )
+    {
+        body.child(
+            text(content.to_owned(), 12., 18., p.button)
+                .font_family(ui::fonts::system_mono())
+                .whitespace_normal(),
+        )
+    } else {
+        let doc = content::Document::with_local_links(
+            if file == "SKILL.md" {
+                skill_body(content)
+            } else {
+                content
+            },
+            |v, code| local_link(v, code, name, file, current_files),
+        );
+        let desktop = cx.weak_entity();
+        let ws = s.ws.clone();
+        let view = content::View::new(
+            p,
+            Rc::new(move |action, _, cx| {
+                if let content::Action::Link(path) = action {
+                    if let Some(dest) = skill_uri(&path) {
+                        let _ = desktop.update(cx, |t, cx| {
+                            open(t, ws.clone(), dest, true, cx);
+                            cx.notify()
+                        });
+                    } else if path.starts_with("http://") || path.starts_with("https://") {
+                        cx.open_url(&path)
+                    }
+                }
+            }),
+            cx,
+        );
+        body.child(doc.view(&view))
+    };
+    div()
+        .flex()
+        .min_w_0()
+        .pt(px(16.))
+        .border_t_1()
+        .border_color(rgb(p.line))
+        .gap(px(if small { 16. } else { 24. }))
+        .when(small, |d| d.flex_col())
+        .child(nav)
+        .child(body)
+}
 fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let mut d = column().gap(px(12.)).child(
         actions()
@@ -276,7 +837,27 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
         &s.file
     };
     if s.team.is_empty() {
-        d = d.child(access(t, s, skill, p, cx));
+        t.work
+            .reader
+            .current
+            .get_or_insert_with(|| (s.name.clone(), file.to_string()));
+        return column()
+            .gap(px(20.))
+            .child(
+                button("back-skills", "Skills", p, cx, {
+                    let path = s.route("", "");
+                    move |t, _, _| t.visit(path.clone())
+                })
+                .child(ui::rows::tracked(
+                    "← SKILLS",
+                    9.,
+                    0.9,
+                    p.quiet,
+                    FontWeight::BLACK,
+                )),
+            )
+            .child(access(t, s, skill, p, cx))
+            .child(viewer(t, s, skill, data, p, cx));
     }
     let mut files = actions();
     for f in list(skill, "files") {
@@ -287,61 +868,7 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
         files = files.child(link("New file", s.route(&s.name, "+"), p, cx))
     }
     let content = string(&data["file"], "content");
-    if t.work.compact && s.team.is_empty() {
-        d = d.child(toggle(t, "Files", false, p, cx));
-    }
-    if !t.work.compact || !s.team.is_empty() || t.work.enabled("Files", false) {
-        d = d.child(files);
-    }
-    if s.team.is_empty() {
-        if let Some(message) = data["fileError"].as_str() {
-            return d.child(hint(message.to_owned(), p)).child(chip(
-                "Retry",
-                false,
-                p,
-                cx,
-                |t, _, _| t.work.refresh(),
-            ));
-        }
-        if !data["file"].is_object() {
-            return d.child(hint(
-                format!("There is no {file} in the skill {}.", s.name),
-                p,
-            ));
-        }
-        let bytes = list(skill, "files")
-            .iter()
-            .find(|f| f["path"] == file)
-            .and_then(|f| f["sizeBytes"].as_u64())
-            .unwrap_or(content.len() as u64);
-        d = d.child(caption(file.to_owned(), p));
-        if file == "SKILL.md" && bytes > 0 {
-            d = d.child(hint(format!("{}% of the 96 KB limit", fullness(bytes)), p));
-        }
-        let markdown = matches!(
-            file.rsplit('.')
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-                .as_str(),
-            "md" | "markdown"
-        );
-        let raw = !markdown || t.work.enabled("Raw", false);
-        if markdown {
-            d = d.child(toggle(t, "Raw", false, p, cx));
-        }
-        return d.child(document(
-            if !raw && file == "SKILL.md" {
-                skill_body(content)
-            } else {
-                content
-            },
-            raw,
-            p,
-            cx,
-        ));
-    }
-    d = d.child(toggle(t, "Raw", false, p, cx));
+    d = d.child(files).child(toggle(t, "Raw", false, p, cx));
     if file != "+" {
         d = d.child(document(content, t.work.enabled("Raw", false), p, cx))
     }
@@ -702,6 +1229,15 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 ))
                 .child(chip("Try again", false, p, cx, |t, _, _| t.work.refresh()));
         }
+        if !s.name.is_empty() && s.team.is_empty() {
+            let d = column()
+                .gap(px(20.))
+                .child(link("← Skills", s.route("", ""), p, cx));
+            if t.work.error.is_empty() {
+                return d.child(hint("Loading skill…", p));
+            }
+            return d.child(chip("Try again", false, p, cx, |t, _, _| t.work.refresh()));
+        }
         return t.pending(p);
     };
     let giving = t.work.get("give-skill").to_string();
@@ -1029,4 +1565,33 @@ fn skill_scope() {
         scope.route("check", "src/x"),
         "/teams/t/skills/check?workspace=Sky%20lab&file=src%2Fx"
     )
+}
+
+#[gpui::test]
+fn back_retraces_nested_files(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| {
+        Desktop::new("/workspaces/w0/settings/skills/review".into(), true, false)
+    });
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |t, cx| {
+            for path in ["references/log.md", "check.txt", "check.txt"] {
+                open(t, "w0".into(), ("review".into(), path.into()), true, cx)
+            }
+            assert_eq!(t.work.reader.history.len(), 2);
+            let previous = t.work.reader.history.pop().unwrap();
+            open(t, "w0".into(), previous, false, cx);
+            assert_eq!(
+                t.work.reader.current.as_ref().unwrap().1,
+                "references/log.md"
+            );
+            assert!(
+                t.work.reader.loaded.as_ref().unwrap()["file"]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Calibration log")
+            );
+            assert_eq!(t.work.reader.history.len(), 1)
+        })
+    });
 }
