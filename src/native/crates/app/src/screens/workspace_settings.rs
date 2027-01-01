@@ -1535,6 +1535,9 @@ fn settings_tabs_before_general_has_loaded() {
     t.connection.addons = vec!["teams".into(), "webhook".into()];
     assert!(tab_available(&t, "sharing"));
     assert!(tab_available(&t, "addon-webhook-webhooks"));
+    t.path = "/workspaces/w/settings?tab=git".into();
+    t.work.git_enabled = Some(false);
+    assert!(!tab_available(&t, query(&t.path, "tab")));
     t.work.git_enabled = Some(true);
     assert!(tab_available(&t, "git"));
 }
@@ -1559,7 +1562,12 @@ pub(super) fn render(
     let home = format!("/workspaces/{id}");
     check_git(t, cx);
     let header = header(t, &id, "Settings", p, small, cx);
-    let mut panel = custom.unwrap_or_else(|| panel(t, &id, tab, p, cx));
+    // A bookmarked tab cannot enable an integration disabled by the server.
+    let mut panel = if t.demo || tab_available(t, tab) {
+        custom.unwrap_or_else(|| panel(t, &id, tab, p, cx))
+    } else {
+        div()
+    };
     let parent = t
         .board
         .space(&id)
@@ -1584,7 +1592,7 @@ pub(super) fn render(
         .when(!small, |d| d.w(px(192.)));
     let visible = TABS
         .iter()
-        .filter(|&&(k, _, _)| k == tab || tab_available(t, k))
+        .filter(|&&(k, _, _)| (t.demo && k == tab) || tab_available(t, k))
         .copied()
         .collect::<Vec<_>>();
     let order = visible.iter().map(|item| item.0).collect::<Vec<_>>();
