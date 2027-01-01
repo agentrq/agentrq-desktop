@@ -455,7 +455,9 @@ fn submit(t: &mut Desktop, cx: &mut Cx) {
     }
     let mut task = json!({"title":title,"body":body,"assignee":assignee,"cronSchedule":schedule,
         "allowAllCommands":agent&&t.work.enabled("YOLO",data["allowAllCommands"]==true),
-        "clearContext":agent&&target!="new"&&t.work.enabled("Clear context",data["clearContext"]==true)});
+        "clearContext":agent&&target!="new"
+            &&(editing||t.work.data.as_ref().is_some_and(|d|offers_clear(d,&target)))
+            &&t.work.enabled("Clear context",data["clearContext"]==true)});
     for (name, k) in CHOICE {
         let v = if !agent {
             String::new()
@@ -527,6 +529,43 @@ async fn read(api: Api, ws: String, edit: String) -> ApiResult<Value> {
     Ok(
         json!({"open":open,"workspace":workspace,"task":task,"skills":skills.ok().and_then(|x|x.skills),"presets":presets.ok().and_then(|x|x.presets),"account":account.ok().and_then(|x|x.presets),"events":events.ok().and_then(|x|x.events),"workflows":flows.ok().and_then(|x|x.workflows)}),
     )
+}
+/// The workspaces, of those the task can go to, with a running session that
+/// takes /clear. It is typed into a terminal, so no other kind will do.
+async fn clearable(api: &Api, family: Vec<String>) -> Vec<String> {
+    let mut found = Vec::new();
+    for id in family {
+        if let Ok(reply) = r::get_workspaces_id_session(&id).send(api).await
+            && reply.session.as_ref().is_some_and(takes_clear)
+        {
+            found.push(id)
+        }
+    }
+    found
+}
+fn takes_clear(session: &r::SessionView) -> bool {
+    session.kind.as_deref() == Some("claude-code") && session.status.as_deref() == Some("running")
+}
+fn offers_clear(data: &Value, target: &str) -> bool {
+    data["clearable"]
+        .as_array()
+        .is_some_and(|ids| ids.iter().any(|id| id == target))
+}
+#[test]
+fn clear_context_needs_a_running_terminal_agent() {
+    use serde_json::json;
+    let session = |kind: &str, status: &str| r::SessionView {
+        kind: Some(kind.into()),
+        status: Some(status.into()),
+        ..Default::default()
+    };
+    assert!(takes_clear(&session("claude-code", "running")));
+    assert!(!takes_clear(&session("claude-code", "starting")));
+    assert!(!takes_clear(&session("acp", "running")));
+    let data = json!({"clearable":["w"]});
+    assert!(offers_clear(&data, "w"));
+    assert!(!offers_clear(&data, "fork"));
+    assert!(!offers_clear(&json!({}), "w"));
 }
 // The tasks offered to wait for: the open ones just read, and any the board
 // holds beyond them.
@@ -943,15 +982,17 @@ fn options(
                 panel = panel.child(field_row(t, name, string(original, k), 1, p, cx))
             }
             let clear = original["clearContext"] == true;
-            row = row.child(toggle(t, "Clear context", clear, p, cx).hint(
-                if t.work.enabled("Clear context", clear) {
-                    "Clear context: the agent will be sent /clear before it picks this task up"
-                } else {
-                    "Start this task on a clean context — sends /clear to the agent first"
-                },
-                Side::Top,
-                p,
-            ))
+            if offers_clear(data, target) {
+                row = row.child(toggle(t, "Clear context", clear, p, cx).hint(
+                    if t.work.enabled("Clear context", clear) {
+                        "Clear context: the agent will be sent /clear before it picks this task up"
+                    } else {
+                        "Start this task on a clean context — sends /clear to the agent first"
+                    },
+                    Side::Top,
+                    p,
+                ))
+            }
         }
         _ => return div(),
     }
@@ -1235,8 +1276,22 @@ pub(super) fn render(
         selected(t, &home)
     };
     let load_ws = ws.clone();
-    let demo = json!({"task":if editing{json!({"title":"Compare nightly observations","body":"Check the northern field.","cronSchedule":"0 9 * * *","assignee":"agent"})}else{Value::Null},"presets":[{"name":"Review","body":"Check the observations."}],"events":[{"id":"e0","name":"Published"}]});
-    let Some(data) = t.load(demo, move |api| read(api, load_ws, edit), cx) else {
+    let family: Vec<String> = std::iter::once(home.clone())
+        .chain(
+            t.board
+                .spaces
+                .iter()
+                .filter(|w| w.parent == home)
+                .map(|w| w.id.clone()),
+        )
+        .collect();
+    let demo = json!({"clearable":[home],"task":if editing{json!({"title":"Compare nightly observations","body":"Check the northern field.","cronSchedule":"0 9 * * *","assignee":"agent"})}else{Value::Null},"presets":[{"name":"Review","body":"Check the observations."}],"events":[{"id":"e0","name":"Published"}]});
+    let load = move |api: Api| async move {
+        let mut data = read(api.clone(), load_ws, edit).await?;
+        data["clearable"] = json!(clearable(&api, family).await);
+        Ok(data)
+    };
+    let Some(data) = t.load(demo, load, cx) else {
         return if t.work.loading {
             hint("Loading task…", p)
         } else {
