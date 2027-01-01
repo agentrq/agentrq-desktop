@@ -33,6 +33,7 @@ pub fn system_mono() -> &'static str {
 pub fn install(text: &TextSystem) {
     let faces: &[&'static [u8]] = &[
         include_bytes!("../fonts/Inter-400.ttf"),
+        include_bytes!("../fonts/Inter-400-italic.ttf"),
         include_bytes!("../fonts/Inter-500.ttf"),
         include_bytes!("../fonts/Inter-600.ttf"),
         include_bytes!("../fonts/Inter-700.ttf"),
@@ -58,6 +59,9 @@ fn embedded_weights_and_scripts_resolve() {
     use gpui::{FontWeight, font, px};
     let cx = crate::headless::context();
     let text = cx.text_system();
+    let mut italic = font(SANS);
+    italic.style = gpui::FontStyle::Italic;
+    assert_ne!(text.resolve_font(&italic), text.resolve_font(&font(SANS)));
     for (family, weights) in [
         (SANS, &crate::theme::INTER[..]),
         (MONO, &crate::theme::MONO[..]),

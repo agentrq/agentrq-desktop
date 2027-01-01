@@ -16,13 +16,13 @@ out = Path(__file__).resolve().parent
 modules = out.parents[3] / "agentrq/frontend/node_modules"
 
 
-def prepare(package, family, weights):
+def prepare(package, family, weights, slope="normal"):
     root = modules / package
     copyfile(root / "LICENSE", out / (family + "-LICENSE"))
     for weight, style in weights.items():
         with TemporaryDirectory() as temp:
             paths, characters = [], set()
-            pattern = "inter-*-wght-normal.woff2" if family == "Inter" else f"jetbrains-mono-*-{weight}-normal.woff2"
+            pattern = f"inter-*-wght-{slope}.woff2" if family == "Inter" else f"jetbrains-mono-*-{weight}-normal.woff2"
             for source in sorted((root / "files").glob(pattern), key=lambda p: ("-latin-" not in p.name, p.name)):
                 font = TTFont(source, recalcTimestamp=False)
                 characters.update(font.getBestCmap())
@@ -46,8 +46,10 @@ def prepare(package, family, weights):
             # Keep the entire licence in the binary as well as next to the TTF.
             font["name"].setName((root / "LICENSE").read_text(), 13, 3, 1, 0x409)
             assert font["OS/2"].usWeightClass == weight
-            font.save(out / f"{family}-{weight}.ttf")
+            suffix = "" if slope == "normal" else "-" + slope
+            font.save(out / f"{family}-{weight}{suffix}.ttf")
 
 
 prepare("@fontsource-variable/inter", "Inter", {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold", 900: "Black"})
+prepare("@fontsource-variable/inter", "Inter", {400: "Italic"}, "italic")
 prepare("@fontsource/jetbrains-mono", "Mono", {400: "Regular", 700: "Bold"})
