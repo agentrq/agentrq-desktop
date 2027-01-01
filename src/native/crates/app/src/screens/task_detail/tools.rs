@@ -42,6 +42,8 @@ pub struct Working {
     since: Option<i64>,
     message_count: Option<usize>,
     folded: bool,
+    labels: std::cell::OnceCell<Vec<(usize, usize, String)>>,
+    summary: std::cell::OnceCell<String>,
     inspected: Option<String>,
 }
 
@@ -68,6 +70,8 @@ pub(super) fn prepare(thread: &mut Thread, busy: bool, resuming: bool, asking: b
     }
     let state = &mut trace.working;
     state.message_count = Some(thread.messages.len());
+    state.labels.take();
+    state.summary.take();
     if busy || resuming {
         state.since = crate::conversation::activity_since(&thread.messages);
         state.start = crate::conversation::active_since(&thread.messages)
@@ -259,7 +263,7 @@ impl Working {
 impl Trace {
     pub(in crate::shell) fn update_live(
         &mut self,
-        activity: &Value,
+        activity: &mut Value,
         cx: &mut Context<Desktop>,
     ) -> bool {
         let Some(redraw) = &self.working.redraw else {
@@ -277,7 +281,8 @@ impl Trace {
         }) {
             return false;
         }
-        self.live.insert(id.to_owned(), activity.clone());
+        self.live.insert(id.to_owned(), activity.take());
+        self.working.summary.take();
         redraw.update(cx, |_, cx| cx.notify());
         true
     }
@@ -327,6 +332,8 @@ impl Trace {
         self.shown
             .extend((first..self.rows.len()).filter(|&i| self.rows[i].matches(lane, &self.query)));
         self.calls.extend_from_slice(extra);
+        self.working.labels.take();
+        self.working.summary.take();
         self.received = true;
         redraw.update(cx, |_, cx| cx.notify());
         true
@@ -380,16 +387,33 @@ impl Desktop {
             return body.child(self.question_row(&agent, Some(clock), layout.inner < 448., p, cx));
         }
 
-        let recent = state.recent(trace).rev().take(3).collect::<Vec<_>>();
+        // A clock tick must never parse the tool inputs again. Descriptions
+        // depend on stored calls, the folded count also uses streamed kinds.
+        let recent = state.labels.get_or_init(|| {
+            state
+                .recent(trace)
+                .rev()
+                .take(3)
+                .map(|i| {
+                    let (kind, label) = describe(&trace.rows[i]);
+                    (i, kind, label)
+                })
+                .collect()
+        });
         let can_fold = state.busy && !state.resuming && !recent.is_empty();
         let folded = state.folded;
         let summary = if can_fold && folded {
-            summary(
-                &state
-                    .recent(trace)
-                    .map(|i| call_at(trace, i))
-                    .collect::<Vec<_>>(),
-            )
+            state
+                .summary
+                .get_or_init(|| {
+                    summary(
+                        &state
+                            .recent(trace)
+                            .map(|i| call_at(trace, i))
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .clone()
         } else {
             String::new()
         };
@@ -445,14 +469,18 @@ impl Desktop {
                             .flex_none(),
                     ),
                 )
-                .child(
-                    timer.cached(
-                        gpui::StyleRefinement::default()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(16.5)),
-                    ),
-                ),
+                .child(if w.is_a11y_active() {
+                    div().flex_1().min_w_0().child(timer).into_any_element()
+                } else {
+                    timer
+                        .cached(
+                            gpui::StyleRefinement::default()
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(16.5)),
+                        )
+                        .into_any_element()
+                }),
         );
         if !state.busy || folded || recent.is_empty() {
             return body;
@@ -473,9 +501,8 @@ impl Desktop {
             .min_w_0()
             .border_l(px(2.))
             .border_color(rgb(if self.dark { 0x3f3f46 } else { p.line }));
-        for (age, &i) in recent.iter().enumerate().rev() {
+        for (age, &(i, kind, ref label)) in recent.iter().enumerate().rev() {
             let e = &trace.rows[i];
-            let (kind, label) = describe(e);
             let id = e.id.clone();
             let inspected = !self.hide_tools && state.inspected.as_ref() == Some(&id);
             let content = row()
@@ -502,16 +529,22 @@ impl Desktop {
             } else {
                 let k = key.clone();
                 list = list.child(
-                    button(format!("working-{id}"), label, p, cx, move |d, _, cx| {
-                        if let Some(t) = d.threads.get_mut(&k) {
-                            t.trace.working.inspected = (!inspected).then(|| id.clone());
-                            let end = t.messages.len();
-                            t.list.remeasure_items(end..end + 1);
-                            if !inspected {
-                                d.finder_event("ui_tool_activity_inspect", cx);
+                    button(
+                        format!("working-{id}"),
+                        label.clone(),
+                        p,
+                        cx,
+                        move |d, _, cx| {
+                            if let Some(t) = d.threads.get_mut(&k) {
+                                t.trace.working.inspected = (!inspected).then(|| id.clone());
+                                let end = t.messages.len();
+                                t.list.remeasure_items(end..end + 1);
+                                if !inspected {
+                                    d.finder_event("ui_tool_activity_inspect", cx);
+                                }
                             }
-                        }
-                    })
+                        },
+                    )
                     .w_full()
                     .min_w_0()
                     .aria_expanded(inspected)
@@ -654,7 +687,12 @@ pub fn groups(messages: &[Message], rows: &[Entry]) -> HashMap<usize, Group> {
         let Some(at) = m.created.map(|v| v.timestamp_millis()) else {
             continue;
         };
-        if !m.mine {
+        if !m.mine
+            && !matches!(
+                m.metadata["type"].as_str(),
+                Some("agent_usage" | "agent_thought" | "agent_notice")
+            )
+        {
             events.push(at);
         }
         if m.mine || m.metadata["type"].as_str().unwrap_or("").is_empty() {
@@ -1481,6 +1519,71 @@ fn live_turn_replaces_the_glance_once(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn finishing_below_a_reader_keeps_their_scroll_anchor(cx: &mut gpui::TestAppContext) {
+    use crate::worker::Update;
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let (app, view) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new(path.into(), true, false);
+        d.board.spaces[0].supports_stop = true;
+        let mut t = Thread::default();
+        for i in 1..=60 {
+            t.append(Message {
+                id: i.to_string(),
+                text: format!("Report {i}"),
+                mine: i == 60,
+                created: chrono::DateTime::from_timestamp(i, 0).map(|t| t.fixed_offset()),
+                ..Default::default()
+            });
+        }
+        t.trace.demo();
+        d.threads.insert(key.clone(), t);
+        d
+    });
+    view.simulate_resize(gpui::size(px(1280.), px(860.)));
+    view.update(|w, cx| {
+        cx.set_reduce_motion(true);
+        w.draw(cx).clear(cx);
+    });
+    app.update(view, |d, cx| {
+        let list = &d.threads[&key].list;
+        list.pause_following_tail();
+        list.scroll_to(gpui::ListOffset {
+            item_ix: 20,
+            offset_in_item: px(5.),
+        });
+        cx.notify();
+    });
+    view.run_until_parked();
+    let before = view.debug_bounds("message-20").unwrap();
+    app.update(view, |d, cx| {
+        let t = &d.threads[&key];
+        let footer = Message {
+            id: "end".into(),
+            metadata: serde_json::json!({"type":"agent_usage"}),
+            ..Default::default()
+        };
+        d.stream_update(
+            Update::Feed(
+                key.clone(),
+                t.messages.len(),
+                vec![footer],
+                t.trace.calls.clone(),
+            ),
+            cx,
+        );
+    });
+    view.run_until_parked();
+    assert_eq!(view.debug_bounds("message-20").unwrap(), before);
+    app.read_with(view, |d, _| {
+        let t = &d.threads[&key];
+        assert!(!t.trace.working.busy && !t.list.is_following_tail());
+        let anchor = t.list.logical_scroll_top();
+        assert_eq!((anchor.item_ix, anchor.offset_in_item), (20, px(5.)));
+    });
+}
+
+#[gpui::test]
 fn glance_respects_visibility_and_turn_state(cx: &mut gpui::TestAppContext) {
     use crate::worker::Update;
     let path = "/tasks/active/w0/t0";
@@ -1752,6 +1855,7 @@ fn anchors_ignore_telemetry() {
     let g = groups(&messages, &rows);
     assert_eq!(g[&1].calls, [1, 2]);
     assert_eq!(g[&1].end, 30);
+    assert_eq!(groups(&messages[..3], &rows[..2])[&1].end, 10);
     assert!(g[&0].answered && !g[&3].answered);
 }
 

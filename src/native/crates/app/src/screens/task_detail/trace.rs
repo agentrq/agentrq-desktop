@@ -456,6 +456,7 @@ impl Trace {
                 .selected
                 .and_then(|i| self.rows.get(i))
                 .map(|e| e.id.clone());
+            self.working.messages_changed();
             self.rows = build(messages, &calls, self.earlier > 0);
             self.groups = super::task_detail::tools::groups(messages, &self.rows);
             self.counts = [0; 7];

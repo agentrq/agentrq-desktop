@@ -200,10 +200,10 @@ impl Desktop {
             .map(|(k, _)| k.clone())
             .collect()
     }
-    pub(super) fn stream_update(&mut self, event: Update, cx: &mut Context<Self>) {
-        match &event {
+    pub(super) fn stream_update(&mut self, mut event: Update, cx: &mut Context<Self>) {
+        match &mut event {
             Update::TaskRead(key, result)
-                if self.threads.get(key).is_some_and(|t| &t.load == result) =>
+                if self.threads.get(key).is_some_and(|t| t.load == *result) =>
             {
                 return;
             }
@@ -669,6 +669,7 @@ impl Desktop {
                     && let Some(t) = self.threads.get_mut(&key)
                     && let Some(id) = activity["toolCallId"].as_str()
                 {
+                    t.trace.working.messages_changed();
                     t.trace.live.insert(id.to_owned(), activity);
                 }
             }
