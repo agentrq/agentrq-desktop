@@ -323,3 +323,4 @@ async fn pinned_guest_transfer() {
 mod account_and_machines;
 mod automation;
 mod tasks;
+mod workspaces;
