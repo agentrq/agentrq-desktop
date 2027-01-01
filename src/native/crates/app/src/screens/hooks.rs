@@ -299,7 +299,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.panel == "Delete" {
         page = page.child(o.form(
             "Delete hook",
-            o.note(format!("Remove {} from this account?", name(&o.item))),
+            o.note(format!(
+                "Delete the hook {}? This is refused while a registration uses it.",
+                name(&o.item)
+            )),
             "Delete",
             cx,
             |o, cx| save!(o, cx, delete_hooks_id(&id(&o.item)), Ops::saved),
