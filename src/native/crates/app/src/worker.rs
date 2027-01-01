@@ -1681,7 +1681,11 @@ async fn online(
                     let reply = request.send(api, &id).await;
                     match reply {
                         Err(Error::Expired) => break,
-                        Ok(WorkspaceReply::Forked(_) | WorkspaceReply::Merged(..)) => live.reload(),
+                        Ok(
+                            WorkspaceReply::Forked(_)
+                            | WorkspaceReply::Merged(..)
+                            | WorkspaceReply::Restored,
+                        ) => live.reload(),
                         _ => {}
                     }
                     let _ = out.send(Update::Workspace(serial, reply)).await;

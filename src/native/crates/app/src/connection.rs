@@ -404,6 +404,7 @@ impl Desktop {
                 self.scrolls.clear();
                 self.lists.clear();
                 self.list_rows.clear();
+                self.archive = Default::default();
                 self.workspace_writes.clear();
                 self.history = History::default();
                 if self.connection.invitation_origin.is_none()
@@ -490,6 +491,18 @@ impl Desktop {
                             thread.pending_pick = None
                         }
                     }
+                }
+                if !board.has_archived {
+                    self.archive.close();
+                } else if self.archive.open
+                    && self
+                        .board
+                        .spaces
+                        .iter()
+                        .map(|w| &w.id)
+                        .ne(board.spaces.iter().map(|w| &w.id))
+                {
+                    self.load_archive();
                 }
                 self.board = board;
                 waiting.iter().for_each(|k| self.drain_reply(k));

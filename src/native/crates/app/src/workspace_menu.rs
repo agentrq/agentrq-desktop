@@ -13,12 +13,16 @@ use gpui::{MouseButton, MouseDownEvent, Pixels, Point};
 use ui::editor::{Editor, EditorEvent, Mode};
 
 pub(crate) enum Request {
+    Archived,
+    Restore,
     Open(bool),
     Count,
     Fork(String),
     Merge(bool),
 }
 pub(crate) enum Reply {
+    Archived(Vec<(String, String)>),
+    Restored,
     Session(Option<String>),
     Count(Option<i64>),
     Forked(Option<String>),
@@ -35,6 +39,26 @@ fn total(c: r::GetWorkspacesIdTasksCountsReply) -> i64 {
 impl Request {
     pub(crate) async fn send(self, api: &Api, id: &str) -> Result<Reply> {
         Ok(match self {
+            Self::Archived => {
+                let rows = r::get_workspaces()
+                    .query("archived", true)
+                    .send(api)
+                    .await?
+                    .workspaces
+                    .unwrap_or_default();
+                Reply::Archived(
+                    rows.into_iter()
+                        .filter_map(|w| {
+                            w.archived_at.filter(|v| !v.is_empty())?;
+                            Some((w.id?, w.name?))
+                        })
+                        .collect(),
+                )
+            }
+            Self::Restore => {
+                r::post_workspaces_id_unarchive(id).send(api).await?;
+                Reply::Restored
+            }
             Self::Open(false) => Reply::Session(None),
             Self::Open(true) => {
                 let session = r::get_workspaces_id_session(id)
@@ -370,6 +394,38 @@ impl Desktop {
     }
 
     pub(super) fn workspace_reply(&mut self, serial: u64, reply: Result<Reply>) {
+        if self.archive.read == Some(serial) {
+            self.archive.read = None;
+            self.archive.rows = Some(match reply {
+                Ok(Reply::Archived(rows)) => Ok(rows),
+                _ => Err(()),
+            });
+            return;
+        }
+        if self
+            .archive
+            .restoring
+            .as_ref()
+            .is_some_and(|(n, _)| *n == serial)
+        {
+            let (_, id) = self.archive.restoring.take().unwrap();
+            match reply {
+                Ok(Reply::Restored) => {
+                    if let Some(Ok(rows)) = &mut self.archive.rows
+                        && let Some(i) = rows.iter().position(|(k, _)| k == &id)
+                    {
+                        let (_, name) = rows.remove(i);
+                        self.toast = Some(format!("Restored {name}"));
+                    }
+                    if self.archive.open {
+                        self.load_archive();
+                    }
+                }
+                Err(e) => self.toast = Some(reason(e)),
+                _ => {}
+            }
+            return;
+        }
         let write = self.workspace_writes.remove(&serial);
         // Whether the menu that asked is still the one open.
         let shown = serial == self.workspace_menu.serial;
@@ -383,6 +439,7 @@ impl Desktop {
         }
         let subject = write.unwrap_or_default();
         match reply {
+            Ok(Reply::Archived(_) | Reply::Restored) => return,
             Ok(Reply::Session(id)) => m.session = id,
             Ok(Reply::Count(n)) => m.count = n,
             Ok(Reply::Forked(id)) => {

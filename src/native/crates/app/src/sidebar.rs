@@ -1308,14 +1308,7 @@ impl Desktop {
             nav = nav.child(div().h(px(skipped)).flex_none());
         }
         if !team_mode && self.board.has_archived {
-            nav = nav.child(
-                link(
-                    "Archived",
-                    "/workspaces/archived",
-                    r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#,
-                )
-                .mt(px(0.)),
-            );
+            nav = nav.child(self.archived_workspaces(p, cx));
         }
         nav = nav.when(!team_mode, |d| {
             d.child(group("Advanced").h(px(40.)).pt(px(3.)))
@@ -1539,4 +1532,149 @@ impl Desktop {
         }).px(px(8.)).py(px(6.)).gap(px(8.)).font_weight(FontWeight::MEDIUM).text_color(rgb(p.ink)).child(icon(r#"<path stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>"#,14.,p.ink)).child("Ask about AgentRQ Pro"))
     )
     }
+}
+
+#[derive(Default)]
+pub(super) struct Archive {
+    pub(super) open: bool,
+    pub(super) read: Option<u64>,
+    pub(super) restoring: Option<(u64, String)>,
+    pub(super) rows: Option<Result<Vec<(String, String)>, ()>>,
+}
+impl Archive {
+    pub(super) fn close(&mut self) {
+        self.open = false;
+        self.read = None;
+        self.rows = None;
+    }
+}
+
+impl Desktop {
+    pub(super) fn load_archive(&mut self) {
+        self.archive.open = true;
+        if self.demo {
+            self.archive.rows = Some(Ok(Vec::new()));
+            return;
+        }
+        self.request += 1;
+        self.archive.read = Some(self.request);
+        self.dispatch(Command::Workspace(
+            self.request,
+            String::new(),
+            workspace_menu::Request::Archived,
+        ));
+    }
+
+    fn restore_workspace(&mut self, id: &str) {
+        if self.archive.restoring.is_some() {
+            return;
+        }
+        self.request += 1;
+        self.archive.restoring = Some((self.request, id.to_owned()));
+        self.dispatch(Command::Workspace(
+            self.request,
+            id.to_owned(),
+            workspace_menu::Request::Restore,
+        ));
+    }
+
+    fn archived_workspaces(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let open = self.archive.open;
+        let arrow = if open {
+            DOWN
+        } else {
+            r#"<path stroke-width="2.5" d="M9 5l7 7-7 7"/>"#
+        };
+        let mut body = column().flex_none().child(
+            button(
+                "archived-toggle",
+                "Archived",
+                p.on(theme::Interaction::Navigation),
+                cx,
+                |t, _, _| {
+                    if t.archive.open {
+                        t.archive.close();
+                    } else {
+                        t.load_archive();
+                    }
+                },
+            )
+            .aria_expanded(open)
+            .gap(px(8.))
+            .h(px(28.))
+            .px(px(6.))
+            .child(
+                row()
+                    .w(px(20.))
+                    .justify_center()
+                    .child(icon(arrow, 12., p.muted)),
+            )
+            .child(text("Archived", 12., 16., p.muted)),
+        );
+        if !open {
+            return body;
+        }
+        let message = match &self.archive.rows {
+            None => "Loading…",
+            Some(Err(())) => "Could not load them.",
+            Some(Ok(rows)) if rows.is_empty() => "None.",
+            Some(Ok(rows)) => {
+                for (id, name) in rows {
+                    let path = format!("/workspaces/{id}");
+                    let selected = section(&self.path, &path);
+                    let key = id.clone();
+                    let busy = self.archive.restoring.is_some();
+                    body=body.child(row().h(px(28.)).gap(px(4.)).pr(px(4.))
+                        .child(button(format!("archive-{id}"),name.clone(),p,cx,move|t,_,_|t.visit(path.clone()))
+                            .flex_1().min_w_0().gap(px(12.)).pl(px(10.)).h_full().aria_selected(selected)
+                            .when(selected,|d|d.bg(rgb(p.selected_fill())))
+                            .child(icon(ui::icons::WORKSPACE_ICON,12.,p.muted))
+                            .child(text(sidebar_name(name),12.,16.,p.quiet).truncate()))
+                        .child(button(format!("restore-{id}"),format!("Restore {name}"),p,cx,move|t,_,_|t.restore_workspace(&key))
+                            .size(px(20.)).justify_center().tooltip(ui::tooltip::title("Restore"))
+                            .when(busy,|d|d.opacity(0.5).cursor_default())
+                            .child(icon(r#"<path stroke-width="2" d="M3 10h10a5 5 0 015 5v2M3 10l5-5M3 10l5 5"/>"#,14.,p.muted))));
+                }
+                return body;
+            }
+        };
+        body.child(text(message, 11., 16., p.muted).pl(px(34.)).py(px(4.)))
+    }
+}
+
+#[test]
+fn archive_ignores_late_lists_and_keeps_failed_restores_retryable() {
+    use workspace_menu::Reply;
+    let mut d = Desktop::new("/tasks".into(), false, false);
+    d.load_archive();
+    let first = d.request;
+    d.archive.close();
+    d.workspace_reply(first, Ok(Reply::Archived(vec![])));
+    assert!(d.archive.rows.is_none());
+    d.load_archive();
+    d.workspace_reply(
+        d.request,
+        Ok(Reply::Archived(vec![("w".into(), "Sky".into())])),
+    );
+    d.restore_workspace("w");
+    let serial = d.request;
+    d.restore_workspace("w");
+    assert_eq!(d.request, serial);
+    d.workspace_reply(serial, Err(client::api::Error::Timeout));
+    assert!(d.toast.is_some());
+    assert!(d.archive.restoring.is_none());
+    assert_eq!(d.archive.rows.as_ref().unwrap().as_ref().unwrap().len(), 1);
+    d.restore_workspace("w");
+    d.workspace_reply(d.request, Ok(Reply::Restored));
+    assert_eq!(d.toast.as_deref(), Some("Restored Sky"));
+    assert!(
+        d.archive
+            .rows
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(d.archive.read.is_some());
 }
