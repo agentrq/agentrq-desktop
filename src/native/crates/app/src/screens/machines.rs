@@ -31,22 +31,42 @@ fn guide(o: &Ops, cx: &Cx) -> Div {
     let server = o.api.as_ref().map_or("https://example.org", Api::server);
     let code_value = s(&o.data["enrol"]["code"]);
     let selected = if o.tab.is_empty() { platform() } else { &o.tab };
-    let mut tabs = wrap();
-    for os in ["Linux", "macOS", "Windows"] {
-        tabs = tabs.child(
-            o.action(os, os, cx, move |o, _| o.tab = os.into())
-                .when(os == selected, |d| d.bg(rgb(o.p.hover))),
-        )
-    }
-    let mut panel=o.card().child(wrap().child(grow().child("Add a machine").child(o.note("Run these on the machine itself. The code is single-use, expires shortly, and is not shown again."))).child(o.action("done","Done",cx,|o,_|o.data["enrol"]=Value::Null)))
- .child(o.note("Enrolling this machine lets this account start agents, open terminals and run commands as the user who starts the daemon."))
- .child(o.action("docs","What this means",cx,|_,cx|cx.open_url("https://agentrq.com/docs/daemon"))).child(tabs);
+    const SYSTEMS: [&str; 3] = ["Linux", "macOS", "Windows"];
+    let weak = cx.weak_entity();
+    let tabs = ui::forms::segmented(
+        "platform",
+        "Platform",
+        SYSTEMS.into_iter().map(Into::into).collect(),
+        SYSTEMS.iter().position(|os| *os == selected).unwrap_or(0),
+        ui::forms::SegmentStyle::Default,
+        o.p,
+        move |index, _, cx| {
+            let _ = weak.update(cx, |o, cx| {
+                o.tab = SYSTEMS[index].into();
+                cx.notify();
+            });
+        },
+    );
+    let dark = o.p.stage == ui::theme::DARK.stage;
+    let amber = if dark { 0xffb900 } else { 0xbb4d00 };
+    let warning=wrap().px(px(12.)).py(px(8.)).rounded(px(8.)).border_1()
+        .border_color(rgb(if dark{0x5a411b}else{0xfee685})).bg(rgb(if dark{0x302618}else{0xfffbeb}))
+        .child(text("Enrolling this machine lets this account start agents, open terminals and run commands as the user who starts the daemon.",11.,16.5,amber))
+        .child(o.action("docs","What this means",cx,|_,cx|cx.open_url("https://agentrq.com/docs/daemon")).text_color(rgb(amber)).underline().text_size(px(11.)).h(px(18.)).px_0());
+    let mut panel=o.card().p(px(20.)).gap(px(16.)).child(line().items_start().gap(px(16.)).child(col().flex_1().gap(px(4.))
+        .child(text("Add a machine",14.,20.,o.p.button).font_weight(FontWeight::BOLD))
+        .child(o.note("Run these on the machine itself. The code is single-use, expires shortly, and is not shown again.")))
+        .child(ui::forms::Action::Secondary.render("done","Done",o.p,o.busy,cx.listener(|o,_,_,cx|{
+            o.data["enrol"]=Value::Null;
+            cx.notify();
+        }))))
+    .child(warning).child(tabs);
     let install = if selected == "Windows" {
         "irm https://agentrq.com/install-agentrqd.ps1 | iex"
     } else {
         "curl -fsSL https://agentrq.com/install-agentrqd.sh | sh"
     };
-    for (title, cmd) in [
+    for (index,(title, cmd)) in [
         ("Install it", install.to_string()),
         (
             "Enrol this machine",
@@ -55,7 +75,7 @@ fn guide(o: &Ops, cx: &Cx) -> Div {
             ),
         ),
         ("After a restart", "agentrqd serve".into()),
-    ] {
+    ].into_iter().enumerate() {
         let hint = match title {
             "Install it" => "Copy the following code into your terminal to install.",
             "Enrol this machine" => {
@@ -65,17 +85,47 @@ fn guide(o: &Ops, cx: &Cx) -> Div {
                 "agentrqd does not start by itself when this computer restarts. Run this to start it again."
             }
         };
-        panel = panel.child(title).child(o.note(hint)).child(
-            line()
-                .child(
-                    grow()
-                        .font_family(ui::fonts::system_mono())
-                        .child(cmd.clone()),
-                )
-                .child(o.copy(title, cmd, cx)),
-        )
+        let copy = line().mt(px(4.)).gap(px(12.)).p(px(8.)).rounded(px(6.)).bg(rgb(o.p.hover))
+            .child(grow().font_family(ui::fonts::system_mono()).text_size(px(12.)).child(cmd.clone()))
+            .child(o.copy(title, cmd, cx));
+        let number=line().size(px(20.)).rounded_full().flex_none().justify_center().bg(rgb(o.p.hover))
+            .child(text((index+1).to_string(),11.,16.5,o.p.quiet).font_weight(FontWeight::BLACK));
+        panel=panel.child(line().items_start().gap(px(12.)).child(number).child(
+            col().flex_1().child(text(title,12.,20.,o.p.button).font_weight(FontWeight::BOLD))
+            .child(o.note(hint)).child(copy)
+        ));
     }
-    panel.child(o.action("another", "Get a new code", cx, code))
+    panel
+}
+fn version_line(m: &Value, p: Palette, dark: bool) -> Div {
+    let version = s(&m["version"]);
+    let old = machine_detail::version_at_least(version, [0, 9, 3]) == Some(false);
+    let red = if dark { 0xff6467 } else { 0xe7000b };
+    let shown = if version.is_empty() { "—" } else { version };
+    col()
+        .gap(px(2.))
+        .child(
+            wrap()
+                .gap(px(3.))
+                .child(text(
+                    format!("{}/{} ·", s(&m["os"]), s(&m["arch"])),
+                    11.,
+                    16.5,
+                    p.quiet,
+                ))
+                .child(
+                    text(
+                        format!("agentrqd {shown}"),
+                        11.,
+                        16.5,
+                        if old { red } else { p.quiet },
+                    )
+                    .when(old, |d| d.font_weight(FontWeight::BOLD)),
+                ),
+        )
+        .when(old, |d| {
+            d.child(text("Update to 0.9.3+ for forks and more.", 11., 16.5, red))
+        })
 }
 pub(super) fn needs_serve(m: &Value) -> bool {
     m["online"] != true && m["enabled"] != false
@@ -320,20 +370,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                                                 .truncate(),
                                         ),
                                 )
-                                .child(
-                                    text(
-                                        format!(
-                                            "{}/{} · agentrqd {}",
-                                            s(&m["os"]),
-                                            s(&m["arch"]),
-                                            s(&m["version"])
-                                        ),
-                                        11.,
-                                        16.5,
-                                        p.quiet,
-                                    )
-                                    .truncate(),
-                                ),
+                                .child(version_line(m, p, dark)),
                         )
                         .child(
                             col()

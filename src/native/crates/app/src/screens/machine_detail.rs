@@ -2783,7 +2783,7 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
             confirm_session(o, cx);
         }
         "Daemon" => {
-            page = page.child(o.form(
+            o.form(
                 daemon_title(&o.item),
                 o.note(update_text(running(o))),
                 if s(&o.item["availableVersion"]).is_empty() {
@@ -2803,10 +2803,10 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
  o.saved(d,cx)
  })
                 },
-            ));
+            );
         }
         "Remove machine" => {
-            page = page.child(o.form(
+            o.form(
                 "Delete machine",
                 o.note(delete_text(&machine, running(o))),
                 "Delete",
@@ -2817,7 +2817,7 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
                         o.go("/machines".into(), cx)
                     })
                 },
-            ));
+            );
         }
         _ => {}
     }
