@@ -201,9 +201,8 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                     released(cx).await;
                     capture(&format!("after-{name}"), cx).await;
                 }
-                // Save a size that fits the 1024x768 Windows desktop. A larger
-                // window is deliberately clamped to the display on restore.
-                view!(|_, w, _| w.resize(size(px(980.), px(660.))));
+                // Leave room on a 1024x768 runner for the title bar, menu and dock.
+                view!(|_, w, _| w.resize(size(px(980.), px(620.))));
                 capture("closed", cx).await;
             }
             let bounds = view!(|_, w, _| w.window_bounds().get_bounds());

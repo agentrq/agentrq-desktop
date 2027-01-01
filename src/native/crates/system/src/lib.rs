@@ -287,7 +287,7 @@ pub fn listen<T: 'static>(
     }
     let state = root.clone();
     cx.observe_window_bounds(window, move |_, w, _| {
-        let _ = save(&state, w.window_bounds());
+        let _ = save_window(&state, w);
     })
     .detach();
     let view = cx.weak_entity();
@@ -296,7 +296,7 @@ pub fn listen<T: 'static>(
             on_close(view);
             cx.notify();
         });
-        let _ = save(&root, w.window_bounds());
+        let _ = save_window(&root, w);
         if cfg!(target_os = "macos") {
             cx.hide();
             false
