@@ -214,8 +214,9 @@ impl Desktop {
                 Thread::default()
             }
         });
-        let asking =
-            self.connection.team_id.is_empty() && waiting_for_terminal(&self.board, &key, thread);
+        let asking = self.connection.team_id.is_empty()
+            && !self.connection.resuming.contains(&key.id)
+            && waiting_for_terminal(&self.board, &key, thread);
         self.watch_terminal(&key.space, true, asking, false, cx);
         let thread = self.threads.get_mut(&key).unwrap();
         let field = thread
@@ -452,6 +453,28 @@ impl Desktop {
                     .child(title),
             )
             .child(tabs)
+            .when_some(
+                self.work
+                    .question_session()
+                    .filter(|_| !chat_route && w.viewport_size().width >= px(640.)),
+                |d, sid| {
+                    let label = "Waiting for you in its terminal";
+                    let color = if self.dark { 0xfdc700 } else { 0xf0b100 };
+                    d.child(
+                        button("task-terminal", label, p, cx, move |t, _, _| {
+                            t.visit(format!("/sessions/{sid}"))
+                        })
+                        .size(px(29.))
+                        .justify_center()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                        .tooltip(move |_, cx| cx.new(|_| Tip(label.into(), p)).into())
+                        .child(icon(ui::icons::TERMINAL, 14., color)),
+                    )
+                },
+            )
             .when(
                 split || (!chat_route && w.viewport_size().width >= px(640.)),
                 |d| {
@@ -725,6 +748,15 @@ impl Desktop {
             .when(narrow && has_map, |d| d.pr(px(4.)))
             .w_full();
         let Some(m) = thread.messages.get(i) else {
+            if self.connection.resuming.contains(&key.id) {
+                return body.child(
+                    text("Resuming session…", 11., 16.5, p.quiet)
+                        .font_weight(FontWeight::MEDIUM)
+                        .id("resuming")
+                        .role(Role::Status)
+                        .aria_label("Resuming session…"),
+                );
+            }
             if self.work.task_question(&key.space) {
                 let chosen = self
                     .board
@@ -763,7 +795,7 @@ impl Desktop {
                 });
                 let agent = agent.to_owned();
                 return body.child(
-                    self.question_row(&agent, Some(duration(elapsed)), narrow, p, cx)
+                    self.question_row(&agent, Some(busy_time(elapsed)), narrow, p, cx)
                         .mb(px(24.))
                         .mt(px(4.)),
                 );
@@ -2298,6 +2330,25 @@ fn card_button(
 
 type Stamp = chrono::DateTime<chrono::FixedOffset>;
 
+fn busy_time(seconds: i64) -> String {
+    match seconds {
+        3600.. => format!("{}h {:02}m", seconds / 3600, seconds / 60 % 60),
+        60.. => format!("{}m {:02}s", seconds / 60, seconds % 60),
+        _ => format!("{}s", seconds.max(0)),
+    }
+}
+#[test]
+fn terminal_elapsed_keeps_two_units() {
+    for (seconds, want) in [
+        (-1, "0s"),
+        (59, "59s"),
+        (60, "1m 00s"),
+        (3599, "59m 59s"),
+        (3660, "1h 01m"),
+    ] {
+        assert_eq!(busy_time(seconds), want);
+    }
+}
 fn duration(seconds: i64) -> String {
     let main = crate::records::relative(seconds);
     let (rest, unit) = match seconds {

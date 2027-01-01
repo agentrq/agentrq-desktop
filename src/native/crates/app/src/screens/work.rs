@@ -77,6 +77,9 @@ fn base(path: &str) -> &str {
         .trim_end_matches('/')
 }
 impl Pages {
+    pub(super) fn question_session(&self) -> Option<String> {
+        self.terminals[1].session.clone()
+    }
     pub(super) fn task_question(&self, id: &str) -> bool {
         self.terminals[1].asking(id)
     }

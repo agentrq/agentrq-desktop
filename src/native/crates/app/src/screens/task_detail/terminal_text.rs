@@ -9,7 +9,7 @@ use std::time::Duration;
 pub(in crate::shell) struct TerminalText {
     target: Option<(String, bool)>,
     poll: Option<gpui::Task<()>>,
-    session: Option<String>,
+    pub(super) session: Option<String>,
     screen: String,
     when: String,
     expanded: bool,
@@ -92,7 +92,7 @@ impl Desktop {
         }
         if self.demo {
             if asking {
-                state.session = Some("s0".into());
+                state.session = Some("demo".into());
             }
             return;
         }

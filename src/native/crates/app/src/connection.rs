@@ -34,6 +34,7 @@ pub(super) struct Connection {
     removing: Option<String>,
     pub signed: bool,
     pub(super) offline: bool,
+    pub(super) resuming: HashSet<String>,
     pub(super) addons: Vec<String>,
     resume: Option<(String, String)>,
     pub drafts: crate::drafts::Drafts,
@@ -247,7 +248,15 @@ impl Desktop {
                     }
                 }
             }
+            Update::AgentSession(id, resuming) => {
+                if resuming {
+                    self.connection.resuming.insert(id);
+                } else {
+                    self.connection.resuming.remove(&id);
+                }
+            }
             Update::Disconnected => {
+                self.connection.resuming.clear();
                 self.connection.offline = true;
                 self.toast = Some("Disconnected. Reconnecting…".into());
             }
@@ -277,6 +286,7 @@ impl Desktop {
                 }
             }
             Update::SignedOut(expired) => {
+                self.connection.resuming.clear();
                 if cx.has_global::<AccountClock>() {
                     cx.remove_global::<AccountClock>();
                 }
@@ -692,6 +702,16 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
                 });
             };
 
+            d.receive(Update::AgentSession(key.id.clone(), true), cx);
+            assert!(d.connection.resuming.contains(&key.id));
+            d.receive(Update::AgentSession(key.id.clone(), false), cx);
+            assert!(d.connection.resuming.is_empty());
+            d.receive(Update::AgentSession(key.id.clone(), true), cx);
+            d.receive(Update::Disconnected, cx);
+            assert!(d.connection.resuming.is_empty());
+            d.queue_reply(&key, "offline".into(), vec![], cx);
+            assert!(sent().is_none());
+            d.receive(Update::Reconnected, cx);
             // One behind another follows it, with a name of its own.
             d.queue_reply(&key, "first".into(), vec![], cx);
             d.queue_reply(&key, "second".into(), vec![], cx);

@@ -76,6 +76,7 @@ pub enum Update {
     ),
     SignedOut(bool),
     Clock(String),
+    AgentSession(String, bool),
     Disconnected,
     Reconnected,
     TeamChanged(String),
@@ -810,6 +811,18 @@ async fn online(
                         .any(|e| e.kind == "status.updated" && e.payload["id"] == k.id)
                 {
                     live.open_task(&k.space, &k.id);
+                }
+                for event in &frame.events {
+                    if event.kind == "agent.session"
+                        && let Some(id) = event.payload["taskId"].as_str()
+                    {
+                        let _ = out
+                            .send(Update::AgentSession(
+                                id.into(),
+                                event.payload["state"] == "resuming",
+                            ))
+                            .await;
+                    }
                 }
                 let previous = latest.replace(frame.clone());
                 if frame.events.iter().any(|e| e.kind.starts_with("pano.")) {
