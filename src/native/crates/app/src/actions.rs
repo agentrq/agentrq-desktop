@@ -772,10 +772,11 @@ async fn pinned_conversation() -> Result<()> {
     post(&api, Command::Status(k.clone(), "ongoing".into())).await?;
     post(
         &api,
-        Command::Reply(
+        Command::Queued(
             k.clone(),
             "Sample".into(),
             vec![Upload::File("Cargo.toml".into())],
+            "test-file".into(),
         ),
     )
     .await?;
@@ -972,10 +973,10 @@ mod task_requests {
                     json!({"agent":"a","model":"m","effort":"low","text":"Continue"}),
                 ),
                 (
-                    Command::Reply(key(), "Reply".into(), vec![]),
+                    Command::Queued(key(), "Reply".into(), vec![], "once".into()),
                     "POST",
                     "/respond",
-                    json!({"response":{"action":"text","text":"Reply","attachments":[]}}),
+                    json!({"response":{"action":"text","text":"Reply","attachments":[],"clientKey":"once"}}),
                 ),
                 (
                     Command::Status(key(), "rejected".into()),

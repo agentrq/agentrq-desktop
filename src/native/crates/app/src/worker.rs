@@ -40,7 +40,6 @@ pub enum Command {
     Open(Option<Key>),
     /// With the client key the server takes once.
     Queued(Key, String, Vec<Upload>, String),
-    Reply(Key, String, Vec<Upload>),
     Machines,
     Yolo(Key, bool),
     Configure(Key, Pick),
@@ -106,7 +105,7 @@ pub enum Update {
     Feed(Key, usize, Vec<Message>, Vec<Arc<r::ToolCall>>),
     ToolActivity(Key, serde_json::Value),
     Suggestions(Key, Suggestions),
-    Sent(Key, bool),
+    HandedOff(Key),
     Registry(Vec<(String, String)>),
     Configured(Key, Option<String>),
     Machines(std::result::Result<Vec<r::MachineView>, String>),
@@ -1815,8 +1814,9 @@ async fn online(
                     };
                     let _ = out.send(result).await;
                 }
-                Command::Queued(k, text, files, id) => {
-                    let result = reply(api, &k, text, files, Some(id)).await;
+                Command::Queued(ref key, ..) => {
+                    let k = key.clone();
+                    let result = post(api, cmd).await;
                     if matches!(result, Err(Error::Expired)) {
                         break;
                     }
@@ -1831,7 +1831,6 @@ async fn online(
                 | Command::Yolo(ref key, ..)
                 | Command::Configure(ref key, ..)
                 | Command::Handoff(ref key, ..)
-                | Command::Reply(ref key, ..)
                 | Command::AlwaysAllow(ref key, ..)
                 | Command::Permission(ref key, ..)
                 | Command::Card(ref key, ..) => {
@@ -1839,7 +1838,6 @@ async fn online(
                     let configure = matches!(cmd, Command::Configure(..));
                     let handoff = matches!(cmd, Command::Handoff(..));
                     let verdict = matches!(cmd, Command::AlwaysAllow(..) | Command::Permission(..));
-                    let sent = handoff || matches!(cmd, Command::Reply(..));
                     let start = match &cmd {
                         Command::Handoff(_, pick, _, true) => Some(pick.agent.clone()),
                         _ => None,
@@ -1853,14 +1851,12 @@ async fn online(
                             if configure {
                                 let _ = out.send(Update::Configured(k.clone(), None)).await;
                             }
-                            if !sent || handoff {
-                                live.reload();
-                            }
+                            live.reload();
                             if state.current.as_ref() == Some(&k) {
                                 live.open_task(&k.space, &k.id);
                             }
-                            if sent {
-                                let _ = out.send(Update::Sent(k.clone(), handoff)).await;
+                            if handoff {
+                                let _ = out.send(Update::HandedOff(k.clone())).await;
                             }
                             if let Some(value) = yolo {
                                 let _ = out.send(Update::Yolo(k.clone(), value)).await;
@@ -1885,7 +1881,7 @@ async fn online(
                         }
                         Err(e) => {
                             let _ = out
-                                .send(Update::Failed(sent.then_some(k), if verdict {"Not sent: the server could not take your answer. Please answer again.".into()}else{e.to_string()}))
+                                .send(Update::Failed(handoff.then_some(k), if verdict {"Not sent: the server could not take your answer. Please answer again.".into()}else{e.to_string()}))
                                 .await;
                         }
                     }
@@ -2119,7 +2115,7 @@ async fn reply(
     k: &Key,
     text: String,
     paths: Vec<Upload>,
-    client_key: Option<String>,
+    client_key: String,
 ) -> Result<()> {
     r::post_workspaces_id_tasks_task_id_respond(
         &k.space,
@@ -2129,7 +2125,7 @@ async fn reply(
                 action: Some("text".into()),
                 text: Some(text),
                 attachments: Some(encode_files(paths)?),
-                client_key,
+                client_key: Some(client_key),
                 ..Default::default()
             }),
             ..Default::default()
@@ -2178,7 +2174,7 @@ async fn retry_after_the_server_took_the_reply_but_the_connection_broke() {
         assert_eq!(text, "Keep me");
         assert_eq!(files.len(), 1);
         assert!(q.next().is_none());
-        let result = reply(&api, &key, text, files, Some(id)).await;
+        let result = reply(&api, &key, text, files, id).await;
         assert_eq!(result.is_ok(), success);
         assert!(!q.finish(success));
     }
@@ -2253,7 +2249,7 @@ pub(crate) async fn post(api: &Api, cmd: Command) -> Result<()> {
             .send(api)
             .await?;
         }
-        Command::Reply(k, text, paths) => reply(api, &k, text, paths, None).await?,
+        Command::Queued(k, text, paths, id) => reply(api, &k, text, paths, id).await?,
         Command::Status(k, status) => {
             r::patch_workspaces_id_tasks_task_id_status(
                 &k.space,
@@ -2514,7 +2510,12 @@ async fn pinned_turn() -> Result<()> {
     };
     post(
         &api,
-        Command::Reply(k.clone(), "Read samples".into(), vec![]),
+        Command::Queued(
+            k.clone(),
+            "Read samples".into(),
+            vec![],
+            "read-samples".into(),
+        ),
     )
     .await?;
     let mut draft = false;

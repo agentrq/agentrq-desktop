@@ -2623,8 +2623,10 @@ impl Desktop {
             .board
             .space(&key.space)
             .is_some_and(|s| s.send_delay > 0);
+        // Even an immediate reply needs a durable key before it leaves the editor.
         if thread.staged.is_none()
-            && (delayed
+            && (!self.demo
+                || delayed
                 || thread.chat.queue.working
                 || thread.chat.delayed.is_some()
                 || !thread.chat.queue.items.is_empty())
@@ -2639,22 +2641,19 @@ impl Desktop {
             self.queue_reply(key, text, files, cx);
             return;
         }
-        if !self.demo {
+        if !self.demo
+            && let Some(pick) = thread.staged.clone()
+        {
             thread.sending = true;
-            let paths = thread.uploads.clone();
             field.update(cx, |e, cx| {
                 e.disabled = true;
                 cx.notify()
             });
-            let cmd = if let Some(pick) = thread.staged.clone() {
-                let stopped = self
-                    .board
-                    .space(&key.space)
-                    .is_some_and(|s| s.current(&pick.agent).is_none());
-                Command::Handoff(key.clone(), pick, text, stopped)
-            } else {
-                Command::Reply(key.clone(), text, paths)
-            };
+            let stopped = self
+                .board
+                .space(&key.space)
+                .is_some_and(|s| s.current(&pick.agent).is_none());
+            let cmd = Command::Handoff(key.clone(), pick, text, stopped);
             self.dispatch(cmd);
             return;
         }

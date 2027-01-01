@@ -718,7 +718,9 @@ impl Desktop {
                 if let Some(t) = self.threads.get_mut(&k) {
                     let follow = t.chat.queue.finish(error.is_none());
                     if let Some(error) = error {
-                        self.toast = Some(error);
+                        self.toast = Some(format!(
+                            "Delivery unconfirmed. Message kept in the queue. {error}"
+                        ));
                     }
                     self.keep_queue(&k);
                     if follow {
@@ -781,22 +783,17 @@ impl Desktop {
                     .into(),
                 );
             }
-            Update::Sent(k, handoff) => {
+            Update::HandedOff(k) => {
                 self.connection.drafts.write(&k, "");
                 if let Some(t) = self.threads.get_mut(&k) {
                     t.sending = false;
                     t.empty = true;
                     t.staged = None;
-                    if !handoff {
-                        t.uploads.clear();
-                    } else if !t.uploads.is_empty() {
+                    if !t.uploads.is_empty() {
                         self.toast = Some("Files kept for your next message.".into());
                     }
                     if let Some(e) = &t.editor {
                         e.update(cx, |e, cx| {
-                            if !handoff {
-                                e.attachments.clear();
-                            }
                             e.allow_empty = false;
                             e.disabled = false;
                             e.set_value("", cx)
@@ -1419,5 +1416,70 @@ fn authentication_links_select_the_right_form_cold_and_warm(cx: &mut gpui::TestA
         d.connection.signed = true;
         d.route_changed();
         assert_eq!(d.path, "/tasks/active");
+    });
+}
+
+#[gpui::test]
+fn immediate_reply_retries_under_the_same_key_without_overwriting_next_draft(
+    cx: &mut gpui::TestAppContext,
+) {
+    let route = "/tasks/active/w0/t0";
+    let key = Key::from_path(route).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
+    cx.simulate_resize(gpui::size(px(1300.), px(800.)));
+    let rx = cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let rx = app.update(cx, |d, _| {
+            d.demo = false;
+            d.connection.offline = false;
+            d.connection.signed = true;
+            d.threads.get_mut(&key).unwrap().load = Some(client::live::DetailRead::Loaded);
+            d.board.spaces[0].send_delay = 0;
+            d.threads.get_mut(&key).unwrap().chat.queue.working = false;
+            d.connection.record_commands()
+        });
+        w.focus(
+            &app.read(cx).threads[&key]
+                .editor
+                .as_ref()
+                .unwrap()
+                .focus_handle(cx),
+            cx,
+        );
+        w.draw(cx).clear(cx);
+        rx
+    });
+    let sent = || {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|cmd| match cmd {
+                Command::Queued(k, text, _, id) => Some((k, text, id)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    cx.simulate_keystrokes("o n e ctrl-enter t w o");
+    let first = sent();
+    assert_eq!(first.len(), 1);
+    assert_eq!((&first[0].0, first[0].1.as_str()), (&key, "one"));
+    assert!(!first[0].2.is_empty());
+    cx.update(|_, cx| {
+        app.update(cx, |d, cx| {
+            d.receive(Update::Disconnected, cx);
+            d.receive(
+                Update::QueueResult(key.clone(), Some("lost connection".into())),
+                cx,
+            );
+            assert!(d.toast.as_deref().unwrap().contains("kept in the queue"));
+            assert_eq!(d.threads[&key].chat.queue.items.len(), 1);
+            assert!(sent().is_empty());
+            d.receive(Update::Reconnected, cx);
+            d.drain_reply(&key);
+            d.drain_reply(&key);
+            assert_eq!(sent(), first);
+            d.receive(Update::QueueResult(key.clone(), None), cx);
+            let thread = &d.threads[&key];
+            assert!(thread.chat.queue.items.is_empty());
+            assert_eq!(thread.editor.as_ref().unwrap().read(cx).value(), "two");
+        })
     });
 }
