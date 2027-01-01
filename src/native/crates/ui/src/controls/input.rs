@@ -445,6 +445,8 @@ mod tests {
         cx.update(|w, app| {
             view.update(app, |v, cx| {
                 assert!(v.text().is_empty());
+                v.select_all(w, cx);
+                assert!(v.selection.is_empty());
                 v.set_text("a🌍".into(), cx);
                 v.select_all(w, cx);
                 v.edit(None, "next");

@@ -61,7 +61,15 @@ impl Overlay {
         let previous = w.focused(cx);
         let matches: Vec<_> = (0..options.actions.len()).collect();
         let query = if options.kind == Kind::Palette {
-            let field = cx.new(|cx| Editor::new(Mode::Field, options.title.clone(), p, cx));
+            let field = cx.new(|cx| {
+                let mut field = Editor::new(Mode::Field, options.title.clone(), p, cx);
+                field.placeholder = Some(match options.title.as_str() {
+                    "Application menu" => "Search commands",
+                    "Find a task by title or ID" => "Task ID, or part of a recent title",
+                    _ => "Search",
+                });
+                field
+            });
             cx.subscribe_in(&field, w, |this, field, event, w, cx| match event {
                 EditorEvent::Changed => {
                     this.matches = filter(&this.options.actions, field.read(cx).value());
@@ -430,6 +438,9 @@ mod tests {
         });
         cx.update(|w, app| {
             view.update(app, |v, cx| {
+                let query = v.search_field().unwrap().read(cx);
+                assert_eq!(query.value(), "");
+                assert_eq!(query.placeholder, Some("Search"));
                 assert_eq!(filter(&v.options.actions, " Re "), vec![0, 2]);
                 v.step(true, w, cx);
                 assert_eq!(v.active, 2);

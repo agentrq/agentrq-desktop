@@ -582,7 +582,11 @@ impl Render for Editor {
                 d.aria_description("Disabled")
                     .a11y_synthetic_children(crate::rows::disabled)
             })
-            .focus_visible(crate::rows::focus_ring)
+            // The outer field already paints its focus border. A shadow on
+            // the transparent text canvas fills it with the focus colour.
+            .when(self.inline.is_some(), |d| {
+                d.bg(rgb(p.stage)).focus_visible(crate::rows::focus_ring)
+            })
             .aria_value(self.value().to_owned())
             .when(!self.disabled, |d| {
                 d.key_context("NativeEditor")
