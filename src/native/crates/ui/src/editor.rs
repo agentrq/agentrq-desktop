@@ -80,6 +80,8 @@ pub struct Editor {
     pub disabled: bool,
     pub masked: bool,
     pub numeric: bool,
+    /// Optional transformation of inserted text before it enters undo history.
+    pub input_filter: Option<fn(&str) -> String>,
     /// Optional upper limit for a growing multiline field, in logical pixels.
     pub grow_to: Option<f32>,
     blink: Option<Task<()>>,
@@ -128,6 +130,7 @@ impl Editor {
             disabled: false,
             masked: false,
             numeric: false,
+            input_filter: None,
             grow_to: None,
             blink: None,
             caret_hidden: false,
@@ -247,6 +250,9 @@ impl Editor {
     }
     fn normalize(&self, s: &str) -> String {
         let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        if let Some(filter) = self.input_filter {
+            return filter(&s);
+        }
         if self.mode == Mode::Field {
             s.replace('\n', " ")
         } else {

@@ -47,9 +47,12 @@ fn event_delete_impact() {
     );
 }
 pub(super) fn create(o: &mut Ops, cx: &mut Cx) {
-    let Some(name) = identifier(&o.val("name", cx)) else {
-        o.error = "Start with a letter and use up to 129 characters.".into();
-        return;
+    let name = match identifier(&o.val("name", cx), "event") {
+        Ok(name) => name,
+        Err(error) => {
+            o.error = error;
+            return;
+        }
     };
     let req = post_events(&PostEventsBody {
         name: Some(name),
@@ -109,7 +112,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(text("Agents and hooks fire it by name. Its triggers turn it into tasks.", 12.,18.,p.quiet).mb(px(14.)))
             .child(line().gap(px(3.)).child(label("Name")).child(text("*",12.,16.,0xfb2c36)))
             .child(field("name", "Name", "deploy_done", 1))
-            .child(hint("Lowercase letters, digits and underscores. Spaces turn into underscores when saved.").mb(px(17.)))
+            .child(hint("Lowercase letters, digits and underscores. Spaces turn into underscores as you type.").mb(px(17.)))
             .child(line().justify_between().child(label("Payload guidelines")).child(text("Optional",11.,16.,p.muted)))
             .child(field("guidelines", "Payload guidelines", "The commit SHA, the failing job's name and a link to its log.", 4))
             .child(hint("Agents read this before they fire the event, so the payload carries what its tasks need.").mt(px(6.)));
@@ -217,16 +220,19 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 }
             }
             if !o.narrow {
-                let hooks = regs
-                    .iter()
-                    .filter(|r| fires(r, v))
-                    .filter_map(|r| s(&r["hookName"]).chars().next())
-                    .take(3)
-                    .collect::<String>();
-                let names=regs.iter().filter(|r|fires(r,v)).map(|r|format!("{} ({})",name(r),s(&r["hookName"]))).collect::<Vec<_>>();
+                let fired = regs.iter().filter(|r| fires(r,v)).collect::<Vec<_>>();
+                let mut stack = line().w(px(64.)).pl(px(12.)).flex_none().gap_0();
+                for (i, reg) in fired.iter().take(3).enumerate() {
+                    let hook = list(&data["hooks"]).iter().find(|h| h["id"]==reg["hookId"]).unwrap_or(&Value::Null);
+                    stack = stack.child(hooks::tile(hook, s(&reg["hookName"]), true,p).when(i>0,|d|d.ml(px(-4.))));
+                }
+                if fired.len()>3 {
+                    stack = stack.child(text(format!("+{}",fired.len()-3),11.,16.,p.muted).ml(px(4.)));
+                }
+                let names=fired.iter().map(|r|format!("{} ({})",name(r),s(&r["hookName"]))).collect::<Vec<_>>();
                 row = row
-                    .child(tipped(slot(hooks,64.),format!("hooks-{}",id(v)),if names.is_empty(){"No hook fires it".into()}else{format!("Fired by {}",names.join(", "))}))
-                    .child(tipped(slot(age(&v["updatedAt"]),64.),format!("updated-{}",id(v)),updated(&v["updatedAt"])))
+                    .child(tipped(stack,format!("hooks-{}",id(v)),if names.is_empty(){"No hook fires it".into()}else{format!("Fired by {}",names.join(", "))}))
+                    .child(tipped(slot(age(&v["updatedAt"]),64.).text_size(px(11.)).text_color(rgb(p.muted)),format!("updated-{}",id(v)),updated(&v["updatedAt"])))
             }
             row.child(o.list_delete(v, cx)).into_any_element()
         }));

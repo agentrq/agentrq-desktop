@@ -194,14 +194,25 @@ fn run_groups<'a>(
         })
         .collect()
 }
-fn identifier(raw: &str) -> Option<String> {
-    let clean: String = raw
-        .to_ascii_lowercase()
+fn clean_identifier(raw: &str) -> String {
+    raw.to_lowercase()
         .chars()
         .map(|c| if c.is_whitespace() { '_' } else { c })
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-        .collect();
-    (clean.starts_with(|c: char| c.is_ascii_lowercase()) && clean.len() <= 129).then_some(clean)
+        .collect()
+}
+fn identifier(raw: &str, kind: &str) -> std::result::Result<String, String> {
+    let clean = clean_identifier(raw);
+    if clean.is_empty() {
+        return Err(format!("Give the {kind} a name."));
+    }
+    if !clean.starts_with(|c: char| c.is_ascii_lowercase()) {
+        return Err("Start with a letter, then use only letters, digits and underscores.".into());
+    }
+    if clean.len() > 129 {
+        return Err("Use at most 129 characters.".into());
+    }
+    Ok(clean)
 }
 fn tipped(element: Div, key: String, tip: String) -> Row {
     element
@@ -253,11 +264,26 @@ fn age(v: &Value) -> String {
         return String::new();
     };
     let secs = (chrono::Utc::now() - t.to_utc()).num_seconds().max(0);
+    elapsed_label(secs)
+}
+fn elapsed_label(secs: i64) -> String {
     match secs {
-        0..60 => "now".into(),
-        60..3600 => format!("{}m", secs / 60),
-        3600..86400 => format!("{}h", secs / 3600),
-        _ => format!("{}d", secs / 86400),
+        ..60 => "now".into(),
+        60..3600 => format!("{}m ago", secs / 60),
+        3600..86400 => format!("{}h ago", secs / 3600),
+        _ => format!("{}d ago", secs / 86400),
+    }
+}
+#[std::prelude::v1::test]
+fn short_age_boundaries() {
+    for (secs, label) in [
+        (59, "now"),
+        (60, "1m ago"),
+        (3599, "59m ago"),
+        (3600, "1h ago"),
+        (86400, "1d ago"),
+    ] {
+        assert_eq!(elapsed_label(secs), label);
     }
 }
 macro_rules! save {
@@ -875,6 +901,10 @@ impl Ops {
                         self.p,
                         cx,
                     );
+                    if key == "name" && matches!(self.panel.as_str(), "New event" | "New workflow" | "Edit workflow") {
+                        e.input_filter = Some(clean_identifier);
+                        e.code_face = Some(ui::fonts::system_mono());
+                    }
                     if key == "workflow-text" {
                         e.code_face = Some(ui::fonts::system_mono())
                     }
@@ -1086,6 +1116,19 @@ impl Ops {
         let p = self.p;
         line()
             .relative()
+            .when(empty && !self.narrow, |d| {
+                d.child(
+                    text("/", 10., 14., p.muted)
+                        .absolute()
+                        .right(px(8.))
+                        .w(px(16.))
+                        .h(px(16.))
+                        .text_center()
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .rounded(px(4.)),
+                )
+            })
             .gap_0()
             .h(px(32.))
             .w(px(if self.narrow { 144. } else { 224. }))
@@ -1433,7 +1476,13 @@ impl Ops {
             if let Some(path) = self.links.get(self.selected - 1) {
                 self.go(path.clone(), cx)
             }
-        } else if !self.focus.is_focused(w) {
+        } else if !self.focus.is_focused(w)
+            && (!matches!(self.key, "V006" | "V007" | "V012" | "V030")
+                || self
+                    .fields
+                    .values()
+                    .any(|field| field.focus_handle(cx).is_focused(w)))
+        {
             return;
         } else if key == "/" {
             if let Some(editor) = self.fields.get("search") {
@@ -1515,7 +1564,10 @@ impl Render for Ops {
         }
         let focus_workspace =
             self.picker == "workspaceId" && !self.fields.contains_key("workspace-search");
-        let focus_name = self.panel == "New event" && !self.fields.contains_key("name");
+        let focus_name = matches!(
+            self.panel.as_str(),
+            "New event" | "New workflow" | "Edit workflow"
+        ) && !self.fields.contains_key("name");
         if !self.data.is_null() {
             page = page.child(match self.key {
                 // Draw page
@@ -1594,7 +1646,7 @@ impl Render for Ops {
 }
 #[cfg(test)]
 mod tests {
-    use super::identifier;
+    use super::{clean_identifier, identifier};
     #[test]
     fn run_group_order_and_stable_rows() {
         use super::{id, json, list, run_groups};
@@ -1631,9 +1683,15 @@ mod tests {
 
     #[test]
     fn names() {
-        assert_eq!(identifier("Sky Scan!").as_deref(), Some("sky_scan"));
+        assert_eq!(identifier("Sky Scan!", "event").unwrap(), "sky_scan");
+        assert_eq!(clean_identifier("Red  Sun.2"), "red__sun2");
+        assert_eq!(
+            identifier("", "workflow").unwrap_err(),
+            "Give the workflow a name."
+        );
+        assert!(identifier(&"a".repeat(129), "event").is_ok());
         for bad in ["", "1test", "_", "é", &"a".repeat(130)] {
-            assert!(identifier(bad).is_none())
+            assert!(identifier(bad, "event").is_err())
         }
     }
 }

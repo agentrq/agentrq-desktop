@@ -401,3 +401,15 @@ fn accepting_skill_replaces_the_suffix_and_reuses_the_space(cx: &mut TestAppCont
         })
     });
 }
+
+#[gpui::test]
+fn input_filter_preserves_caret_and_undo(cx: &mut TestAppContext) {
+    let (view, cx) = field(cx, false, "tail");
+    view.update(cx, |editor, cx| {
+        editor.input_filter = Some(|s| s.to_ascii_lowercase().replace(' ', "_"));
+        editor.type_over(0..0, "QA ", cx);
+        assert_eq!(editor.value(), "qa_tail");
+        assert_eq!(editor.selection(), 3..3);
+    });
+    expect(&view, cx, "ctrl-z", "tail", 0, 0);
+}

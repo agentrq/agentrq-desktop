@@ -22,6 +22,7 @@ pub(super) fn editor(o: &mut Ops, cx: &mut Cx) -> Div {
     let w = o.item.clone();
     let edit = !id(&w).is_empty();
     let body=col().gap(px(20.))
+        .when(!edit, |d| d.child(o.note("A task set to run it fires its start event on completion. From there, each step turns an event into a task in a workspace.")))
         .child(o.input("name","Name",s(&w["name"]),1,cx).child(o.note("Lowercase letters, digits and underscores.")))
         .child(o.input("description","Description",s(&w["description"]),3,cx))
         .child(o.options("startEventId","Start event","events",true,cx)
@@ -33,7 +34,9 @@ pub(super) fn editor(o: &mut Ops, cx: &mut Cx) -> Div {
             "New workflow"
         },
         body,
-        if edit {
+        if o.busy {
+            if edit { "Saving…" } else { "Creating…" }
+        } else if edit {
             "Save changes"
         } else {
             "Create workflow"
@@ -51,9 +54,12 @@ fn changes(opened: &Value, mut fields: Value) -> Value {
     fields
 }
 pub(super) fn submit(o: &mut Ops, cx: &mut Cx) {
-    let Some(name) = identifier(&o.val("name", cx)) else {
-        o.error = "Start with a letter and use up to 129 characters.".into();
-        return;
+    let name = match identifier(&o.val("name", cx), "workflow") {
+        Ok(name) => name,
+        Err(error) => {
+            o.error = error;
+            return;
+        }
     };
     let fields = json!({"name":name,"description":o.val("description",cx),"startEventId":s(&o.item["startEventId"])});
     if !id(&o.item).is_empty() {
@@ -278,7 +284,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     ));
                 }
                 row = row.child(tipped(
-                    slot(age(&v["updatedAt"]), 64.),
+                    slot(age(&v["updatedAt"]), 64.)
+                        .text_size(px(11.))
+                        .text_color(rgb(p.muted)),
                     format!("updated-{}", id(v)),
                     updated(&v["updatedAt"]),
                 ))
