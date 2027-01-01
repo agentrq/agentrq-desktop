@@ -26,6 +26,40 @@ pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
     }
     Ok(data)
 }
+fn setting(reg: &Value, input: &Value) -> String {
+    let key = s(&input["name"]);
+    if input["secret"] == true {
+        return if list(&reg["secretsSet"]).contains(&input["name"]) {
+            "•••••••• set"
+        } else {
+            "not set"
+        }
+        .into();
+    }
+    let value = &reg["inputs"][key];
+    if value.is_null() || value == "" {
+        "—".into()
+    } else {
+        hook_new::display(value)
+    }
+}
+
+#[std::prelude::v1::test]
+fn settings_never_display_secret_values() {
+    let reg = json!({"inputs":{"token":"private","unset":"private","empty":"","on":false,"labels":["x","y"]},"secretsSet":["token"]});
+    for (key, expected) in [("token", "•••••••• set"), ("unset", "not set")] {
+        assert_eq!(setting(&reg, &json!({"name":key,"secret":true})), expected);
+    }
+    for (key, expected) in [
+        ("empty", "—"),
+        ("missing", "—"),
+        ("on", "false"),
+        ("labels", "x, y"),
+    ] {
+        assert_eq!(setting(&reg, &json!({"name":key})), expected);
+    }
+}
+
 fn more(o: &mut Ops, cx: &mut Cx) {
     let Some(last) = list(&o.data["deliveries"]).last() else {
         return;
@@ -112,7 +146,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             move |o, _, _| o.data["registration"]["enabled"] = json!(!on)
                         )
                     })
-                    .aria_label(if on { "Turn off" } else { "Turn on" })
+                    .role(Role::Switch)
+                    .aria_label("Receive requests")
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .when(o.busy, |d| d.opacity(0.5))
                     .when(!o.narrow, |d| {
                         d.child(
                             text(if on { "Receiving" } else { "Off" }, 11., 16., p.quiet)
@@ -130,13 +167,15 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             .child(div().size(px(16.)).rounded_full().bg(rgb(p.stage))),
                     ),
                 )
-                .child(
-                    o.action("edit", "", cx, |o, _| {
-                        o.open("Edit", o.data["registration"].clone())
-                    })
-                    .aria_label("Edit registration")
-                    .child(icon(PENCIL, 16., p.muted)),
-                )
+                .when(module.is_some(), |d| {
+                    d.child(
+                        o.action("edit", "", cx, |o, _| {
+                            o.open("Edit", o.data["registration"].clone())
+                        })
+                        .aria_label("Edit registration")
+                        .child(icon(PENCIL, 16., p.muted)),
+                    )
+                })
                 .child(o.delete(&reg, cx)),
         )
         .when(o.narrow, |d| d.child(o.tabs(&["Configure", "Runs"], cx)));
@@ -315,29 +354,67 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         o.open("Rotate", Value::Null)
                     })),
             )
-            .when(!token.is_empty(), |d| {
-                d.child(o.note("Save this URL now. The token is shown only once."))
-            }),
+            .child(o.note(if token.is_empty() {
+                "The token was shown once, when it was made. Lost it? Rotate the token for a new URL."
+            } else {
+                "Copy it now: the token is shown only this once. Give the provider this URL and the secret you set."
+            })),
     );
-    let mut routes = o.card().child(ui::rows::tracked(
+    let mut inputs = col().flex_1().gap(px(6.)).child(ui::rows::tracked(
+        "INPUTS",
+        11.,
+        1.1,
+        p.quiet,
+        FontWeight::BOLD,
+    ));
+    let fields = module.map(|h| list(&h["inputs"])).unwrap_or_default();
+    if fields.is_empty() {
+        inputs = inputs.child(o.note("None: this hook takes no settings."));
+    }
+    for input in fields {
+        let label = input["label"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(s(&input["name"]));
+        inputs = inputs.child(
+            line()
+                .items_start()
+                .child(o.note(label.to_owned()).w(px(112.)).flex_none())
+                .child(
+                    text(setting(&reg, input), 12., 16., p.ink)
+                        .font_family(ui::fonts::system_mono())
+                        .flex_1()
+                        .min_w_0(),
+                ),
+        );
+    }
+    let mut routes = col().flex_1().gap(px(6.)).child(ui::rows::tracked(
         "ROUTES",
         11.,
         1.1,
         p.quiet,
         FontWeight::BOLD,
     ));
-    if let Some(map) = reg["routes"].as_object() {
+    if let Some(map) = reg["routes"].as_object().filter(|m| !m.is_empty()) {
         for (event, target) in map {
             let label = list(&o.data["events"])
                 .iter()
                 .find(|e| e["id"] == *target)
-                .map(name)
-                .unwrap_or_else(|| s(target).into());
-            let mut route = line().child(grow().child(event.clone())).child(o.link(
-                label,
-                format!("/events/{}", s(target)),
-                cx,
-            ));
+                .map(name);
+            let mut route = wrap()
+                .font_family(ui::fonts::system_mono())
+                .text_size(px(12.))
+                .child(event.clone())
+                .child("→");
+            route = if let Some(label) = label {
+                route.child(
+                    o.link(label, format!("/events/{}", s(target)), cx)
+                        .px_0()
+                        .h(px(18.)),
+                )
+            } else {
+                route.child(s(target).to_owned())
+            };
             if list(&reg["allowAllCommandsEvents"])
                 .iter()
                 .any(|from| from == event.as_str())
@@ -350,9 +427,14 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             }
             routes = routes.child(route)
         }
-        if map.is_empty() {
-            routes = routes.child(o.note("No events routed."))
-        }
+    } else {
+        routes = routes.child(o.note("Nothing routed: requests are logged but fire no event."));
     }
-    page.child(routes)
+    page.child(
+        o.card()
+            .gap(px(16.))
+            .when(!o.narrow, |d| d.flex_row())
+            .child(inputs)
+            .child(routes),
+    )
 }

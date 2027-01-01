@@ -33,7 +33,7 @@ fn parse(input: &Value, raw: &str) -> Option<Value> {
         _ => Some(json!(raw)),
     }
 }
-fn display(v: &Value) -> String {
+pub(super) fn display(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
@@ -348,6 +348,10 @@ impl Ops {
                         let mut routes = json!({});
                         for field in list(&hook["inputs"]) {
                             let key = name(field);
+                            let label = field["label"]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or(&key);
                             let k = format!("input-{key}");
                             if field["type"] == "boolean" {
                                 inputs[&key] = json!(o.item[&k] == true);
@@ -363,13 +367,13 @@ impl Ops {
                                     && !list(&o.data["registration"]["secretsSet"])
                                         .contains(&field["name"])
                                 {
-                                    o.error = format!("{key} is required.");
+                                    o.error = format!("{label} is required.");
                                     return;
                                 }
                                 continue;
                             }
                             let Some(parsed) = parse(field, &raw) else {
-                                o.error = format!("Check the number in {key}.");
+                                o.error = format!("Check the number in {label}.");
                                 return;
                             };
                             inputs[&key] = parsed;
