@@ -78,7 +78,11 @@ pub(super) fn paper_shape(color: u32, angle: f32, radius: f32) -> impl IntoEleme
             let center = bounds.center();
             let rotate =
                 |x: Pixels, y: Pixels| center + point(x * cos - y * sin, x * sin + y * cos);
+            // Tape is translucent. Only the paper needs a second fill for its rim.
             for inset in [0., 1.] {
+                if radius <= 2. && inset > 0. {
+                    break;
+                }
                 let x = bounds.size.width * 0.5 - px(inset);
                 let y = bounds.size.height * 0.5 - px(inset);
                 if x <= px(0.) || y <= px(0.) {
