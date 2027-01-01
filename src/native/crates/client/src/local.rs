@@ -33,12 +33,14 @@ pub const PAGES: &str = "workspace-pages";
 pub(crate) fn profile_dirs(root: &Path, profile: &str) -> [PathBuf; 2] {
     [root.to_owned(), root.join(PAGES)].map(|root| root.join("local").join(profile))
 }
+/// Saved task layout for this account.
 #[derive(Default, Serialize, Deserialize, Debug, PartialEq)]
 pub enum View {
     #[default]
     List,
     Board,
 }
+/// Versioned local state, including drafts and messages awaiting delivery.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Settings {
     pub version: u32,
@@ -101,15 +103,18 @@ impl Settings {
         Ok(state)
     }
 
+    /// Count unsent messages scoped to this workspace and task.
     pub fn queued(&self, workspace: &str, task: &str) -> usize {
         self.queues
             .get(&format!("{workspace}:{task}"))
             .map_or(0, Vec::len)
     }
+    /// Apply one zoom step within the desktop limits.
     pub fn zoom_by(&mut self, direction: ZoomDirection) {
         self.zoom = next_zoom(self.zoom, direction);
     }
 }
+/// Storage for one profile, server, owner and account.
 pub struct Local {
     dir: PathBuf,
     owner: String,
@@ -161,6 +166,10 @@ impl Local {
             cache,
         })
     }
+    /// Atomically replace the local state file.
+    ///
+    /// # Errors
+    /// Reports invalid settings, encoding errors or a failed private write.
     pub fn save(&self) -> Result<()> {
         self.write(&self.settings)
     }
@@ -173,9 +182,11 @@ impl Local {
             &serde_json::to_vec(s)?,
         )?)
     }
+    /// Read a cached attachment and refresh its eviction timestamp.
     pub fn attachment(&self, path: &str) -> Option<StoredAttachment> {
         self.cache.read(path)
     }
+    /// Store an attachment when its path and size are eligible.
     pub fn cache(&self, path: &str, body: &[u8], mime: &str, disposition: &str) -> bool {
         self.cache.write(
             path,
@@ -187,6 +198,7 @@ impl Local {
             },
         )
     }
+    /// Remove cached attachments without changing drafts or queues.
     pub fn clear_cache(&self) -> bool {
         self.cache.forget_all()
     }

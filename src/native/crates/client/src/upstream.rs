@@ -67,6 +67,7 @@ pub struct Incoming {
 }
 
 impl Incoming {
+    /// Read the first value of a lowercase response header.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()

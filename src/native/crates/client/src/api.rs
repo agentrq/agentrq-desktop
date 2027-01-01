@@ -15,6 +15,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 use url::Url;
 
+/// A request, session or storage failure. HTTP errors retain the server payload.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("invalid server or route: {0}")]
@@ -46,6 +47,7 @@ impl From<ProxyError> for Error {
         }
     }
 }
+/// Result returned by the profile and request APIs.
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Transfer metadata for exports, previews and the attachment cache.
@@ -58,6 +60,7 @@ pub struct Response<T> {
     pub disposition: Option<String>,
     pub notes: Vec<ExportNote>,
 }
+/// A server note accompanying an exported archive.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportNote {
@@ -65,6 +68,7 @@ pub struct ExportNote {
     pub link: Option<String>,
     pub link_text: Option<String>,
 }
+/// The first explicit account refusal reported for this page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountRefusal {
     AnotherAccount,
@@ -89,6 +93,10 @@ pub struct Api {
     pub(crate) page_account: Option<String>,
 }
 impl Api {
+    /// Create an isolated client with an in-memory cookie jar.
+    ///
+    /// # Errors
+    /// Returns an error for invalid server addresses or transport setup failures.
     pub fn new(server: &str) -> Result<Self> {
         Self::build(server, reqwest::Client::builder().cookie_store(true))
     }
@@ -111,6 +119,7 @@ impl Api {
             page_account: None,
         })
     }
+    /// Return the normalized server address, including its base path.
     pub fn server(&self) -> &str {
         &self.base
     }
@@ -123,6 +132,7 @@ impl Api {
         self.page_account = id.filter(|id| !id.is_empty()).map(str::to_owned);
         self
     }
+    /// Subscribe to maintenance and account closure notices for this page.
     pub fn page_notices(&self) -> tokio::sync::watch::Receiver<Option<PageNotice>> {
         self.notices.subscribe()
     }
@@ -141,8 +151,10 @@ impl Api {
         } else {
             return;
         };
+        // No listeners remain once the page has closed.
         let _ = self.notices.send(Some(notice));
     }
+    /// Read the first refusal without clearing it.
     pub fn account_refusal(&self) -> Option<AccountRefusal> {
         self.refusal.get().copied()
     }
@@ -152,6 +164,7 @@ impl Api {
             (403, Some("account_not_allowed")) => AccountRefusal::NotAllowed,
             _ => return,
         };
+        // The first refusal determines the page action.
         let _ = self.refusal.set(reason);
     }
     fn headers(&self, explicit: &[(String, String)]) -> Vec<(String, String)> {
@@ -264,6 +277,7 @@ impl Api {
 }
 
 /// Built by [crate::routes]. Query values and path segments are encoded separately.
+#[must_use = "send the request or await its response"]
 pub struct Request<T> {
     method: http::Method,
     path: String,
@@ -344,10 +358,12 @@ impl<T: DeserializeOwned> Request<T> {
             .push(("x-agentrq-page-account".into(), id.into()));
         self
     }
+    /// Append one query pair, preserving order and duplicate keys.
     pub fn query(mut self, key: &str, value: impl ToString) -> Self {
         self.query.push((key.to_owned(), value.to_string()));
         self
     }
+    /// Encode the request as JSON and defer any encoding error until send time.
     pub fn json(mut self, value: &impl Serialize) -> Self {
         let bytes = serde_json::to_vec(value);
         if self.path.ends_with("/respond")
@@ -375,19 +391,29 @@ impl<T: DeserializeOwned> Request<T> {
         }
         self.content_type(mime)
     }
+    /// Limit uploads and downloads in bytes, subject to the proxy response cap.
     pub fn limits(mut self, upload: u64, download: u64) -> Self {
         self.upload = upload;
         self.limits.max_bytes = download.min(protocol::MAX_PROXIED_BODY_BYTES);
         self
     }
+    /// Set both the response header deadline and the idle interval between chunks.
     pub fn timeout(mut self, wait: Duration) -> Self {
         self.timeout_ms = wait.as_millis() as u64;
         self.limits.idle_ms = self.timeout_ms;
         self
     }
+    /// Send the request and decode its body. See [Self::response] for metadata.
+    ///
+    /// # Errors
+    /// Propagates the same failures as [Self::response].
     pub async fn send(self, api: &Api) -> Result<T> {
         Ok(self.response(api).await?.body)
     }
+    /// Send once and replay at most once after session renewal.
+    ///
+    /// # Errors
+    /// Reports invalid requests, transfer failures, server errors and decoding failures.
     pub async fn response(mut self, api: &Api) -> Result<Response<T>> {
         if !self.valid || protocol::traverses(&self.path) {
             return Err(Error::Invalid("bad route segment"));

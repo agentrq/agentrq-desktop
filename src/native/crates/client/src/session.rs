@@ -23,6 +23,7 @@ impl ConfigFile for Config {
         vault::write_private(&self.0, s.as_bytes())
     }
 }
+/// Profile configuration and per-server sessions owned by the data worker.
 pub struct Profiles {
     root: PathBuf,
     locked: Option<String>,
@@ -49,15 +50,19 @@ impl Profiles {
     fn config(&self) -> ServerConfigStore<Config> {
         ServerConfigStore::new(Config(self.root.join(CONFIG_FILENAME)))
     }
+    /// Return the managed server override, if configured.
     pub fn locked_server(&self) -> Option<&str> {
         self.locked.as_deref()
     }
+    /// Load the saved profiles, falling back to the default configuration.
     pub fn list(&self) -> ServerConfig {
         self.config().load()
     }
+    /// Create a profile without a selected server.
     pub fn add(&mut self, label: &str) -> Result<ServerConfig> {
         Ok(self.config().add_profile(label)?)
     }
+    /// Select an existing profile. Unknown IDs leave the selection unchanged.
     pub fn activate(&mut self, id: &str) -> Result<ServerConfig> {
         Ok(self.config().activate_profile(id)?)
     }
@@ -98,9 +103,14 @@ impl Profiles {
         }
         Ok(next)
     }
+    /// Save a nonblank profile label.
     pub fn rename(&mut self, id: &str, label: &str) -> Result<ServerConfig> {
         Ok(self.config().rename_profile(id, label)?)
     }
+    /// Verify the server before saving it for the active profile.
+    ///
+    /// # Errors
+    /// Fails for managed connections, rejected servers or an unsuccessful save.
     pub async fn choose(&mut self, input: &str) -> Result<GetAuthConfigReply> {
         if self.locked.is_some() {
             return Err(Error::Invalid(CONNECTION_LOCKED_REASON));
@@ -113,6 +123,7 @@ impl Profiles {
         })?;
         Ok(config)
     }
+    /// Open or reuse the active profile’s session.
     pub fn active(&mut self) -> Result<Session> {
         self.session_for(&self.config().active())
     }
@@ -155,6 +166,7 @@ impl Profiles {
         self.sessions.insert(dir, session.clone());
         Ok(session)
     }
+    /// Read the active user and remember their identity for the profile switcher.
     pub async fn identify(&mut self) -> Result<AuthenticatedUser> {
         let session = self.active()?;
         let user = get_auth_user()
@@ -166,6 +178,7 @@ impl Profiles {
         Ok(user)
     }
 }
+/// Check for the expected sign-in configuration without saving the server.
 pub async fn probe(api: &Api) -> Result<GetAuthConfigReply> {
     let config = get_auth_config().send(api).await?;
     if config.root_login_enabled.is_none() && config.github_login_enabled.is_none() {
@@ -173,6 +186,7 @@ pub async fn probe(api: &Api) -> Result<GetAuthConfigReply> {
     }
     Ok(config)
 }
+/// A profile and its shared transport, cookie jar and pending sign-in.
 #[derive(Clone)]
 pub struct Session {
     pub id: String,
@@ -192,6 +206,7 @@ impl Session {
             attempt.cancel();
         }
     }
+    /// Whether the session started without a usable on-disk key.
     pub fn memory_only(&self) -> bool {
         self.memory_only
     }
@@ -206,6 +221,7 @@ impl Session {
         .await?;
         get_auth_user().send(&self.api).await
     }
+    /// Renew the session unless another request already renewed this generation.
     pub async fn refresh(&self) -> Result<()> {
         self.api.renew(self.api.generation().await).await
     }

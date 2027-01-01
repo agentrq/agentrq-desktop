@@ -500,8 +500,10 @@ fn filtered_pages_are_partial_and_keep_concurrent_changes() {
     ] {
         assert_eq!(page_filter(filter).1, value);
     }
-    let mut store = Store::default();
-    store.revision = 2;
+    let mut store = Store {
+        revision: 2,
+        ..Default::default()
+    };
     store.thread("a").task.title = Some("live".into());
     store.thread("b");
     store.merge_page(

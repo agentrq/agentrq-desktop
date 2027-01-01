@@ -12,6 +12,7 @@ use url::Url;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 impl Api {
+    /// Fetch a profile image, returning no image on rejection, timeout or transfer failure.
     pub async fn picture(&self, source: &str) -> Option<Vec<u8>> {
         tokio::time::timeout(Duration::from_secs(8), self.fetch_picture(source))
             .await

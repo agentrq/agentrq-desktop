@@ -20,6 +20,7 @@ use tokio::{
     time::{Instant, sleep, sleep_until, timeout},
 };
 
+/// One ordered server event, including its original JSON payload.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Event {
     #[serde(rename = "type")]
@@ -32,6 +33,7 @@ pub struct Event {
 }
 type Plan = routes::GetWorkspacesIdTasksTaskIdPlanReplyPlan;
 
+/// A task with indexed history and delivery state for one account.
 #[derive(Clone, Default)]
 pub struct Thread {
     /// Scalars only. Relations live in separate indexes, so updating one tool
@@ -184,6 +186,7 @@ impl Thread {
         }
     }
 }
+/// Connection state of the live event stream.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Status {
     #[default]
@@ -193,6 +196,7 @@ pub enum Status {
     Maintenance,
     Expired,
 }
+/// Outcome of the most recent task detail read in a frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DetailRead {
     Loaded,
@@ -200,6 +204,7 @@ pub enum DetailRead {
     Failed(String),
 }
 impl DetailRead {
+    /// Distinguish a missing task from a failed read.
     pub fn failure(error: &Error) -> Self {
         match error {
             Error::Http(404, _) => Self::Gone,
@@ -210,6 +215,7 @@ impl DetailRead {
 /// Per-filter rank for equal timestamps. Outside the current window a live
 /// task still sorts by its own timestamps.
 pub type PageOrder = HashMap<String, Arc<std::collections::HashMap<String, usize>>>;
+/// Immutable account state shared across readers and frames.
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub page_order: PageOrder,
@@ -224,6 +230,7 @@ pub struct Snapshot {
     pub tasks: HashMap<String, Arc<Thread>>,
     pub status: Status,
 }
+/// A snapshot and the events and errors accumulated since the preceding frame.
 pub struct Frame {
     pub state: Snapshot,
     /// Includes transient output and add-on events in arrival order.
@@ -231,6 +238,7 @@ pub struct Frame {
     pub errors: Vec<Error>,
 }
 type Sender = mpsc::UnboundedSender<Command>;
+/// Ordered frames delivered until the worker exits or this receiver is dropped.
 pub type Subscription = mpsc::UnboundedReceiver<Arc<Frame>>;
 enum Command {
     Subscribe(mpsc::UnboundedSender<Arc<Frame>>),
@@ -250,6 +258,7 @@ enum Command {
     Malformed(Error),
     Stop,
 }
+/// Handle to one account worker. Dropping it stops the stream.
 pub struct Live(Sender);
 impl Live {
     fn command(&self, command: Command) {
@@ -257,6 +266,10 @@ impl Live {
         let _ = self.0.send(command);
     }
 
+    /// Start a worker that reconciles the entire task list.
+    ///
+    /// # Errors
+    /// Returns the runtime or worker thread creation error.
     pub fn start(api: Api) -> std::io::Result<Self> {
         Self::launch(api, false)
     }
@@ -264,6 +277,7 @@ impl Live {
     pub fn paged(api: Api) -> std::io::Result<Self> {
         Self::launch(api, true)
     }
+    /// Request another page for a filter, starting at its current offset.
     pub fn page(&self, filter: String, offset: usize) {
         self.command(Command::Page(filter, offset));
     }
@@ -278,11 +292,13 @@ impl Live {
             .spawn(move || runtime.block_on(worker(api, sender, rx, paged)))?;
         Ok(Self(tx))
     }
+    /// Receive the next snapshot and each subsequent frame.
     pub fn subscribe(&self) -> Subscription {
         let (tx, rx) = mpsc::unbounded_channel();
         self.command(Command::Subscribe(tx));
         rx
     }
+    /// Fetch task history and its plan and keep them current until [Self::close_task].
     pub fn open_task(&self, workspace: &str, id: &str) {
         self.command(Command::Open(workspace.into(), id.into()));
     }
@@ -294,9 +310,11 @@ impl Live {
     pub fn set_queued(&self, id: &str, n: usize) {
         self.command(Command::Queue(id.into(), n));
     }
+    /// Request reconciliation, coalescing requests while a read is in flight.
     pub fn reload(&self) {
         self.command(Command::Resync);
     }
+    /// Clear the unread count for a task already in the snapshot.
     pub fn mark_read(&self, id: &str) {
         self.command(Command::Read(id.into()));
     }

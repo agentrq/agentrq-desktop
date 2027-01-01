@@ -20,9 +20,12 @@ use std::{
 };
 use url::Url;
 
+/// An owned cookie returned by the temporary guest.
 pub type Cookie = cookie_store::RawCookie<'static>;
+/// Maximum lifetime of a sign-in attempt.
 pub const TIME_LIMIT: Duration = Duration::from_secs(300);
 
+/// Navigation and cookie constraints for the temporary sign-in window.
 #[derive(Clone, Debug)]
 pub struct Start {
     pub url: Url,
@@ -79,13 +82,16 @@ pub fn start(server: &str) -> Result<Start> {
     })
 }
 
+/// Shared cancellation signal for one sign-in attempt.
 #[derive(Clone)]
 pub struct Cancel(tokio::sync::watch::Sender<bool>);
 impl Cancel {
+    /// Stop this attempt, including an in-flight verification.
     pub fn cancel(&self) {
         self.0.send_replace(true);
     }
 }
+/// One pending verification bound to its original profile.
 pub struct SignIn {
     pub request: Start,
     session: Session,
@@ -115,9 +121,11 @@ impl Session {
     }
 }
 impl SignIn {
+    /// Get a handle that can interrupt verification when the guest closes.
     pub fn cancellation(&self) -> Cancel {
         self.cancel.clone()
     }
+    /// Stop this attempt, including an in-flight verification.
     pub fn cancel(&self) {
         self.cancel.cancel()
     }
