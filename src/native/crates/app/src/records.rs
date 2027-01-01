@@ -42,6 +42,10 @@ pub fn summary(t: api::Task) -> Option<Task> {
                             Some("permission_request" | "elicitation_request")
                         )
                 }));
+    let created = t
+        .created_at
+        .as_deref()
+        .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok());
     Some(Task {
         permission: (!matches!(status.as_str(), "completed" | "rejected"))
             .then(|| {
@@ -56,12 +60,10 @@ pub fn summary(t: api::Task) -> Option<Task> {
             space: t.workspace_id?,
             id: t.id?,
         },
-        order: t.sort_order.filter(|v| *v != 0.).unwrap_or_else(|| {
-            t.created_at
-                .as_deref()
-                .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-                .map_or(0., |v| v.timestamp_millis() as f64 / 1000.)
-        }),
+        order: t
+            .sort_order
+            .filter(|v| *v != 0.)
+            .unwrap_or_else(|| created.map_or(0., |v| v.timestamp_millis() as f64 / 1000.)),
         proposal: status == "notstarted"
             && t.assignee.as_deref() == Some("human")
             && t.created_by.as_deref() == Some("agent"),
@@ -75,10 +77,8 @@ pub fn summary(t: api::Task) -> Option<Task> {
             .filter(|s| !s.is_empty())
             .or(t.body)
             .unwrap_or_else(|| "Untitled task".into()),
-        age: t
-            .created_at
-            .as_deref()
-            .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+        created,
+        age: created
             .map(|stamp| relative(chrono::Utc::now().timestamp() - stamp.timestamp()))
             .unwrap_or_default(),
         waiting_on: t.waiting_on.unwrap_or_default(),

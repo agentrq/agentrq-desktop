@@ -4,6 +4,7 @@
 
 //! V028 • Task lists. Keep the scroll handle alive across route changes.
 use super::*;
+use ui::tooltip::{Hint, Side};
 
 fn compact_input(input: &str) -> (String, bool) {
     let mut column = 0;
@@ -305,6 +306,15 @@ impl Desktop {
                     )
                     .role(Role::Tab)
                     .aria_selected(id == filter)
+                    .hint(
+                        if id == "kanban" {
+                            "Kanban board"
+                        } else {
+                            label(id)
+                        },
+                        Side::Bottom,
+                        p,
+                    )
                     .on_key_down(ui::rows::tab_arrows(index, VIEWS.len() - usize::from(team)))
                     .w(px(30.))
                     .rounded(px(4.))
@@ -587,7 +597,9 @@ impl Desktop {
                                     ui::typography::Style::Workspace.text(name.to_uppercase(), p)
                                 })
                                 .min_w_0()
-                                .truncate(),
+                                .truncate()
+                                .id("workspace-name")
+                                .tooltip(ui::tooltip::title(name.to_owned())),
                             )
                     };
                     let path = task.key.path(&format!("{}/tasks/{filter}", this.team())) + &suffix;
@@ -610,6 +622,8 @@ impl Desktop {
                         .child(
                             ui::typography::Style::Task
                                 .text(task.title.clone(), p)
+                                .id("full-title")
+                                .tooltip(ui::tooltip::title(task.title.clone()))
                                 .flex_1()
                                 .min_w_0()
                                 .truncate(),
@@ -642,29 +656,37 @@ impl Desktop {
                                     }),
                             )
                         })
-                        .child(if narrow {
-                            text(task.age.clone(), 11., 16., p.quiet)
-                                .flex_none()
-                                .font(ui::theme::tabular(500))
-                        } else {
-                            let age = if task.age.is_empty() {
-                                String::new()
+                        .child(
+                            (if narrow {
+                                text(task.age.clone(), 11., 16., p.quiet)
+                                    .flex_none()
+                                    .font(ui::theme::tabular(500))
                             } else {
-                                format!("{} AGO", task.age.to_uppercase())
-                            };
-                            row()
-                                .flex_none()
-                                .w(px(if team { 56. } else { 114. }))
-                                .justify_end()
-                                .font(ui::theme::tabular(500))
-                                .child(ui::rows::tracked(
-                                    &age,
-                                    10.,
-                                    0.45,
-                                    p.quiet,
-                                    FontWeight::MEDIUM,
+                                let age = if task.age.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("{} AGO", task.age.to_uppercase())
+                                };
+                                row()
+                                    .flex_none()
+                                    .w(px(if team { 56. } else { 114. }))
+                                    .justify_end()
+                                    .font(ui::theme::tabular(500))
+                                    .child(ui::rows::tracked(
+                                        &age,
+                                        10.,
+                                        0.45,
+                                        p.quiet,
+                                        FontWeight::MEDIUM,
+                                    ))
+                            })
+                            .id("exact-time")
+                            .when_some(task.created, |d, stamp| {
+                                d.tooltip(ui::tooltip::title(
+                                    stamp.with_timezone(&chrono::Local).to_rfc2822(),
                                 ))
-                        });
+                            }),
+                        );
                     let selected = task.key.clone();
                     let context = selected.clone();
                     let swipe = task.key.clone();

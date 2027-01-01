@@ -141,6 +141,7 @@ pub struct Task {
     pub owner_picture: String,
     pub owner_id: String,
     pub age: String,
+    pub created: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub pending: bool,
     pub human: bool,
     pub order: f64,

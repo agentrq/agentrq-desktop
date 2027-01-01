@@ -911,7 +911,12 @@ impl Desktop {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .child(icon(if c.human { PERSON } else { BOT }, 14., p.quiet).flex_none());
+            .child(
+                div()
+                    .id("assigned")
+                    .tooltip(ui::tooltip::title(if c.human { "Human" } else { "Agent" }))
+                    .child(icon(if c.human { PERSON } else { BOT }, 14., p.quiet).flex_none()),
+            );
         let mut identity = row().min_w(px(6.)).flex_1().overflow_hidden().gap(px(6.));
         if scope.workspace.is_empty() || k.space != scope.workspace {
             let name = space.map_or(k.space.clone(), |s| {
@@ -927,14 +932,22 @@ impl Desktop {
             });
             identity = identity
                 .child(if !scope.team.is_empty() {
-                    div().flex_none().child(ui::rows::avatar(
-                        &t.owner,
-                        p,
-                        14.,
-                        self.connection.picture(&self.profile, &t.owner_picture),
-                    ))
+                    div()
+                        .id("owner")
+                        .tooltip(ui::tooltip::title(t.owner.clone()))
+                        .flex_none()
+                        .child(ui::rows::avatar(
+                            &t.owner,
+                            p,
+                            14.,
+                            self.connection.picture(&self.profile, &t.owner_picture),
+                        ))
                 } else if !scope.workspace.is_empty() {
-                    div().flex_none().child(icon(icons::FORK, 12., p.quiet))
+                    div()
+                        .id("fork-name")
+                        .tooltip(ui::tooltip::title(format!("In the fork {name}")))
+                        .flex_none()
+                        .child(icon(icons::FORK, 12., p.quiet))
                 } else {
                     let color = match (space.is_some_and(|s| s.connected), self.dark) {
                         (true, true) => 0x05df72,
@@ -942,9 +955,26 @@ impl Desktop {
                         (false, true) => 0x52525c,
                         (false, false) => p.rail,
                     };
-                    div().size(px(6.)).flex_none().rounded_full().bg(rgb(color))
+                    div()
+                        .id("connection")
+                        .tooltip(ui::tooltip::title(if space.is_some_and(|s| s.connected) {
+                            "Agent Online"
+                        } else {
+                            "Agent Offline"
+                        }))
+                        .size(px(6.))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(rgb(color))
                 })
-                .child(text(name, 10., 15., p.quiet).min_w_0().flex_1().truncate());
+                .child(
+                    text(name.clone(), 10., 15., p.quiet)
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .id("workspace")
+                        .tooltip(ui::tooltip::title(name)),
+                );
         }
         top = top.child(identity);
         let surface = if self.dark { p.hover } else { 0xf3f4f6 };
@@ -983,6 +1013,7 @@ impl Desktop {
                         t.spin(key.clone(), title.clone(), p, cx)
                     },
                 )
+                .tooltip(ui::tooltip::title("Spin up in a fork"))
                 // The hover action must not take space from the clock or agent dot.
                 .absolute()
                 .left_0()
@@ -1125,7 +1156,11 @@ impl Desktop {
                             12.,
                             p.quiet,
                         ))
-                        .child(text(duration(worked), 10., 12., p.quiet))
+                        .child(
+                            text(duration(worked), 10., 12., p.quiet)
+                                .id("worked")
+                                .tooltip(ui::tooltip::title("Time worked")),
+                        )
                     })
                     .child(fill())
                     .when(active, |d| {

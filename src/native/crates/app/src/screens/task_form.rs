@@ -6,6 +6,7 @@
 use super::*;
 use chrono::{Local, TimeZone, Timelike};
 use ui::forms::{Schedule, ScheduleInput};
+use ui::tooltip::{Hint, Side};
 pub(super) const CHOICE: [(&str, &str); 4] = [
     ("Agent", "chosenAgent"),
     ("Model", "chosenModel"),
@@ -914,7 +915,7 @@ pub(super) fn render(
         .flex_shrink(1.);
     if !editing {
         toolbar = toolbar.child(
-            button("attach", "Attach files", p, cx, attach)
+            button("attach", "Attach files", p, cx, attach).tooltip(ui::tooltip::title("Attach files"))
                 .h(px(28.))
                 .w(px(if compact { 24. } else { 28. }))
                 .justify_center()
@@ -943,6 +944,15 @@ pub(super) fn render(
                 t.work
                     .set("assignee", if agent { "human" } else { "agent" })
             })
+            .hint(
+                if agent {
+                    "For the agent: switch to human"
+                } else {
+                    "For a human: switch to agent"
+                },
+                Side::Top,
+                p,
+            )
             .size(px(27.))
             .bg(rgb(p.line))
             .justify_center()
@@ -1021,6 +1031,30 @@ pub(super) fn render(
             || opt == "Schedule" && matches!(t.work.get("schedule-mode"), "custom" | "picker");
         let color = if active { p.stage } else { p.quiet };
         let space = target.clone();
+        let tip = match opt {
+            "YOLO" => Some(
+                if on {
+                    "YOLO Active: Agent will execute all commands without approval"
+                } else {
+                    "YOLO Mode: Skip approval for sensitive commands"
+                }
+                .to_owned(),
+            ),
+            "Schedule" => Some(
+                if active {
+                    t.work.or("cron", "Schedule Active")
+                } else {
+                    "Set Schedule"
+                }
+                .to_owned(),
+            ),
+            "Wait for" => Some(match t.work.get("blockers").split_whitespace().count() {
+                0 => "Wait for other tasks".into(),
+                1 => "Waits for 1 task".into(),
+                n => format!("Waits for {n} tasks"),
+            }),
+            _ => None,
+        };
         let mut item = button(opt, opt, p, cx, move |t, _, cx| {
             if opt == "YOLO" {
                 t.work.set(opt, (!on).to_string())
@@ -1039,6 +1073,7 @@ pub(super) fn render(
                 t.work.set("option", if on { "" } else { opt })
             }
         })
+        .when_some(tip, |d, tip| d.hint(tip, Side::Top, p))
         .h(px(28.))
         .min_w(px(28.))
         .gap(px(5.))
@@ -1201,7 +1236,7 @@ pub(super) fn render(
                         t.work.form_size.width=None;
                         t.work.form_size.height=None;
                         cx.notify();
-                    }).size(px(22.)).justify_center()
+                    }).hint(if expanded {"Restore editor size"}else{"Expand editor"},Side::Top,p).size(px(22.)).justify_center()
                     .child(icon(
                         r#"<path stroke-width="2" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15"/>"#,
                         14.,

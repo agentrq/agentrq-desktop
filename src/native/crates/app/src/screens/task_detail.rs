@@ -493,6 +493,7 @@ impl Desktop {
             .gap(px(6.))
             .child(
                 button("back", "Back", p, cx, |t, _, _| t.back(false))
+                    .tooltip(ui::tooltip::title("Back to tasks"))
                     .w(px(20.))
                     .child(icon(BACK, 18., p.quiet)),
             )
@@ -577,6 +578,7 @@ impl Desktop {
                     button("task-expand", "Open full task", p, cx, move |t, _, _| {
                         t.visit(page.clone())
                     })
+                    .hint("Open full task", Side::Bottom, p)
                     .w(px(if narrow { 26. } else { 29. }))
                     .h(px(29.))
                     .flex_none()
@@ -628,6 +630,7 @@ impl Desktop {
                         d.cursor_pointer()
                             .role(Role::Button)
                             .aria_label("Change Task Status")
+                            .hint("Change Task Status", Side::Bottom, p)
                             .aria_value(status.to_owned())
                             .focus_visible(ui::rows::focus_ring)
                             .focusable()
@@ -1118,7 +1121,16 @@ impl Desktop {
                         ))
                     })
                     .when(!m.mine, |d| d.child(icon(ui::icons::AGENT, 12., p.quiet)))
-                    .child(text(label, 9., 14., p.quiet).font_weight(FontWeight::SEMIBOLD))
+                    .child(
+                        text(label, 9., 14., p.quiet)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .id(("sent", i))
+                            .when_some(m.created, |d, at| {
+                                d.tooltip(ui::tooltip::title(
+                                    at.with_timezone(&chrono::Local).to_rfc2822(),
+                                ))
+                            }),
+                    )
                     .when_some(
                         thread.chat.worked.get(&i).filter(|_| !narrow),
                         |d, seconds| {
@@ -1328,7 +1340,7 @@ impl Desktop {
                                     if let Some(thread)=t.threads.get_mut(&reaction_key){thread.chat.reaction_for=Some(reaction_id.clone());}
                                     t.popup = Some(Popup::React)
                                 })
-                                .child(icon(SMILE,10.,p.quiet)),
+                                .tooltip(ui::tooltip::title("React")).child(icon(SMILE,10.,p.quiet)),
                             )
                         },
                     )
@@ -1353,7 +1365,7 @@ impl Desktop {
                                     }
                                 },
                             )
-                            .child(icon(r#"<g stroke="none" fill="black"><path d="M4.583 17.321C3.553 16.227 3 15 3 13.011c0-3.5 2.457-6.637 6.03-8.188l.893 1.378c-3.335 1.804-3.987 4.145-4.247 5.621.537-.278 1.24-.375 1.929-.311 1.804.167 3.226 1.648 3.226 3.489a3.5 3.5 0 01-3.5 3.5c-1.073 0-2.099-.49-2.748-1.179zm10 0C13.553 16.227 13 15 13 13.011c0-3.5 2.457-6.637 6.03-8.188l.893 1.378c-3.335 1.804-3.987 4.145-4.247 5.621.537-.278 1.24-.375 1.929-.311 1.804.167 3.226 1.648 3.226 3.489a3.5 3.5 0 01-3.5 3.5c-1.073 0-2.099-.49-2.748-1.179z"/></g>"#,12.,p.quiet)),
+                            .tooltip(ui::tooltip::title("Quote in reply")).child(icon(r#"<g stroke="none" fill="black"><path d="M4.583 17.321C3.553 16.227 3 15 3 13.011c0-3.5 2.457-6.637 6.03-8.188l.893 1.378c-3.335 1.804-3.987 4.145-4.247 5.621.537-.278 1.24-.375 1.929-.311 1.804.167 3.226 1.648 3.226 3.489a3.5 3.5 0 01-3.5 3.5c-1.073 0-2.099-.49-2.748-1.179zm10 0C13.553 16.227 13 15 13 13.011c0-3.5 2.457-6.637 6.03-8.188l.893 1.378c-3.335 1.804-3.987 4.145-4.247 5.621.537-.278 1.24-.375 1.929-.311 1.804.167 3.226 1.648 3.226 3.489a3.5 3.5 0 01-3.5 3.5c-1.073 0-2.099-.49-2.748-1.179z"/></g>"#,12.,p.quiet)),
                         )
                         .child(
                             button(
@@ -1368,7 +1380,7 @@ impl Desktop {
                                     ))
                                 },
                             )
-                            .child(icon(ui::icons::FORK,12.,p.quiet)),
+                            .tooltip(ui::tooltip::title("Fork into a new task from here")).child(icon(ui::icons::FORK,12.,p.quiet)),
                         )
                     }),
             );
@@ -1949,6 +1961,7 @@ impl Desktop {
         let chip = if self.dark { 0x323236 } else { 0xf3f4f6 };
         let ink = if yolo { 0xffffff } else { p.muted };
         let attach = button("attach", "Attach files", p, cx, |t, _, cx| t.attach(cx))
+            .tooltip(ui::tooltip::title("Attach files"))
             .size(px(24.))
             .justify_center()
             .child(icon(CLIP, 14., p.quiet));
@@ -1960,6 +1973,7 @@ impl Desktop {
         let emoji = button("emoji", "Emoji", p, cx, |t, _, _| {
             t.popup = Some(Popup::Emoji)
         })
+        .hint("Emoji", Side::Top, p)
         .size(px(24.))
         .justify_center()
         .child(icon(smile, 14., p.quiet));
@@ -1977,7 +1991,7 @@ impl Desktop {
                 t.dispatch(Command::Yolo(key.clone(), !yolo))
             }
         })
-        .tooltip(ui::tooltip::title(hint))
+        .hint(hint, Side::Top, p)
         .h(px(24.))
         .rounded(px(4.))
         .px(px(8.))
@@ -2323,7 +2337,7 @@ impl Desktop {
                                 cx.notify()
                             },
                         )
-                        .child(text("Stop", 12., 18., p.button)),
+                        .hint("Stop the agent working on this task",Side::Top,p).child(text("Stop", 12., 18., p.button)),
                     ),
             );
         }
@@ -2438,6 +2452,12 @@ impl Desktop {
                                 t.drain_reply(&k);
                             },
                         )
+                        .when(matches!(label, "Delete" | "Edit"), |d| {
+                            d.hint(label, Side::Top, p)
+                        })
+                        .when(label == "Send Now", |d| {
+                            d.tooltip(ui::tooltip::title("Stop the agent and send this next"))
+                        })
                         .child(text(label, 12., 18., p.button)),
                     );
                 }
