@@ -60,6 +60,8 @@ pub(crate) use workspace_settings::{
 pub(super) struct Pages {
     terminals: [terminal_text::TerminalText; 2],
     reader: skills::Reader,
+    skill_poll: Option<u64>,
+    skill_columns: usize,
     pub(super) gift: Option<skills::Gift>,
     launch_panel: Option<Entity<crate::agent_picker::Picker>>,
     machine_read: Rc<()>,
@@ -387,6 +389,7 @@ impl Desktop {
         height: f32,
         cx: &mut Cx,
     ) -> Div {
+        self.work.skill_columns = skills::columns(width);
         self.work.stack = width < 1024.;
         self.work.compact = width < 640.;
         let small = width < 768.;

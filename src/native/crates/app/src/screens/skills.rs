@@ -218,22 +218,26 @@ fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
             cx,
         );
     });
+    let confirming = t.work.get("confirm") == "delete-skill";
     let mut body = column()
         .gap(px(8.))
         .child(
             row()
+                .when(confirming, |d| d.flex_col())
                 .items_start()
                 .gap(px(8.))
                 .child(
                     text(s.name.clone(), 16., 24., p.ink)
                         .font_weight(FontWeight::BOLD)
                         .font_family(ui::fonts::system_mono())
-                        .flex_1(),
+                        .min_w_0()
+                        .truncate()
+                        .when(!confirming, |d| d.flex_1()),
                 )
                 .when(skill["locallyModified"] == true, |d| {
                     d.child(caption("Modified locally", p))
                 })
-                .child(delete),
+                .child(delete.min_w_0().when(confirming, |d| d.w_full())),
         )
         .when(!string(skill, "description").is_empty(), |d| {
             d.child(text(
@@ -1037,6 +1041,26 @@ fn import_body(
     }
     Some(body)
 }
+fn import_workspace<'a>(board: &'a Board, id: &'a str) -> &'a str {
+    board
+        .space(id)
+        .map(|w| w.parent.as_str())
+        .filter(|p| !p.is_empty())
+        .unwrap_or(id)
+}
+
+#[test]
+fn imports_follow_the_parent_for_forks() {
+    let mut board = Board::default();
+    board.spaces.push(Space {
+        id: "fork".into(),
+        parent: "root".into(),
+        ..Default::default()
+    });
+    assert_eq!(import_workspace(&board, "fork"), "root");
+    assert_eq!(import_workspace(&board, "other"), "other");
+}
+
 fn overwrite_label(scope: &Scope) -> &'static str {
     if scope.team.is_empty() {
         "Overwrite skills you already have"
@@ -1065,7 +1089,11 @@ fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<(&[String], bool)>,
         return;
     }
     let Some(body) = import_body(
-        if personal { &s.ws } else { "" },
+        if personal {
+            import_workspace(&t.board, &s.ws)
+        } else {
+            ""
+        },
         &url,
         chosen,
         t.work.enabled(overwrite_label(s), false),
@@ -1608,6 +1636,72 @@ fn team_skill_destinations_use_ids_and_skip_incomplete_rows() {
     assert_eq!(choices[1].name, "API · Lab");
 }
 
+pub(super) fn columns(width: f32) -> usize {
+    if width >= 1280. {
+        3
+    } else if width >= 640. {
+        2
+    } else {
+        1
+    }
+}
+
+#[test]
+fn skill_grid_breakpoints() {
+    assert_eq!(
+        [420., 639., 640., 1279., 1280.].map(columns),
+        [1, 1, 2, 2, 3]
+    );
+}
+
+// Personal skill switches do not emit a workspace.updated event. Refresh just
+// the visible list, retaining the repository field and any import selection.
+fn watch_skills(t: &mut Desktop, id: String, cx: &mut Cx) {
+    let revision = t.work.revision;
+    if t.demo || t.work.skill_poll == Some(revision) {
+        return;
+    }
+    t.work.skill_poll = Some(revision);
+    let session = t.work.session.clone();
+    let route = t.path.clone();
+    cx.spawn(async move |this, cx| {
+        cx.background_executor()
+            .timer(std::time::Duration::from_secs(5))
+            .await;
+        let current = move |t: &Desktop| {
+            t.path == route && t.work.revision == revision && Rc::ptr_eq(&session, &t.work.session)
+        };
+        let _ = this.update(cx, |t, cx| {
+            if !current(t) {
+                return;
+            }
+            if t.work.saving || t.connection.offline {
+                t.work.skill_poll = None;
+                cx.notify();
+                return;
+            }
+            boards::run(
+                t.profile.clone(),
+                cx,
+                move |api| async move { r::get_workspaces_id_skills(&id).send(&api).await },
+                move |t, reply, _| {
+                    if !current(t) {
+                        return;
+                    }
+                    t.work.skill_poll = None;
+                    if !t.work.saving
+                        && let Some(data) = &mut t.work.data
+                        && let Ok(reply) = reply
+                    {
+                        data["skills"] = json!(reply.skills);
+                    }
+                },
+            );
+        });
+    })
+    .detach();
+}
+
 fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     let scope = s.clone();
     let Some(data) = t.load(demo(&s), move |api| read(api, scope), cx) else {
@@ -1694,43 +1788,27 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 )
             }))
     }
+    if s.team.is_empty() {
+        watch_skills(t, s.ws.clone(), cx);
+    }
     let mut rows = list(&data, "skills").iter().collect::<Vec<_>>();
     rows.sort_by_key(|skill| string(skill, "name"));
     let mut any = false;
-    for skill in rows {
+    let columns = t.work.skill_columns.max(1);
+    let mut grid = column().gap(px(if t.work.compact { 0. } else { 8. }));
+    let mut line = row().items_stretch().gap(px(8.));
+    let count = rows.len();
+    for (i, skill) in rows.into_iter().enumerate() {
         let name = string(skill, "name");
         let description = string(skill, "description");
         any = true;
         let dest = s.route(name, "");
-        let mut tools = actions().child(
-            button(
-                format!("skill-{name}"),
-                name.to_owned(),
-                p,
-                cx,
-                move |t, _, _| t.visit(dest.clone()),
-            )
-            .flex_1()
-            .min_w_0()
-            .child(
-                text(name.to_owned(), 12., 24., p.ink)
-                    .font_weight(FontWeight::BOLD)
-                    .font_family(ui::fonts::system_mono())
-                    .truncate(),
-            ),
-        );
+        let mut tools = actions().gap(px(8.));
+        let mut off = false;
         if s.team.is_empty() {
             let enabled = skill["workspaceEnabled"] == true;
+            off = !enabled || skill["enabled"] == false;
             let (ws, n) = (s.ws.clone(), name.to_string());
-            if skill["enabled"] == false {
-                tools = tools.child(
-                    hint("Off for all workspaces", p)
-                        .id(format!("off-{name}"))
-                        .tooltip(ui::tooltip::title(
-                            "Turned off for the whole account, so no agent sees it",
-                        )),
-                );
-            }
             let title = if enabled {
                 "On: this workspace's agents can find and load it"
             } else {
@@ -1778,31 +1856,95 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 }));
             }
         }
-        d = d.child(
-            card(p)
-                .id(name.to_string())
-                .p(px(16.))
-                .gap(px(8.))
-                .child(tools)
-                .when(s.team.is_empty(), |d| {
-                    d.child(hint(
-                        format!(
-                            "{} · {}",
-                            size_label(&skill["totalBytes"]),
-                            if skill["locallyModified"] == true {
-                                "Modified".to_owned()
-                            } else {
-                                source_label(skill)
-                            }
-                        ),
-                        p,
-                    ))
-                })
-                .child(hint(description.to_owned(), p).when(
-                    skill["enabled"] == false || skill["workspaceEnabled"] == false,
-                    |d| d.opacity(0.55),
-                )),
+        let subtitle = if skill["enabled"] == false {
+            "Off for all workspaces".into()
+        } else if skill["locallyModified"] == true {
+            "Modified".into()
+        } else {
+            source_label(skill)
+        };
+        let meta = format!("{} · {subtitle}", size_label(&skill["totalBytes"]));
+        let pad = if t.work.compact { 0. } else { 12. };
+        let actions_width = if s.team.is_empty() {
+            if list(&data["team"], "teamWorkspaces").is_empty() {
+                48.
+            } else {
+                126.
+            }
+        } else {
+            0.
+        };
+        let entry = button(
+            format!("skill-{name}"),
+            name.to_owned(),
+            p,
+            cx,
+            move |t, _, _| t.visit(dest.clone()),
         )
+        .flex_col()
+        .items_start()
+        .w_full()
+        .min_w_0()
+        .gap(px(6.))
+        .py(px(12.))
+        .px(px(pad))
+        .rounded(px(4.))
+        .when(!t.work.compact, |d| {
+            d.border_1()
+                .border_color(rgb(if t.dark { 0x27272a } else { 0xf3f4f6 }))
+                .bg(if t.dark {
+                    rgba(0x27272a80)
+                } else {
+                    rgb(0xf9fafb)
+                })
+        })
+        .child(
+            text(name.to_owned(), 12., 24., if off { p.muted } else { p.ink })
+                .font_family(ui::fonts::system_mono())
+                .font_weight(FontWeight::BOLD)
+                .w_full()
+                .pr(px(actions_width))
+                .truncate(),
+        )
+        .child(
+            text(
+                description.to_owned(),
+                11.,
+                15.,
+                if off { p.muted } else { p.quiet },
+            )
+            .h(px(30.))
+            .w_full()
+            .whitespace_normal()
+            .overflow_hidden(),
+        )
+        .child(
+            text(meta.clone(), 10., 15., p.muted)
+                .w_full()
+                .truncate()
+                .id(format!("meta-{name}"))
+                .tooltip(ui::tooltip::title(meta)),
+        );
+        line = line.child(
+            column()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .child(entry)
+                .when(s.team.is_empty(), |d| {
+                    d.child(tools.absolute().top(px(10.)).right(px(pad)))
+                }),
+        );
+        if (i + 1) % columns == 0 || i + 1 == count {
+            for _ in (i % columns + 1)..columns {
+                line = line.child(div().flex_1().min_w_0());
+            }
+            grid = grid.child(line);
+            line = row().items_stretch().gap(px(8.));
+        }
+    }
+    if any {
+        d = d.child(grid);
     }
     let shared = list(&data["team"], "skills");
     if !list(&data["team"], "teamWorkspaces").is_empty() {

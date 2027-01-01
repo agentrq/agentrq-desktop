@@ -128,8 +128,9 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
             retry("Could not load this workspace's memories.", p, cx)
         };
     };
-    let mut body=column().gap(px(8.)).child(caps("Workspace Memory",p.muted).font_weight(FontWeight::BOLD))
-        .child(hint("What agents working here have written down for the next one. They read MEMORY.md first, which indexes the rest. Every agent in this workspace shares them.",p));
+    let mut body=column().ml(px(4.)).gap(px(12.)).child(column().gap(px(4.))
+        .child(ui::rows::tracked("WORKSPACE MEMORY",10.,1.,p.muted,FontWeight::BOLD))
+        .child(hint("What agents working here have written down for the next one. They read MEMORY.md first, which indexes the rest. Every agent in this workspace shares them.",p).font_weight(FontWeight::MEDIUM)).mb(px(12.)));
     if !list(&data, "peers").is_empty() {
         let peers = list(&data, "peers");
         let mut sources = actions()
@@ -309,7 +310,7 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
         let desktop = cx.weak_entity();
         let ws = ws.to_string();
         let source = src.clone();
-        let view = content::View::new(
+        let mut view = content::View::new(
             p,
             Rc::new(move |action, _, cx| {
                 if let content::Action::Link(path) = action {
@@ -325,6 +326,7 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
             }),
             cx,
         );
+        view.conversation = true;
         doc.view(&view)
     };
     body = body.when(!no_index, |d| d.child(tools)).child(display);
