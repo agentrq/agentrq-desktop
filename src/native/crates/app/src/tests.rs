@@ -953,6 +953,9 @@ fn panel_tracks_card_edges(cx: &mut TestAppContext) {
                 let board = view.debug_bounds("content-card").unwrap();
                 let browser = view.debug_bounds("guest-card").unwrap();
                 assert_eq!(edges(chat), content);
+                let composer = view.debug_bounds("task-composer").unwrap();
+                assert_eq!(composer.bottom(), chat.bottom() - px(25.));
+                assert_eq!(composer.left(), chat.left() + px(21.));
                 assert_eq!(chat.size.width, px(464.));
                 assert_eq!(board.size.width, px(464.));
                 assert_eq!(board.left(), chat.right() + px(16.));

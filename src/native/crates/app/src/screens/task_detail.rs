@@ -49,7 +49,8 @@ impl TaskLayout {
         self.inset + if self.narrow { 6. } else { 16. }
     }
     fn composer_bottom(self) -> f32 {
-        let page = if self.split { 0. } else { 16. + self.inset };
+        // The split chat wrapper already contributes 8 of the 16 desktop pixels.
+        let page = if self.split { 8. } else { 16. + self.inset };
         page + if self.small {
             8.
         } else if self.narrow {
@@ -64,6 +65,13 @@ impl TaskLayout {
 }
 #[test]
 fn card_and_window_breakpoints_are_independent() {
+    assert_eq!(
+        TaskLayout::new(1680., 446., true).composer_bottom() + 8.,
+        24.
+    );
+    assert_eq!(TaskLayout::new(1280., 640., false).composer_bottom(), 32.);
+    assert_eq!(TaskLayout::new(1280., 768., false).composer_bottom(), 16.);
+    assert_eq!(TaskLayout::new(420., 420., false).composer_bottom(), 32.);
     for (window, pane, header, messages) in [
         (1280., 462., 6., 4.),
         (1280., 639., 6., 4.),
