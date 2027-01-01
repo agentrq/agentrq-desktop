@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { test, expect, vi } from 'vitest'
+import { afterAll, beforeAll, describe, test, expect, vi } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -145,29 +145,42 @@ test('desktop and Teams-first registration expose the same WebMCP tool schemas',
   }
 })
 
-test('the UI build emits the pinned icons and names a missing path', async () => {
-  const { TOOLBAR_ICONS } = await import('../agentrq/frontend/src/utils/toolbarIcons.js')
-  const { MACHINE_ICON, WORKSPACE_ICON, WAITING_ICON } = await import('../agentrq/frontend/src/utils/icons.js')
+describe('crates/ui/build.rs', () => {
   const ui = resolvePath(import.meta.dirname, 'crates/ui')
-  const pin = resolvePath(import.meta.dirname, '../agentrq/frontend/src')
-  const toolbar = 'utils/toolbarIcons.js'
-  const shared = 'utils/icons.js'
-  const settings = 'views/WorkspaceSettingsView.vue'
-  const tabs = readFileSync(resolvePath(pin, settings), 'utf8')
-  const slack = tabs.match(/id: 'slack'.*?<path d="([^"]+)"/)?.[1]
-  const expected = { ...TOOLBAR_ICONS, MACHINE_ICON, WORKSPACE_ICON, WAITING_ICON, slack }
+  let temp, build
 
-  // The sidebar still draws the same bars with a thinner stroke.
-  const sidebar = readFileSync(resolvePath(ui, '../app/src/sidebar.rs'), 'utf8')
-  expect(sidebar).toContain('d="' + TOOLBAR_ICONS.analytics + '"')
+  // A cold compiler on a hosted runner can use up the entire icon test budget.
+  // Time it separately, with a process timeout since rustc runs synchronously.
+  beforeAll(() => {
+    temp = mkdtempSync(resolvePath(tmpdir(), 'native-icons-'))
+    build = resolvePath(temp, process.platform === 'win32' ? 'icons.exe' : 'icons')
+    const start = performance.now()
+    execFileSync('rustc', ['--edition=2024', 'build.rs', '-o', build], { cwd: ui, timeout: 60_000 })
+    if (process.env.CI) process.stdout.write(`Compiled UI icon generator in ${Math.round(performance.now() - start)} ms\n`)
+  }, 90_000)
 
-  const temp = mkdtempSync(resolvePath(tmpdir(), 'native-icons-'))
-  try {
-    const build = resolvePath(temp, process.platform === 'win32' ? 'icons.exe' : 'icons')
+  afterAll(() => {
+    if (temp) rmSync(temp, { recursive: true, force: true })
+  })
+
+  test('the UI build emits the pinned icons and names a missing path', async () => {
+    const { TOOLBAR_ICONS } = await import('../agentrq/frontend/src/utils/toolbarIcons.js')
+    const { MACHINE_ICON, WORKSPACE_ICON, WAITING_ICON } = await import('../agentrq/frontend/src/utils/icons.js')
+    const pin = resolvePath(import.meta.dirname, '../agentrq/frontend/src')
+    const toolbar = 'utils/toolbarIcons.js'
+    const shared = 'utils/icons.js'
+    const settings = 'views/WorkspaceSettingsView.vue'
+    const tabs = readFileSync(resolvePath(pin, settings), 'utf8')
+    const slack = tabs.match(/id: 'slack'.*?<path d="([^"]+)"/)?.[1]
+    const expected = { ...TOOLBAR_ICONS, MACHINE_ICON, WORKSPACE_ICON, WAITING_ICON, slack }
+
+    // The sidebar still draws the same bars with a thinner stroke.
+    const sidebar = readFileSync(resolvePath(ui, '../app/src/sidebar.rs'), 'utf8')
+    expect(sidebar).toContain('d="' + TOOLBAR_ICONS.analytics + '"')
+
     const out = resolvePath(temp, 'out')
     const env = { ...process.env, OUT_DIR: out }
     mkdirSync(out)
-    execFileSync('rustc', ['--edition=2024', 'build.rs', '-o', build], { cwd: ui })
     execFileSync(build, [], { cwd: ui, env })
     expect(readdirSync(out).sort()).toEqual(Object.keys(expected).sort())
     for (const [name, path] of Object.entries(expected)) {
@@ -202,7 +215,5 @@ test('the UI build emits the pinned icons and names a missing path', async () =>
     const invalid = spawnSync(build, [], { cwd, env, encoding: 'utf8' })
     expect(invalid.status).not.toBe(0)
     expect(invalid.stderr).toContain('invalid SVG path analytics')
-  } finally {
-    rmSync(temp, { recursive: true, force: true })
-  }
-}, 30_000)
+  }, 30_000)
+})
