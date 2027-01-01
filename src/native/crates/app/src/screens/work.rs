@@ -66,6 +66,7 @@ pub(super) struct Pages {
     values: HashMap<(String, String), String>,
     data: Option<Value>,
     loading: bool,
+    retry_seconds: u64,
     saving: bool,
     error: String,
     revision: u64,
@@ -176,6 +177,7 @@ impl Pages {
         self.set("hover-period", "");
         self.revision += 1;
         self.loading = false;
+        self.retry_seconds = 0;
         self.error.clear();
         self.data = None;
     }
@@ -384,6 +386,16 @@ impl Desktop {
         }
         self.work.data.clone()
     }
+    fn workspace_pending(&self, label: &'static str, p: Palette) -> Div {
+        if self.work.retry_seconds > 0 {
+            return hint("The server is not available right now. Trying again…", p).p(px(24.));
+        }
+        if self.work.loading {
+            hint(label, p)
+        } else {
+            self.pending(p)
+        }
+    }
     fn pending(&self, p: Palette) -> Div {
         hint(
             if self.work.loading {
@@ -448,7 +460,10 @@ impl Desktop {
                 }
                 if write
                     && let Ok(data) = &result
+                    && query(&route, "tab") == "danger"
                     && let Some(old) = data["clearWorkspace"].as_str()
+                    && !old.is_empty()
+                    && old == segment(&route, "workspaces")
                 {
                     t.dispatch(Command::Device(json!({"clearWorkspace":old})));
                 }
@@ -461,6 +476,31 @@ impl Desktop {
                     return;
                 }
                 if !write {
+                    if let Err(error) = &result
+                        && retry_workspace_read(&route, error)
+                    {
+                        t.work.retry_seconds = next_retry(t.work.retry_seconds);
+                        let half = t.work.retry_seconds * 500;
+                        let delay = half + getrandom::u64().unwrap_or(half) % (half + 1);
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(delay))
+                                .await;
+                            let _ = this.update(cx, |t, cx| {
+                                if revision == t.work.revision
+                                    && route == t.path
+                                    && Rc::ptr_eq(&session, &t.work.session)
+                                {
+                                    t.work.loading = false;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                        cx.notify();
+                        return;
+                    }
+                    t.work.retry_seconds = 0;
                     t.work.loading = false
                 }
                 match result {
@@ -507,6 +547,49 @@ impl Desktop {
             Err(_) => {}
         }
     }
+}
+fn next_retry(delay: u64) -> u64 {
+    delay.saturating_mul(2).clamp(1, 30)
+}
+fn retry_workspace_read(route: &str, error: &client::api::Error) -> bool {
+    use client::api::Error;
+    let page = matches!(router::resolve(route).main, "V032" | "V034")
+        && !base(route).contains("/settings/skills/")
+        && !matches!(query(route, "tab"), "skills" | "memories");
+    page && matches!(
+        error,
+        Error::Timeout
+            | Error::Maintenance(_)
+            | Error::Network(_)
+            | Error::Http(429 | 501..=599, _)
+    )
+}
+#[test]
+fn workspace_read_outages_back_off_without_retrying_refusals() {
+    use client::api::Error;
+    for page in ["/workspaces/w", "/workspaces/w/settings?tab=general"] {
+        for status in [429, 501, 502, 503] {
+            assert!(retry_workspace_read(
+                page,
+                &Error::Http(status, Value::Null)
+            ))
+        }
+        for status in [403, 404, 409, 500] {
+            assert!(!retry_workspace_read(
+                page,
+                &Error::Http(status, Value::Null)
+            ))
+        }
+        assert!(retry_workspace_read(page, &Error::Timeout));
+    }
+    for page in [
+        "/workspaces/w/settings?tab=memories",
+        "/workspaces/w/settings/skills/review",
+        "/tasks/new",
+    ] {
+        assert!(!retry_workspace_read(page, &Error::Timeout))
+    }
+    assert_eq!([0, 1, 2, 16, 30].map(next_retry), [1, 2, 4, 30, 30]);
 }
 fn failure(e: client::api::Error) -> String {
     match e {

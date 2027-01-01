@@ -352,11 +352,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     let (i, s, f) = (id.clone(), team.clone(), filter.clone());
     let demo = json!({"machines":[{"id":"m0","name":"Observatory","online":true}]});
     let Some(data) = t.load(demo, move |api| read(api, i, s, f, limit), cx) else {
-        return if t.work.loading {
-            hint("Loading workspace context…", p)
-        } else {
-            t.pending(p)
-        };
+        return t.workspace_pending("Loading workspace context…", p);
     };
     let ws = &data["workspace"];
     let owned = t.board.space(&id).cloned();
@@ -373,7 +369,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         cx.defer(move |cx| {
             let _ = desktop.update(cx, |t, cx| {
                 if t.path == current {
-                    t.visit(redirect);
+                    t.path = redirect;
+                    t.route_changed();
+                    t.dismiss();
                     cx.notify()
                 }
             });

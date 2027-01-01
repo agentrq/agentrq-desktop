@@ -747,8 +747,8 @@ fn reset(t: &mut Desktop, id: String, skip: bool, cx: &mut Cx) {
                 t.work.set("confirm", "skip");
                 t.toast = Some(string(&data, "error").to_owned());
             } else if let Some(id) = data["id"].as_str() {
+                t.visit(format!("/workspaces/{id}"));
                 t.toast = Some("Workspace ID reset. Start its agent again.".into());
-                t.visit(format!("/workspaces/{id}"))
             }
         },
         cx,
@@ -947,7 +947,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         },
         cx,
     ) else {
-        return if t.work.loading {hint("Loading settings…",p)}else{t.pending(p)};
+        return t.workspace_pending("Loading settings…",p);
     };
     if let Some(features) = data.get("features") {
         t.work.features = Some(features.clone())
@@ -985,7 +985,16 @@ pub(super) fn search_hint(p: Palette) -> Div {
         .child(text("Search tasks", 10., 15., p.muted).font_weight(FontWeight::MEDIUM))
 }
 pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool, cx: &Cx) -> Div {
-    let space = t.board.space(&id).cloned().unwrap_or_default();
+    let space = t.board.space(id).cloned().unwrap_or_default();
+    let (color, status) = sidebar::dot(
+        &space,
+        space
+            .overview
+            .as_ref()
+            .and_then(|v| v.activity)
+            .unwrap_or(Tone::Idle),
+        p,
+    );
     let list = if space.parent.is_empty() {
         id
     } else {
@@ -1001,7 +1010,9 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             div()
                 .size(px(if small { 8. } else { 10. }))
                 .rounded_full()
-                .bg(rgb(if space.connected { 0x00c950 } else { p.rail })),
+                .bg(rgb(color))
+                .id("settings-agent-status")
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(status.into(), p)).into()),
         )
         .child(
             button("back", "Back to workspace", p, cx, move |t, _, _| {
