@@ -252,8 +252,8 @@ impl Desktop {
         }
         let info= row().size(px(40.)).flex_none().justify_center().rounded(px(8.)).border_1().border_color(rgb(if dark{p.rail}else{0xf3f4f6})).bg(rgb(p.hover))
             .child(icon(r#"<path stroke-width="1.5" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0zM13.5 12a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0z"/>"#,20.,if dark{0xd4d4d8}else{0x364153}));
-        let body=column().min_w_0().when(!small,|d|d.flex_1().pt(px(2.))).gap(px(if small{16.75}else{17.5}))
-            .child(column().gap(px(8.)).child(text("Report an issue",20.,28.,p.ink).font_weight(FontWeight::BOLD))
+        let body=column().min_w_0().when(!small,|d|d.flex_1().pt(px(2.))).gap(px(if small{16.25}else{17.5}))
+            .child(column().gap(px(8.)).child(ui::rows::tracked("Report an issue",20.,-0.5,p.ink,FontWeight::BOLD).line_height(px(if small{32.}else{28.})))
               .child(text("Write it here; GitHub opens in a new tab with everything filled in, for you to check and post.",14.,22.75,p.quiet).font_weight(FontWeight::MEDIUM)))
             .child(column().gap(px(6.)).child(label("Kind")).child(kinds))
             .child(column().gap(px(6.)).child(row().child(label("Title")).child(text(" *",12.,16.,0xfb2c36))).child(r.title.clone())
@@ -263,11 +263,12 @@ impl Desktop {
               .when(over>0,|d|d.child(text(format!("Too long for a GitHub link: shorten it by about {over} characters."),11.,16.5,0xe7000b)))
               .child(match r.log.clone() {
                   Some(log) => button("report-log","Show crash log in folder",p,cx,move |_,_,cx| cx.reveal_path(&log))
-                      .mt(px(6.)).child(help("Crash log saved in logs/panic.log. Nothing is attached. Show in folder.").underline()).into_any_element(),
+                      .aria_description("Saved in logs/panic.log. Nothing is attached.")
+                      .mt(px(6.)).w_full().min_w_0().child(help("Crash log saved in logs/panic.log. Nothing is attached. Show in folder.").w_full().min_w_0().underline()).into_any_element(),
                   None => help("Screenshots: drag or paste them into GitHub's editor once it opens.").mt(px(6.)).into_any_element(),
               }));
         let footer = row()
-            .gap(px(12.))
+            .gap(px(if small { 8. } else { 12. }))
             .justify_end()
             .py(px(12.))
             .px(px(if small { 16. } else { 20. }))
@@ -323,6 +324,7 @@ impl Desktop {
                     .when(small, |d| {
                         d.flex_col().items_stretch().p(px(24.)).pt(px(28.))
                     })
+                    .when(r.log.is_some(), |d| d.pb(px(if small { 29. } else { 31. })))
                     .child(info)
                     .child(body),
             )
@@ -353,6 +355,26 @@ impl Desktop {
             .occlude()
             .child(ui::overlay::dialog(card))
     }
+}
+
+#[gpui::test]
+fn the_log_link_wraps_in_a_narrow_report(cx: &mut gpui::TestAppContext) {
+    let (app, win) = cx.add_window_view(|_, _| Desktop::new("/login".into(), true, false));
+    win.simulate_resize(gpui::size(px(420.), px(820.)));
+    win.update(|w, cx| {
+        cx.set_reduce_motion(true);
+        app.update(cx, |d, cx| {
+            d.open_report(theme::LIGHT, w, cx);
+            d.report.as_mut().unwrap().log = Some("logs/panic.log".into());
+            cx.notify();
+        });
+    });
+    win.run_until_parked();
+    let link = win.debug_bounds("Show crash log in folder").unwrap();
+    assert!(
+        link.size.height >= px(32.) && link.right() <= px(380.),
+        "{link:?}"
+    );
 }
 
 #[std::prelude::v1::test]
