@@ -30,7 +30,7 @@ impl Change {
     pub(crate) fn awaited(&self) -> bool {
         matches!(
             self,
-            Self::Stop | Self::EndTurn | Self::Fork(_) | Self::Rename(_)
+            Self::Stop | Self::EndTurn | Self::Fork(_) | Self::Rename(_) | Self::MoveToFork(_)
         )
     }
 }
@@ -146,6 +146,7 @@ pub(crate) async fn submit(api: &Api, k: &Key, change: Change) -> Result<Option<
 
 #[derive(Default)]
 pub(super) struct Moving {
+    pending: bool,
     family: bool,
     destination: String,
     fork: Option<Entity<Editor>>,
@@ -232,6 +233,35 @@ fn fork_title(s: &str) -> String {
         .trim_end_matches('-')
         .to_string()
 }
+#[gpui::test]
+fn failed_fork_move_keeps_the_exact_editor(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let (app, win) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    win.update(|w, cx| {
+        app.update(cx, |d, cx| {
+            d.selected = key.clone();
+            d.move_dialog(true, theme::LIGHT, w, cx);
+            d.moving
+                .fork
+                .as_ref()
+                .unwrap()
+                .update(cx, |e, cx| e.set_value("Keep This Name", cx));
+            let change = Change::MoveToFork("keep-this-name".into());
+            assert!(change.awaited());
+            d.moving.pending = true;
+            d.fork_move_answered(&key, Err(client::api::Error::Timeout));
+            assert!(d.popup == Some(Popup::Move) && !d.moving.pending);
+            assert_eq!(
+                d.moving.fork.as_ref().unwrap().read(cx).value(),
+                "Keep This Name"
+            );
+            d.moving.pending = true;
+            d.fork_move_answered(&key, Ok(()));
+            assert!(d.popup.is_none());
+        })
+    });
+}
 #[test]
 fn fork_titles_are_nonempty_slugs_or_disabled() {
     assert_eq!(fork_title(" Ship: now! "), "ship-now");
@@ -289,6 +319,19 @@ impl Desktop {
             .or_else(|| self.picked.as_ref().filter(|t| t.key == *key))
     }
 
+    pub(super) fn fork_move_answered(&mut self, key: &Key, result: Result<()>) {
+        let current =
+            self.popup == Some(Popup::Move) && self.selected == *key && self.moving.pending;
+        if current {
+            self.moving.pending = false;
+            if result.is_ok() {
+                self.dismiss();
+            }
+        }
+        if let Err(e) = result {
+            self.toast = Some(e.to_string());
+        }
+    }
     pub(super) fn move_dialog(
         &mut self,
         fork: bool,
@@ -325,6 +368,7 @@ impl Desktop {
         }
         self.rename = Some(search);
         self.moving = Moving {
+            pending: false,
             family: show,
             destination: if fork { NEW_FORK.into() } else { String::new() },
             fork: Some(name),
@@ -592,6 +636,7 @@ impl Desktop {
                 } else {
                     Change::Move(moving.destination.clone())
                 };
+                let allowed = allowed && !moving.pending;
                 let k = key.clone();
                 menu = column().child(menu).child(
                     row()
@@ -614,9 +659,14 @@ impl Desktop {
                             title,
                             p,
                             !allowed,
-                            cx.listener(move |t, _, _, _| {
+                            cx.listener(move |t, _, _, cx| {
                                 if allowed {
-                                    t.dismiss();
+                                    if fork {
+                                        t.moving.pending = true;
+                                        cx.notify();
+                                    } else {
+                                        t.dismiss();
+                                    }
                                     t.dispatch(Command::Change(k.clone(), change.clone()));
                                 }
                             }),

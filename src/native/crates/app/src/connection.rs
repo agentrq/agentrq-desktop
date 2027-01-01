@@ -897,6 +897,9 @@ impl Desktop {
                     });
                 }
             }
+            Update::Answered(key, actions::Change::MoveToFork(_), result) => {
+                self.fork_move_answered(&key, result)
+            }
             Update::Answered(key, change, result) => self.change_answered(&key, change, result),
             Update::Changed(key, path) => {
                 self.pages.refresh_board();
