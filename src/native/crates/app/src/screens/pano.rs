@@ -273,15 +273,7 @@ pub(super) fn swatch(color: u32, size: f32) -> Div {
 }
 pub(super) fn paper_body(doc: &Doc, team: bool, p: Palette, cx: &mut Cx) -> Div {
     let paper = paper(doc.color.as_deref().unwrap_or_default());
-    let view = content::View::new(
-        Palette {
-            ink: paper.body,
-            stage: paper.bg,
-            ..p
-        },
-        Rc::new(|_, _, _| {}),
-        cx,
-    );
+    let view = content::View::new(paper.markdown_palette(p), Rc::new(|_, _, _| {}), cx);
     let mut d = column()
         .flex_1()
         .min_h_0()
@@ -307,6 +299,19 @@ pub(super) fn paper_body(doc: &Doc, team: bool, p: Palette, cx: &mut Cx) -> Div 
     d
 }
 impl Paper {
+    // Paper stays light in both themes. Comments use the surrounding surface.
+    pub(super) fn markdown_palette(self, shell: Palette) -> Palette {
+        let base = if self.bg == shell.stage {
+            shell
+        } else {
+            theme::palette(false)
+        };
+        Palette {
+            stage: self.bg,
+            ink: self.body,
+            ..base
+        }
+    }
     pub fn muted(self) -> u32 {
         match self.name {
             "yellow" => 0x854d0e,
@@ -1570,4 +1575,22 @@ fn chat_task_keeps_the_doc_and_bounds_the_first_line() {
         chat_task(&format!("{}    abc", "a".repeat(77)), None).0,
         format!("{}…", "a".repeat(77))
     );
+}
+
+#[test]
+fn code_and_table_headers_follow_the_paper_surface() {
+    let dark = theme::palette(true);
+    let light = theme::palette(false);
+    for paper in PAPERS {
+        let colors = paper.markdown_palette(dark);
+        assert_eq!(colors.ink, paper.body);
+        assert_eq!(colors.hover, light.hover);
+        assert_eq!(colors.quiet, light.quiet);
+    }
+    let comment = Paper {
+        bg: dark.stage,
+        body: dark.button,
+        ..PAPERS[0]
+    };
+    assert_eq!(comment.markdown_palette(dark).hover, dark.hover);
 }

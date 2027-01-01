@@ -1714,11 +1714,7 @@ fn markdown(source: &str, color: Paper, p: Palette, doc: Option<&Doc>, cx: &mut 
     }
     let note = doc.cloned();
     let v = content::View::new(
-        Palette {
-            stage: color.bg,
-            ink: color.body,
-            ..p
-        },
+        color.markdown_palette(p),
         Rc::new(move |event, w, cx| {
             if let content::Action::Link(url) = event {
                 if let Some(name) = url.strip_prefix("attachment:")
