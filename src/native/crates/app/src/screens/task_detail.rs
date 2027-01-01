@@ -690,6 +690,7 @@ impl Desktop {
                         cx,
                         move |t, _, _| t.open_clone(source.clone()),
                     )
+                    .hint("Clone this task to your workspace", Side::Left, p)
                     .size(px(29.))
                     .justify_center()
                     .child(icon(icons::FORK, 14., p.quiet)),

@@ -530,15 +530,17 @@ impl Desktop {
                     && owners.insert(&o.user_id)
                     && owners.len() <= 3
                 {
-                    avatars =
-                        avatars.child(div().id(("group-owner", owners.len())).ml(px(-4.)).child(
+                    avatars = avatars.child(
+                        div().id(("group-owner", owners.len())).ml(px(-4.)).child(
                             ui::rows::avatar(
                                 label,
                                 p,
                                 16.,
                                 o.picture.as_deref().and_then(|url| self.picture(url)),
-                            ),
-                        ));
+                            )
+                            .tooltip(ui::tooltip::title(label.to_owned())),
+                        ),
+                    );
                 }
                 if let Some(task) = self
                     .search_tasks()
@@ -597,6 +599,7 @@ impl Desktop {
                                 cx,
                                 move |t, _, _| t.visit(url.clone()),
                             )
+                            .tooltip(ui::tooltip::title("Settings"))
                             .opacity(0.)
                             .group_hover("team-share", |d| d.opacity(1.))
                             .focus_visible(|d| d.opacity(1.))
@@ -617,6 +620,11 @@ impl Desktop {
                                 },
                             )
                             .aria_expanded(!folded)
+                            .tooltip(ui::tooltip::title(if folded {
+                                "Show tasks"
+                            } else {
+                                "Hide tasks"
+                            }))
                             .child(icon(
                                 if folded { BACK } else { DOWN },
                                 14.,
