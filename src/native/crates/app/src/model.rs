@@ -377,11 +377,14 @@ pub struct Families {
 impl Families {
     /// Live snapshots and patches invalidate the index. Demo forms can
     /// append workspaces and tasks directly.
+    pub fn is_current(&self, board: &Board) -> bool {
+        self.sizes == Some((board.spaces.len(), board.tasks.len()))
+    }
+
     pub fn groups(&mut self, board: &Board) -> &[Vec<MemberIndex>] {
-        let sizes = (board.spaces.len(), board.tasks.len());
-        if self.sizes != Some(sizes) {
+        if !self.is_current(board) {
             self.groups = board.family_order();
-            self.sizes = Some(sizes);
+            self.sizes = Some((board.spaces.len(), board.tasks.len()));
         }
         &self.groups
     }

@@ -382,6 +382,87 @@ pub(super) fn workspace_query(name: &str) -> String {
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    static WORKSPACE_DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[gpui::test]
+fn workspace_layout_survives_other_pane_draws(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    cx.update(|w, cx| {
+        for _ in 0..3 {
+            w.draw(cx).clear(cx);
+        }
+        WORKSPACE_DRAWS.set(0);
+        app.update(cx, |_, cx| cx.notify());
+        w.draw(cx).clear(cx);
+        assert_eq!(WORKSPACE_DRAWS.get(), 0);
+        app.update(cx, |d, cx| {
+            d.families.invalidate();
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+        assert!(WORKSPACE_DRAWS.get() > 0);
+        w.draw(cx).clear(cx);
+        WORKSPACE_DRAWS.set(0);
+        app.update(cx, |d, cx| {
+            d.dark = !d.dark;
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+        assert!(WORKSPACE_DRAWS.get() > 0);
+    });
+}
+
+// One view for the workspace section. GPUI reuses layout, paint and input
+// handlers while its bounds stay fixed and another pane scrolls or edits.
+// Render normally on a data or style change to measure the new extent.
+struct WorkspaceList {
+    desktop: gpui::WeakEntity<Desktop>,
+    layout: Option<(WorkspaceStyle, f32)>,
+}
+
+#[derive(PartialEq)]
+struct WorkspaceStyle {
+    selected: String,
+    dark: bool,
+    contrast: bool,
+    scale: gpui::Pixels,
+    phone: bool,
+    projects: bool,
+}
+
+impl Render for WorkspaceList {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.desktop
+            .update(cx, |d, cx| {
+                let (list, height) = d.workspace_rows(w, cx);
+                self.layout = d.folding.is_empty().then(|| (d.workspace_style(w), height));
+                list
+            })
+            .unwrap_or_else(|_| div())
+    }
+}
+
+impl Desktop {
+    fn workspace_style(&self, w: &Window) -> WorkspaceStyle {
+        WorkspaceStyle {
+            selected: self
+                .path
+                .strip_prefix("/workspaces/")
+                .unwrap_or_default()
+                .to_owned(),
+            dark: self.dark,
+            contrast: self.contrast,
+            scale: px(1.),
+            phone: w.viewport_size().width < px(768.),
+            projects: pro_projects(self.connection.linked_addons.as_deref()),
+        }
+    }
+}
+
 impl Desktop {
     pub(super) fn has_addon(&self, name: &str) -> bool {
         self.connection.addons.iter().any(|a| a == name)
@@ -705,7 +786,256 @@ impl Desktop {
         }
         nav
     }
-    pub(super) fn sidebar(&mut self, p: Palette, window: &Window, cx: &Context<Self>) -> Div {
+    fn workspace_rows(&mut self, window: &Window, cx: &Context<Self>) -> (Div, f32) {
+        #[cfg(test)]
+        WORKSPACE_DRAWS.set(WORKSPACE_DRAWS.get() + 1);
+        let p = theme::palette(self.dark);
+        let phone = window.viewport_size().width < px(768.);
+        let scroll = self.scrolls.entry("navigation".into()).or_default();
+        let top = -ui::scale::units(scroll.offset().y);
+        let bottom = top + ui::scale::units(window.viewport_size().height);
+        let pro = pro_projects(self.connection.linked_addons.as_deref());
+        // Overview, three links, optional Projects and the workspace heading.
+        let start_y = 40. + (if pro { 4. } else { 3. }) * 30. + 36.;
+        let mut y = start_y;
+        let mut skipped = 0.;
+        let mut nav = column().flex_none().w_full();
+        let groups = self.families.groups(&self.board);
+        for group in groups {
+            let (parent, current, tone) = self.board.member(group[0]);
+            let folded = self.folded.contains(&parent.id);
+            let target = f32::from(!folded);
+            let reveal = if let Some(tween) = self.folding.get_mut(&parent.id) {
+                let value = tween.advance(target, ui::motion::FADE, window, cx);
+                if value == target {
+                    self.folding.remove(&parent.id);
+                }
+                value
+            } else {
+                target
+            };
+            let height = if group.len() > 1 { 38. } else { 28. };
+            let active = current.filter(|t| matches!(t.status.as_str(), "ongoing" | "blocked"));
+            let nested_task = active.is_some_and(|task| {
+                section(
+                    &self.path,
+                    &format!("/workspaces/{}/tasks/{}", parent.id, task.key.id),
+                )
+            });
+            y += height;
+            if y < top - 48. || y - height > bottom {
+                skipped += height;
+            } else {
+                let path = format!("/workspaces/{}", parent.id);
+                let name = sidebar_name(&parent.name);
+                let id = parent.id.clone();
+                let activity = parent
+                    .overview
+                    .as_ref()
+                    .and_then(|o| o.activity)
+                    .unwrap_or(tone);
+                let (dot, status) = dot(parent, activity, p);
+                let leader = div()
+                    .relative()
+                    .size(px(12.))
+                    .child(workspace_icon(parent, false, 12., p))
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(px(-7.))
+                            .right(px(-7.))
+                            .size(px(10.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))
+                            .bg(rgb(dot))
+                            .id(format!("dot-{id}"))
+                            .role(Role::Status)
+                            .aria_label(status)
+                            .tooltip(ui::tooltip::title(status)),
+                    );
+                let header = WorkspaceRow {
+                    name: &name,
+                    working: group
+                        .iter()
+                        .filter(|&&m| self.board.member(m).2 == Tone::Ongoing)
+                        .count(),
+                    total: group.len(),
+                    queued: 0,
+                    open: section(&self.path, &path) && !nested_task,
+                }
+                .render(
+                    path.clone(),
+                    p,
+                    leader,
+                    cx.listener(move |this, _, _, cx| {
+                        this.visit(path.clone());
+                        cx.notify()
+                    }),
+                )
+                .when(parent.asking, |d| {
+                    d.aria_label(format!("{name}, Waiting for you in its terminal"))
+                })
+                .when(parent.queued > 0, |d| {
+                    d.child(
+                        ui::rows::badge(parent.queued, p)
+                            .id(format!("queued-{id}"))
+                            .aria_label(format!("{} queued for the agent", parent.queued))
+                            .tooltip(ui::tooltip::title(format!(
+                                "{} queued for the agent",
+                                parent.queued
+                            )))
+                            .when(phone, |d| d.mr(px(20.)))
+                            .when(!phone, |d| {
+                                d.group_hover("workspace-row", |s| s.opacity(0.))
+                            }),
+                    )
+                })
+                .when(group.len() > 1, |d| {
+                    d.child(
+                        button(
+                            format!("fold-{id}"),
+                            "Toggle forks",
+                            p,
+                            cx,
+                            move |t, _, cx| {
+                                t.folding
+                                    .entry(id.clone())
+                                    .or_insert_with(|| ui::motion::Tween::new(f32::from(!folded)));
+                                if !t.folded.remove(&id) {
+                                    t.folded.insert(id.clone());
+                                }
+                                cx.stop_propagation()
+                            },
+                        )
+                        .tooltip(ui::tooltip::title(if folded {
+                            "Show forks"
+                        } else {
+                            "Hide forks"
+                        }))
+                        .size(px(18.))
+                        .justify_center()
+                        .flex_none()
+                        .child(icon(
+                            if folded {
+                                r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#
+                            } else {
+                                r#"<path stroke-width="2.5" d="m19 9-7 7-7-7"/>"#
+                            },
+                            12.,
+                            p.muted,
+                        )),
+                    )
+                });
+                nav = nav
+                    .when(skipped > 0., |d| d.child(div().h(px(skipped)).flex_none()))
+                    .child(Self::workspace_row(
+                        header,
+                        parent,
+                        Some(if group.len() > 1 { 26. } else { 4. }),
+                        phone,
+                        p,
+                        cx,
+                    ));
+                skipped = 0.;
+            }
+
+            let start = usize::from(active.is_none());
+            let end = if reveal > 0. { group.len() } else { 1 };
+            let children = &group[start..end];
+            for (i, &member) in children.iter().enumerate() {
+                let fraction = if start + i == 0 { 1. } else { reveal };
+                let full = if i == 0 { 30. } else { 29. };
+                let height = full * fraction;
+                y += height;
+                if y < top - 48. || y - height > bottom {
+                    skipped += height;
+                    continue;
+                }
+                if skipped > 0. {
+                    nav = nav.child(div().h(px(skipped)).flex_none());
+                    skipped = 0.;
+                }
+                let (w, task, tone) = self.board.member(member);
+                let path = member_path(w, task);
+                let fork = w.id != parent.id;
+                let label = short_name(w, parent);
+                let member = MemberRow {
+                    name: &label,
+                    task: task.map_or("", |t| &t.title),
+                    tone,
+                    queued: if fork { w.queued } else { 0 },
+                    first: i == 0,
+                    last: i + 1 == children.len(),
+                    open: if fork {
+                        section(&self.path, &format!("/workspaces/{}", w.id))
+                    } else {
+                        nested_task
+                    },
+                }
+                .render(
+                    format!("member-{}", w.id),
+                    p,
+                    workspace_icon(w, fork, 10., p),
+                    div()
+                        .flex_none()
+                        .when(fork && phone, |d| d.mr(px(20.)))
+                        .when(fork && !phone, |d| {
+                            d.group_hover("workspace-row", |s| s.opacity(0.))
+                        })
+                        .child(match tone {
+                            Tone::Ongoing => ui::motion::spin(icons::mark(tone, p, 0, false)),
+                            Tone::Stalled => {
+                                ui::motion::pulse(icons::mark(tone, p, 0, false), 2000, 0.5)
+                            }
+                            _ => icons::mark(tone, p, 0, false),
+                        }),
+                    cx.listener(move |t, _, _, cx| {
+                        t.visit(path.clone());
+                        cx.notify()
+                    }),
+                )
+                .when(w.asking, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .id(format!("asking-{}", w.id))
+                            .role(Role::Status)
+                            .aria_label(format!(
+                                "{label}, {}, Waiting for you in its terminal",
+                                task.map_or("", |t| &t.title)
+                            )),
+                    )
+                })
+                .mt(px(0.));
+                let member = Self::workspace_row(member, w, fork.then_some(4.), phone, p, cx);
+                let member = member.mt(px(if i == 0 { 2. } else { 1. }));
+                nav = nav.child(if fraction == 1. {
+                    member
+                } else {
+                    div()
+                        .flex_none()
+                        .h(ui::motion::height(px(full), fraction))
+                        .overflow_hidden()
+                        .opacity(fraction)
+                        .child(member)
+                });
+            }
+            skipped += 6.;
+            y += 6.;
+        }
+        if skipped > 0. {
+            nav = nav.child(div().h(px(skipped)).flex_none());
+        }
+        (nav, y - start_y)
+    }
+
+    pub(super) fn sidebar(
+        &mut self,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let closed = !self.banners.pages.is_empty();
         let folded = self.collapsed && !self.menu;
         let team_mode = !self.team().is_empty() && self.has_addon("teams");
@@ -715,6 +1045,33 @@ impl Desktop {
         let pro_team =
             !self.has_addon("teams") && linked.is_some_and(|l| !l.iter().any(|a| a == "teams"));
         let tips = folded && window.viewport_size().width >= px(1024.);
+        let workspaces =
+            (!closed && !folded && !team_mode && !self.board.spaces.is_empty()).then(|| {
+                let desktop = cx.weak_entity();
+                let view = window.use_keyed_state("workspace-list", cx, |_, _| WorkspaceList {
+                    desktop,
+                    layout: None,
+                });
+                let cached = view.read(cx).layout.as_ref().and_then(|(key, height)| {
+                    // Rebuild the accessibility tree when assistive technology is active.
+                    (!window.is_a11y_active()
+                        && self.folding.is_empty()
+                        && self.families.is_current(&self.board)
+                        && *key == self.workspace_style(window))
+                    .then_some(*height)
+                });
+                if let Some(height) = cached {
+                    view.cached(
+                        gpui::StyleRefinement::default()
+                            .w_full()
+                            .h(px(height))
+                            .flex_none(),
+                    )
+                    .into_any_element()
+                } else {
+                    view.into_any_element()
+                }
+            });
         let projects = || {
             let active = self.popup == Some(Popup::Projects);
             let bounds = self.pro_row.clone();
@@ -936,7 +1293,6 @@ impl Desktop {
                 .child(s)
         };
         let compact = self.menu;
-        let phone = window.viewport_size().width < px(768.);
         let brand = row()
             .when(compact, |d| d.justify_center().pl(px(4.)))
             .h(px(40.))
@@ -1021,13 +1377,6 @@ impl Desktop {
                 .child(icon(DOWN, 14., p.quiet)),
             );
         let scroll = self.scrolls.entry("navigation".into()).or_default();
-        let top = -ui::scale::units(scroll.offset().y);
-        let bottom = top + ui::scale::units(window.viewport_size().height);
-        // Overview, three links and the workspace heading precede the groups.
-        let mut y = 40.
-            + (if team_mode { 2. } else { 3. } + if pro || team_projects { 1. } else { 0. }) * 30.
-            + 36.;
-        let mut skipped = 0.;
         let mut nav = div()
             .id("navigation")
             .role(Role::Navigation)
@@ -1074,245 +1423,7 @@ impl Desktop {
         if team_mode {
             nav = nav.child(self.shared_workspaces(p, cx));
         }
-        let groups = if team_mode {
-            &[][..]
-        } else {
-            self.families.groups(&self.board)
-        };
-        for group in groups {
-            let (parent, current, tone) = self.board.member(group[0]);
-            let folded = self.folded.contains(&parent.id);
-            let target = f32::from(!folded);
-            let reveal = if let Some(tween) = self.folding.get_mut(&parent.id) {
-                let value = tween.advance(target, ui::motion::FADE, window, cx);
-                if value == target {
-                    self.folding.remove(&parent.id);
-                }
-                value
-            } else {
-                target
-            };
-            let height = if group.len() > 1 { 38. } else { 28. };
-            let active = current.filter(|t| matches!(t.status.as_str(), "ongoing" | "blocked"));
-            let nested_task = active.is_some_and(|task| {
-                section(
-                    &self.path,
-                    &format!("/workspaces/{}/tasks/{}", parent.id, task.key.id),
-                )
-            });
-            y += height;
-            if y < top - 48. || y - height > bottom {
-                skipped += height;
-            } else {
-                let path = format!("/workspaces/{}", parent.id);
-                let name = sidebar_name(&parent.name);
-                let id = parent.id.clone();
-                let activity = parent
-                    .overview
-                    .as_ref()
-                    .and_then(|o| o.activity)
-                    .unwrap_or(tone);
-                let (dot, status) = dot(parent, activity, p);
-                let leader = div()
-                    .relative()
-                    .size(px(12.))
-                    .child(workspace_icon(parent, false, 12., p))
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(px(-7.))
-                            .right(px(-7.))
-                            .size(px(10.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))
-                            .bg(rgb(dot))
-                            .id(format!("dot-{id}"))
-                            .role(Role::Status)
-                            .aria_label(status)
-                            .tooltip(ui::tooltip::title(status)),
-                    );
-                let header = WorkspaceRow {
-                    name: &name,
-                    working: group
-                        .iter()
-                        .filter(|&&m| self.board.member(m).2 == Tone::Ongoing)
-                        .count(),
-                    total: group.len(),
-                    queued: 0,
-                    open: section(&self.path, &path) && !nested_task,
-                }
-                .render(
-                    path.clone(),
-                    p,
-                    leader,
-                    cx.listener(move |this, _, _, cx| {
-                        this.visit(path.clone());
-                        cx.notify()
-                    }),
-                )
-                .when(parent.asking, |d| {
-                    d.aria_label(format!("{name}, Waiting for you in its terminal"))
-                })
-                .when(parent.queued > 0, |d| {
-                    d.child(
-                        ui::rows::badge(parent.queued, p)
-                            .id(format!("queued-{id}"))
-                            .aria_label(format!("{} queued for the agent", parent.queued))
-                            .tooltip(ui::tooltip::title(format!(
-                                "{} queued for the agent",
-                                parent.queued
-                            )))
-                            .when(phone && !team_mode, |d| d.mr(px(20.)))
-                            .when(!phone && !team_mode, |d| {
-                                d.group_hover("workspace-row", |s| s.opacity(0.))
-                            }),
-                    )
-                })
-                .when(group.len() > 1, |d| {
-                    d.child(
-                        button(
-                            format!("fold-{id}"),
-                            "Toggle forks",
-                            p,
-                            cx,
-                            move |t, _, cx| {
-                                t.folding
-                                    .entry(id.clone())
-                                    .or_insert_with(|| ui::motion::Tween::new(f32::from(!folded)));
-                                if !t.folded.remove(&id) {
-                                    t.folded.insert(id.clone());
-                                }
-                                cx.stop_propagation()
-                            },
-                        )
-                        .tooltip(ui::tooltip::title(if folded {
-                            "Show forks"
-                        } else {
-                            "Hide forks"
-                        }))
-                        .size(px(18.))
-                        .justify_center()
-                        .flex_none()
-                        .child(icon(
-                            if folded {
-                                r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#
-                            } else {
-                                r#"<path stroke-width="2.5" d="m19 9-7 7-7-7"/>"#
-                            },
-                            12.,
-                            p.muted,
-                        )),
-                    )
-                });
-                nav = nav
-                    .when(skipped > 0., |d| d.child(div().h(px(skipped)).flex_none()))
-                    .child(if team_mode {
-                        div().child(header)
-                    } else {
-                        Self::workspace_row(
-                            header,
-                            parent,
-                            Some(if group.len() > 1 { 26. } else { 4. }),
-                            phone,
-                            p,
-                            cx,
-                        )
-                    });
-                skipped = 0.;
-            }
-
-            let start = usize::from(active.is_none());
-            let end = if reveal > 0. { group.len() } else { 1 };
-            let children = &group[start..end];
-            for (i, &member) in children.iter().enumerate() {
-                let fraction = if start + i == 0 { 1. } else { reveal };
-                let full = if i == 0 { 30. } else { 29. };
-                let height = full * fraction;
-                y += height;
-                if y < top - 48. || y - height > bottom {
-                    skipped += height;
-                    continue;
-                }
-                if skipped > 0. {
-                    nav = nav.child(div().h(px(skipped)).flex_none());
-                    skipped = 0.;
-                }
-                let (w, task, tone) = self.board.member(member);
-                let path = member_path(w, task);
-                let fork = w.id != parent.id;
-                let label = short_name(w, parent);
-                let member = MemberRow {
-                    name: &label,
-                    task: task.map_or("", |t| &t.title),
-                    tone,
-                    queued: if fork { w.queued } else { 0 },
-                    first: i == 0,
-                    last: i + 1 == children.len(),
-                    open: if fork {
-                        section(&self.path, &format!("/workspaces/{}", w.id))
-                    } else {
-                        nested_task
-                    },
-                }
-                .render(
-                    format!("member-{}", w.id),
-                    p,
-                    workspace_icon(w, fork, 10., p),
-                    div()
-                        .flex_none()
-                        .when(fork && phone && !team_mode, |d| d.mr(px(20.)))
-                        .when(fork && !phone && !team_mode, |d| {
-                            d.group_hover("workspace-row", |s| s.opacity(0.))
-                        })
-                        .child(match tone {
-                            Tone::Ongoing => ui::motion::spin(icons::mark(tone, p, 0, false)),
-                            Tone::Stalled => {
-                                ui::motion::pulse(icons::mark(tone, p, 0, false), 2000, 0.5)
-                            }
-                            _ => icons::mark(tone, p, 0, false),
-                        }),
-                    cx.listener(move |t, _, _, cx| {
-                        t.visit(path.clone());
-                        cx.notify()
-                    }),
-                )
-                .when(w.asking, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .id(format!("asking-{}", w.id))
-                            .role(Role::Status)
-                            .aria_label(format!(
-                                "{label}, {}, Waiting for you in its terminal",
-                                task.map_or("", |t| &t.title)
-                            )),
-                    )
-                })
-                .mt(px(0.));
-                let member = if team_mode {
-                    member
-                } else {
-                    Self::workspace_row(member, w, fork.then_some(4.), phone, p, cx)
-                };
-                let member = member.mt(px(if i == 0 { 2. } else { 1. }));
-                nav = nav.child(if fraction == 1. {
-                    member
-                } else {
-                    div()
-                        .flex_none()
-                        .h(ui::motion::height(px(full), fraction))
-                        .overflow_hidden()
-                        .opacity(fraction)
-                        .child(member)
-                });
-            }
-            skipped += 6.;
-            y += 6.;
-        }
-        if skipped > 0. {
-            nav = nav.child(div().h(px(skipped)).flex_none());
-        }
+        nav = nav.children(workspaces);
         if !team_mode && self.board.has_archived {
             nav = nav.child(self.archived_workspaces(p, cx));
         }
