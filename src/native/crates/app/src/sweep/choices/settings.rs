@@ -703,6 +703,36 @@ fn news_copy_follows_the_server_independently_of_the_switch(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn closed_accounts_can_change_only_team_emails(cx: &mut TestAppContext) {
+    let path = "/settings?tab=notifications";
+    let team = "News, tips and questions about AgentRQ";
+    for news_to_all in [false, true] {
+        let h = Harness::new();
+        h.mode(Closed { news_to_all });
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        let tree = h.settle(&app, win, &rx);
+        let controls = names(&tree, path);
+        assert!(controls.contains("Task Created"));
+        assert!(!controls.contains("News about new features"));
+        assert_eq!(controls.contains(team), news_to_all);
+        if news_to_all {
+            let from = h.count();
+            pick_button(win, team, false);
+            let saved = h.settle(&app, win, &rx);
+            assert!(nodes(&saved).any(|a| a["label"] == team && a["toggled"] == "True"));
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1);
+            assert!(calls[0].target.ends_with("/account/settings"));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&calls[0].body).unwrap(),
+                json!({"email":{"news":"on"}})
+            );
+        }
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
 fn skill_import_sends_only_the_selected_paths(cx: &mut TestAppContext) {
     let h = Harness::new();
     h.mode(Choices);

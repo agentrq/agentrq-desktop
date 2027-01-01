@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 enum State {
     Normal,
     Choices,
+    Closed { news_to_all: bool },
     Empty,
     Large,
     Changed,
@@ -378,7 +379,7 @@ impl Data {
                 json!({"eventTypes":[{"type":"task.created"},{"type":"task.status"}]})
             }
             "workspaces/w1/webhooks/wh/deliveries" => json!({"deliveries":[]}),
-            "account/settings" if matches!(state, Choices | Changed) => {
+            "account/settings" if matches!(state, Choices | Changed | Closed { .. }) => {
                 let mut settings = self.preferences.lock().unwrap();
                 if req.method == "PUT" {
                     let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -387,7 +388,7 @@ impl Data {
                         .unwrap()
                         .extend(body.as_object().unwrap().clone());
                 }
-                if state == Changed {
+                if matches!(state, Changed | Closed { news_to_all: true }) {
                     json!({"settings":*settings,"newsToAll":true})
                 } else {
                     json!({"settings":*settings})
@@ -632,6 +633,9 @@ impl Data {
                     serde_json::from_slice::<Value>(&req.body).unwrap()["accountId"] == "south";
                 json!({})
             }
+            "auth/user" if matches!(state, Closed { .. }) => {
+                json!({"id":"u","accountId":"u","addons":ADDONS,"closed":{"pages":["/billing"]}})
+            }
             "auth/user" if *self.south.lock().unwrap() => {
                 json!({"id":"u","accountId":"south","name":"Tester","organizationName":"South","organizationRole":"member","addons":ADDONS})
             }
@@ -791,7 +795,9 @@ impl Harness {
                     return data.respond(req, Normal);
                 }
                 let (code, message) = match state {
-                    Normal | Empty | Changed | Choices => return data.respond(req, state),
+                    Normal | Empty | Changed | Choices | Closed { .. } => {
+                        return data.respond(req, state);
+                    }
                     Large => return large.respond(req, Large),
                     Forbidden => ("403 Forbidden", "Access denied"),
                     Missing => ("404 Not Found", "Not found"),

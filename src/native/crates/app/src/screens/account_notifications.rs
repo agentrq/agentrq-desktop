@@ -264,10 +264,11 @@ fn switch(
 }
 pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
     let mut b = col().gap(px(8.));
-    if p.data["user"]["closed"].is_null() {
-        let reply = &p.data["settings"];
+    let reply = &p.data["settings"];
+    let to_all = reply["newsToAll"] == true;
+    if p.data["user"]["closed"].is_null() || to_all {
         let on = reply["settings"]["email"]["news"] == "on";
-        let (heading, label, help) = if reply["newsToAll"] == true {
+        let (heading, label, help) = if to_all {
             (
                 "Emails from our team",
                 "News, tips and questions about AgentRQ",
