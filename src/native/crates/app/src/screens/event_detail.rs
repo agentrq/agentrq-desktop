@@ -714,7 +714,11 @@ impl Ops {
                         .when(!self.narrow, |v| {
                             v.child(self.note(where_to).w(px(160.)).truncate())
                         })
-                        .child(self.note(age(&task["createdAt"])));
+                        .child(tipped(
+                            self.note(age(&task["createdAt"])),
+                            format!("run-time-{issues}-{}", id(task)),
+                            full_time(&task["createdAt"]),
+                        ));
                     if issues {
                         content.into_any_element()
                     } else {

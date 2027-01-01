@@ -1105,6 +1105,7 @@ fn chart(c: &V, p: ui::theme::Palette, i: usize) -> Div {
         .max(f64::EPSILON);
     let color = c["color"]
         .as_str()
+        .filter(|s| s.len() == 7)
         .and_then(|s| u32::from_str_radix(s.strip_prefix('#')?, 16).ok())
         .unwrap_or(if p.stage != ui::theme::DARK.stage {
             0x27272a
@@ -1117,32 +1118,15 @@ fn chart(c: &V, p: ui::theme::Palette, i: usize) -> Div {
         .iter()
         .map(|x| (x.1 / max) as f32)
         .collect::<Vec<_>>();
-    let mut plot = div().flex().h(px(104.)).items_end().gap(px(3.));
-    if c["variant"] == "line" {
-        plot = plot.child(
-            canvas(
-                |_, _, _| (),
-                move |b, _, w, _| {
-                    let mut path = PathBuilder::stroke(px(2.));
-                    for (i, v) in values.iter().enumerate() {
-                        let pt = point(
-                            b.left() + b.size.width * (i as f32 / (values.len() - 1).max(1) as f32),
-                            b.bottom() - b.size.height * *v,
-                        );
-                        if i == 0 {
-                            path.move_to(pt)
-                        } else {
-                            path.line_to(pt)
-                        }
-                    }
-                    if let Ok(path) = path.build() {
-                        w.paint_path(path, rgb(color))
-                    }
-                },
-            )
-            .size_full(),
-        )
-    } else if c["variant"] == "heatmap" {
+    let heat = c["variant"] == "heatmap";
+    let bars = c["variant"] == "bar";
+    let mut plot = div().relative().flex().h(px(138.)).items_end();
+    if points.is_empty() {
+        plot = plot
+            .items_center()
+            .justify_center()
+            .child(ui::rows::text("No data points", 10., 15., p.muted).italic());
+    } else if heat {
         plot = plot
             .flex_wrap()
             .h_auto()
@@ -1154,11 +1138,33 @@ fn chart(c: &V, p: ui::theme::Palette, i: usize) -> Div {
                     .opacity(0.1 + 0.9 * v)
             }))
     } else {
-        plot = plot.children(
-            values
-                .into_iter()
-                .map(|v| div().flex_1().h(relative(v)).bg(rgb(color))),
-        )
+        if !bars {
+            plot = plot.child(ui::charts::card_line(values.clone(), color, p))
+        }
+        plot = plot.children(values.into_iter().enumerate().map(|(index, v)| {
+            let (name, count) = points[index];
+            let tip = format!("{name}: {count}");
+            div()
+                .id(("value", index))
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_end()
+                .justify_center()
+                .tooltip(move |_, cx| cx.new(|_| ui::overlay::Tooltip(tip.clone())).into())
+                .when(bars, |d| {
+                    d.relative().child(
+                        div()
+                            .absolute()
+                            .bottom(relative(0.18))
+                            .w(relative(0.6))
+                            .max_w(px(32.))
+                            .h(relative(v * 0.64))
+                            .bg(rgb(color))
+                            .rounded_t(px(2.)),
+                    )
+                })
+        }))
     }
     div()
         .child(
@@ -1166,16 +1172,27 @@ fn chart(c: &V, p: ui::theme::Palette, i: usize) -> Div {
                 .role(Role::Image)
                 .aria_label(chart_summary(&string(&c["label"]), &points)),
         )
-        .child(
-            div().text_color(rgb(p.quiet)).text_size(px(11.)).child(
-                points
-                    .iter()
-                    .take(24)
-                    .map(|(s, v)| format!("{s}: {v}"))
-                    .collect::<Vec<_>>()
-                    .join("  "),
-            ),
-        )
+        .when(!heat && !points.is_empty(), |d| {
+            let step = if points.len() <= 7 {
+                1
+            } else {
+                points.len().div_ceil(6)
+            };
+            d.child(
+                div()
+                    .flex()
+                    .h(px(22.))
+                    .items_center()
+                    .children(points.chunks(step).map(|group| {
+                        let label = group[0].0.to_owned();
+                        ui::rows::text(label, 9., 12., p.muted)
+                            .font_weight(FontWeight::BLACK)
+                            .w(relative(group.len() as f32 / points.len() as f32))
+                            .text_center()
+                            .truncate()
+                    })),
+            )
+        })
 }
 #[cfg(test)]
 mod tests {

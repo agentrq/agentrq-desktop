@@ -193,6 +193,20 @@ fn counts_and_update_labels() {
     assert!(updated(&Value::Null).is_empty());
     assert!(updated(&json!("2026-01-01T00:00:00Z")).starts_with("Updated "));
 }
+fn full_time(v: &Value) -> String {
+    chrono::DateTime::parse_from_rfc3339(s(v))
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%a, %b %-d, %Y, %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+#[std::prelude::v1::test]
+fn dates_show_local_time_only_when_valid() {
+    assert!(full_time(&Value::Null).is_empty());
+    assert!(full_time(&json!("2026-05-07T12:34:00Z")).contains("2026, "));
+}
 fn age(v: &Value) -> String {
     let Ok(t) = chrono::DateTime::parse_from_rfc3339(s(v)) else {
         return String::new();

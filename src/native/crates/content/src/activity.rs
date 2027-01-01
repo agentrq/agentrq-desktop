@@ -86,6 +86,28 @@ impl Usage {
         fields.join(" · ")
     }
 }
+fn first_path(input: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(input).ok()?;
+    [
+        "file_path",
+        "filePath",
+        "path",
+        "notebook_path",
+        "TargetFile",
+        "AbsolutePath",
+    ]
+    .into_iter()
+    .find_map(|key| v[key].as_str().filter(|s| !s.is_empty()).map(str::to_owned))
+}
+#[std::prelude::v1::test]
+fn tool_tip_uses_the_first_nonempty_input_path() {
+    assert_eq!(
+        first_path(r#"{"file_path":"","path":"/a","AbsolutePath":"/b"}"#).as_deref(),
+        Some("/a")
+    );
+    assert_eq!(first_path(r#"{"filePath":5,"path":""}"#), None);
+    assert!(first_path("work in progress").is_none());
+}
 impl Tool {
     fn draw(&self, v: &View, expanded: bool) -> Div {
         let p = v.palette;
@@ -104,11 +126,16 @@ impl Tool {
             .border_l(px(2.))
             .border_color(rgb(p.line))
             .pl(px(8.))
-            .child(v.button(
-                SharedString::from(format!("tool-{id}")),
-                format!("{} · {status}{time}", self.name),
-                move |w, cx| send(Action::Inspect(id.clone()), w, cx),
-            ));
+            .child(
+                v.button(
+                    SharedString::from(format!("tool-{id}")),
+                    format!("{} · {status}{time}", self.name),
+                    move |w, cx| send(Action::Inspect(id.clone()), w, cx),
+                )
+                .when_some(first_path(&self.input), |d, path| {
+                    d.tooltip(move |_, cx| cx.new(|_| ui::overlay::Tooltip(path.clone())).into())
+                }),
+            );
         if expanded {
             d = d.child(literal(&self.input, v));
             if let Some(output) = &self.result {

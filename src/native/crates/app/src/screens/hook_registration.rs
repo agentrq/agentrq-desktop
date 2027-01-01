@@ -236,12 +236,16 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             .child(format!("{status}   {names}"))
                             .child(o.note(s(&d["error"]).to_owned())),
                     )
-                    .child(o.note(format!(
-                        "{} attempts · {} ms · {}",
-                        count(&d["attempts"]),
-                        count(&d["durationMs"]),
-                        age(&d["receivedAt"])
-                    )))
+                    .child(tipped(
+                        o.note(format!(
+                            "{} attempts · {} ms · {}",
+                            count(&d["attempts"]),
+                            count(&d["durationMs"]),
+                            age(&d["receivedAt"])
+                        )),
+                        format!("received-{key}"),
+                        full_time(&d["receivedAt"]),
+                    ))
                     .when(d["replayable"] == true, |r| {
                         r.child(
                             o.action(format!("replay-{key}"), "Replay", cx, move |o, cx| {

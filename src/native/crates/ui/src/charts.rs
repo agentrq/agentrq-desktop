@@ -171,6 +171,30 @@ fn controls(points: &[XY]) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// Card series can contain fractions, so use the same curve after normalization.
+pub fn card_line(values: Vec<f32>, color: u32, p: Palette) -> impl IntoElement {
+    let n = values.len();
+    let points = values
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| {
+            XY(
+                if n == 1 {
+                    50.
+                } else {
+                    5. + 90. * i as f32 / (n - 1) as f32
+                },
+                82. - 64. * value,
+            )
+        })
+        .collect::<Vec<_>>();
+    canvas(
+        |_, _, _| (),
+        move |b, _, w, _| draw(b, &points, None, color, p, w),
+    )
+    .absolute()
+    .size_full()
+}
 fn draw(
     bounds: Bounds<Pixels>,
     points: &[XY],
@@ -351,6 +375,38 @@ impl HeatmapChart {
     }
 }
 
+// Keep text inside the plot at the first and last fifth of its width.
+fn anchor(x: f32) -> (f32, f32) {
+    if x < 20. {
+        (x, 0.)
+    } else if x > 80. {
+        (0., 100. - x)
+    } else {
+        ((2. * x - 100.).max(0.), (100. - 2. * x).max(0.))
+    }
+}
+fn at_x(x: f32) -> Div {
+    let (left, right) = anchor(x);
+    div()
+        .absolute()
+        .flex()
+        .when(x < 20., |d| d.left(relative(left / 100.)))
+        .when(x > 80., |d| d.right(relative(right / 100.)))
+        .when((20. ..=80.).contains(&x), |d| {
+            d.left(relative(left / 100.))
+                .right(relative(right / 100.))
+                .justify_center()
+        })
+}
+#[std::prelude::v1::test]
+fn align_labels_toward_the_plot_interior() {
+    assert_eq!(anchor(5.), (5., 0.));
+    assert_eq!(anchor(95.), (0., 5.));
+    for x in [20., 38., 50., 71., 80.] {
+        let (l, r) = anchor(x);
+        assert_eq!((l + 100. - r) * 0.5, x);
+    }
+}
 fn label(s: String, p: Palette) -> Div {
     text(s.to_uppercase(), 9., 9., p.muted)
         .font_weight(FontWeight::BLACK)
@@ -442,29 +498,41 @@ impl Chart {
                     .h_full(),
             )
         }
+        let tip = active.and_then(|i| {
+            points.get(i).map(|pt| {
+                let sample = &chart.data[i];
+                at_x(pt.0).top(relative(pt.1 / 100.)).mt(px(-27.)).child(
+                    text(
+                        format!("{}: {}", sample.label, sample.count),
+                        10.,
+                        16.,
+                        0xffffff,
+                    )
+                    .whitespace_nowrap()
+                    .bg(rgb(0x101828))
+                    .rounded(px(4.))
+                    .px(px(10.))
+                    .py(px(4.)),
+                )
+            })
+        });
         let graph = canvas(
             |_, _, _| (),
             move |b, _, w, _| draw(b, &points, active, color, p, w),
         )
         .absolute()
         .size_full();
-        let axis = div()
-            .relative()
-            .h(px(22.))
-            .w_full()
-            .children(labels.into_iter().map(|(x, s)| {
-                label(s, p)
-                    .absolute()
-                    .bottom_0()
-                    .left(relative(x / 100.))
-                    .ml(px(-13.))
-            }));
+        let axis = div().relative().h(px(22.)).w_full().children(
+            labels
+                .into_iter()
+                .map(|(x, s)| at_x(x).bottom_0().child(label(s, p))),
+        );
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(
-                area.child(graph).child(
+                area.child(graph).children(tip).child(
                     div()
                         .absolute()
                         .top(relative(0.15))
@@ -561,7 +629,7 @@ impl Render for Chart {
             .aria_label(self.label.clone())
             .aria_value(selected.clone().unwrap_or_default())
             .child(area)
-            .when_some(selected, |d, s| {
+            .when_some(selected.filter(|_| grid.is_some()), |d, s| {
                 d.child(
                     text(s, 10., 16., 0xffffff)
                         .absolute()
