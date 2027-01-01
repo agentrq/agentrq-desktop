@@ -2786,6 +2786,45 @@ fn toast_bursts_expire_independently_and_reconnect_cancels(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn a_live_card_does_not_replace_a_save_error(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    let message = "Not saved: workspace unavailable";
+    cx.update(|w, cx| {
+        app.update(cx, |d, _| d.toast = Some(message.into()));
+        w.draw(cx).clear(cx);
+        let id = app.read(cx).plain_toast.unwrap();
+        app.update(cx, |d, cx| {
+            d.add_toast(
+                stream_toast(
+                    "task.status",
+                    &serde_json::json!({
+                        "from":"ongoing", "to":"completed", "taskId":"t1", "workspaceId":"w1"
+                    }),
+                )
+                .unwrap(),
+                cx,
+            );
+        });
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, _| {
+            assert_eq!(d.toast.as_deref(), Some(message));
+            assert_eq!(d.toasts.len(), 2);
+            let (key, error, _) = &d.toasts[0];
+            assert_eq!(*key, id);
+            assert_eq!(error.message, message);
+            assert_eq!(error.duration(), 20_000);
+            assert_eq!(d.toasts[1].1.kind, "status");
+            d.remove_toast(d.toasts[1].0);
+            assert_eq!(d.toast.as_deref(), Some(message));
+            d.remove_toast(id);
+            assert!(d.toast.is_none());
+        });
+        w.draw(cx).clear(cx);
+        assert!(app.read(cx).toasts.is_empty());
+    });
+}
+
+#[gpui::test]
 fn maintenance_keeps_the_open_sheet_and_its_scroll_position(cx: &mut gpui::TestAppContext) {
     let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
     cx.simulate_resize(gpui::size(px(420.), px(530.)));
