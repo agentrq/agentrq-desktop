@@ -1712,6 +1712,33 @@ fn issue_filters_and_drop_positions() {
     assert_eq!(order_between(Some(3.), None), 4.);
     assert_eq!(order_between(Some(3.), Some(4.)), 3.5);
 }
+fn delete_message(project: &Value) -> String {
+    let (_, total, rejected) = totals(project);
+    let goes = match total + rejected {
+        0 => "Its milestones and links".to_owned(),
+        1 => "Its issue, milestones and links".to_owned(),
+        n => format!("Its {n} issues, milestones and links"),
+    };
+    let archive = if project["status"] == "archived" {
+        ""
+    } else {
+        " Archiving keeps it, out of the way."
+    };
+    format!(
+        "Delete {} for the whole team? {goes} go with it.{archive}",
+        s(&project["name"])
+    )
+}
+#[test]
+fn project_delete_explains_what_goes() {
+    let mut v = json!({"name":"Site","counts":{}});
+    assert!(delete_message(&v).contains("Its milestones and links go with it. Archiving"));
+    v["status"] = json!("archived");
+    v["counts"]["rejected"] = json!(1);
+    assert!(delete_message(&v).ends_with("Its issue, milestones and links go with it."));
+    v["counts"]["rejected"] = json!(2);
+    assert!(delete_message(&v).contains("Its 2 issues, milestones and links"));
+}
 fn progress(p: &Page, project: &Value, cx: &Ctx<Page>) -> View {
     let counts = &project["counts"];
     let (done, total, rejected) = totals(project);
@@ -1990,10 +2017,13 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         return dialog(
             p,
             "Delete project",
-            col()
-                .gap(px(12.))
-                .child(p.help("This deletes the project and its issues for everyone."))
-                .child(p.confirm("Delete project", "delete", cx, move |p, cx| {
+            col().gap(px(12.)).child(p.confirm_with(
+                "Delete project",
+                "delete",
+                "Delete project",
+                delete_message(project),
+                cx,
+                move |p, cx| {
                     p.run(
                         request!(
                             r::delete_teams_team_projects_id(&p.segment(2), &p.segment(4))
@@ -2002,7 +2032,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         |p, _, cx| p.go(&format!("/teams/{}/projects", p.segment(2)), cx),
                         cx,
                     )
-                })),
+                },
+            )),
             cx,
         );
     }

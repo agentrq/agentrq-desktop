@@ -45,6 +45,7 @@ pub(crate) struct Page {
     pub(super) compact: bool,
     pub(super) tight: bool,
     pub(super) team_dialog: std::cell::Cell<Option<&'static str>>,
+    pub(super) question: std::cell::Cell<Option<(&'static str, Div)>>,
     dialog_focus: Option<(gpui::FocusHandle, Option<gpui::FocusHandle>)>,
     pub(super) narrow_filters: bool,
     pub path: String,
@@ -175,6 +176,7 @@ impl Page {
             compact: false,
             tight: false,
             team_dialog: Default::default(),
+            question: Default::default(),
             project_submit: None,
             issue_handles: Default::default(),
             property_fields: Default::default(),
@@ -245,7 +247,19 @@ impl Render for Page {
         let team_title = self.team_dialog.take();
         let deleting_account =
             id == "V005" && self.mode == "delete" && self.query("tab") == "danger";
-        let modal = if team_title.is_some() {
+        let question = self.question.take();
+        let question_title = question.as_ref().map(|(title, _)| *title);
+        let modal = if let Some((_, form)) = question {
+            if team_title.is_some() {
+                let mode = std::mem::take(&mut self.mode);
+                body = (self.draw)(self, cx);
+                self.mode = mode;
+            }
+            Some((
+                form,
+                super::account_delete::dismiss as fn(&mut Page, &mut Context<Page>),
+            ))
+        } else if team_title.is_some() {
             // A form shares the route's data and drafts. Keep the current view
             // behind it, including its filters and scroll position.
             let mode = std::mem::take(&mut self.mode);
@@ -279,11 +293,18 @@ impl Render for Page {
             None
         };
         let billing_dialog = self.mode == "change" && self.data["changeTitle"].is_string();
+        let confirmation = question_title.is_some()
+            || deleting_account
+            || billing_dialog
+            || matches!(
+                self.mode.as_str(),
+                "person-confirm" | "rotate-hook" | "delete-hook"
+            );
         let overlay = modal.map(|(content, close)| {
             let (focus, _) = self.dialog_focus.get_or_insert_with(|| {
                 let prev = window.focused(cx);
                 let handle = cx.focus_handle();
-                let field = team_title.and_then(|_| {
+                let field = team_title.filter(|_| !confirmation).and_then(|_| {
                     ["name", "title", "find-doc", "url", "body"]
                         .iter()
                         .find_map(|k| self.fields.get(*k))
@@ -297,11 +318,7 @@ impl Render for Page {
                 (handle, prev)
             });
             let overlay = div()
-                .bg(gpui::rgba(if billing_dialog {
-                    0x10182899
-                } else {
-                    0x00000066
-                }))
+                .bg(gpui::rgba(0x10182899))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -383,27 +400,38 @@ impl Render for Page {
                                 .rounded(px(4.))
                                 .aria_label("Delete your account?")
                         })
-                        .when(billing_dialog, |d| {
+                        .when(confirmation, |d| {
                             d.p_0()
                                 .w_full()
                                 .rounded(px(4.))
                                 .border_1()
                                 .border_color(rgb(self.p.line))
-                                .aria_label(s(&self.data["changeTitle"]).to_owned())
-                        })
-                        .when(team_title.is_some() || deleting_account, |d| {
-                            d.gap(px(16.))
-                                .when(!self.error.is_empty(), |d| {
-                                    d.child(
-                                        line(self.error.clone(), 13., 19., 0xef4444)
-                                            .id("dialog-error")
-                                            .role(Role::Alert),
-                                    )
-                                })
-                                .when(self.data["detailConflict"] == true, |d| {
-                                    d.child(self.conflict_notice(cx))
+                                .max_w(px(if deleting_account && !self.tight {
+                                    512.
+                                } else {
+                                    448.
+                                }))
+                                .when_some(question_title, |d, title| d.aria_label(title))
+                                .when(billing_dialog, |d| {
+                                    d.aria_label(s(&self.data["changeTitle"]).to_owned())
                                 })
                         })
+                        .when(
+                            team_title.is_some() || deleting_account || question_title.is_some(),
+                            |d| {
+                                d.gap(px(16.))
+                                    .when(!self.error.is_empty(), |d| {
+                                        d.child(
+                                            line(self.error.clone(), 13., 19., 0xef4444)
+                                                .id("dialog-error")
+                                                .role(Role::Alert),
+                                        )
+                                    })
+                                    .when(self.data["detailConflict"] == true, |d| {
+                                        d.child(self.conflict_notice(cx))
+                                    })
+                            },
+                        )
                         .child(content);
                     if billing_dialog && self.demo && self.query("demo") == "quote" {
                         card.into_any_element()
@@ -411,7 +439,7 @@ impl Render for Page {
                         ui::overlay::dialog(card).into_any_element()
                     }
                 });
-            if team_title.is_some() {
+            if team_title.is_some() && !confirmation {
                 overlay.absolute().inset_0().size_full().into_any_element()
             } else {
                 // The confirmation covers the viewport even in a scrolled settings tab.
@@ -1453,13 +1481,79 @@ impl Page {
         cx: &Context<Self>,
         act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Div {
+        let (title, message) = match label {
+            "Revoke" => (
+                "Revoke invitation",
+                "This invitation will no longer let anyone join the team.".into(),
+            ),
+            "Remove link" => ("Remove link", "Remove this link from the project?".into()),
+            "Unlink task" => (
+                "Unlink the task",
+                "The task itself stays and stops working on this issue.".into(),
+            ),
+            "Stop sync" => (
+                "Stop syncing",
+                "Changes are no longer pushed. The branch keeps what it has.".into(),
+            ),
+            "Delete skill" => (
+                "Delete Skill",
+                "Delete this skill and all its files?".into(),
+            ),
+            "Delete file" => (
+                "Delete file",
+                format!(
+                    "Delete '{}' from the skill?",
+                    id.trim_start_matches("delete-")
+                ),
+            ),
+            "Remove" if id.starts_with("remove-") && self.path.contains("account") => (
+                "Remove preset",
+                format!("Remove the preset '{}'?", id.trim_start_matches("remove-")),
+            ),
+            "Remove" => (
+                "Remove dependency",
+                "Remove this dependency between the two issues?".into(),
+            ),
+            _ => (
+                "Copy workspace text",
+                format!("{label}? This replaces the mission and self-learning loop note."),
+            ),
+        };
+        self.confirm_with(label, id, title, message, cx, act)
+    }
+    pub fn confirm_with(
+        &self,
+        label: &str,
+        id: &str,
+        title: &'static str,
+        message: String,
+        cx: &Context<Self>,
+        act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Div {
+        use ui::confirmation::{Confirmation, Variant};
         if self.mode == id {
-            row()
-                .child(self.choose("Cancel", "", cx))
-                .child(self.button(&format!("Confirm {label}"), cx, move |p, _, cx| act(p, cx)))
-        } else {
-            self.choose(label, id, cx)
+            let key = id.to_owned();
+            let variant = if label.starts_with("Copy from ") {
+                Variant::Neutral
+            } else {
+                Variant::Danger
+            };
+            let prompt = Confirmation::new(variant, title, self.p, self.tight);
+            let content = prompt.prompt(
+                message,
+                label,
+                self.busy,
+                cx,
+                super::account_delete::dismiss,
+                move |p, cx| {
+                    if p.mode == key && !p.busy {
+                        act(p, cx)
+                    }
+                },
+            );
+            self.question.set(Some((title, content)));
         }
+        self.choose(label, id, cx)
     }
 }
 

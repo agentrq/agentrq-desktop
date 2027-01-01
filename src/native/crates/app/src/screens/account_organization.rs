@@ -198,35 +198,23 @@ pub(super) fn question(p: &Page, cx: &Ctx<Page>) -> View {
             "Remove",
         ),
     };
-    col()
-        .gap(px(16.))
-        .child(p.title(title))
-        .child(line(desc, 14., 20., p.p.quiet))
-        .child(
-            row()
-                .justify_end()
-                .child(p.action(Action::Cancel, false, "Cancel", cx, |p, _, cx| {
-                    cancel(p, cx)
-                }))
-                .child(
-                    p.action(Action::Danger, false, confirm, cx, move |p, _, cx| {
-                        cancel(p, cx);
-                        match s(&p.data["question"]["kind"]) {
-                            "leave" => p.run(
-                                request!(r::delete_organization_membership()),
-                                account_delete::removed,
-                                cx,
-                            ),
-                            "demote" => change_role(p, &id, "member", cx),
-                            _ => p.run(
-                                request!(r::delete_organization_members_id(&id)),
-                                Page::saved,
-                                cx,
-                            ),
-                        }
-                    }),
+    ui::confirmation::Confirmation::new(ui::confirmation::Variant::Danger, title, p.p, p.tight)
+        .prompt(desc, confirm, p.busy, cx, cancel, move |p, cx| {
+            cancel(p, cx);
+            match s(&p.data["question"]["kind"]) {
+                "leave" => p.run(
+                    request!(r::delete_organization_membership()),
+                    account_delete::removed,
+                    cx,
                 ),
-        )
+                "demote" => change_role(p, &id, "member", cx),
+                _ => p.run(
+                    request!(r::delete_organization_members_id(&id)),
+                    Page::saved,
+                    cx,
+                ),
+            }
+        })
 }
 fn roles(p: &mut Page, m: Option<&Value>, cx: &mut Ctx<Page>) -> View {
     let id = m.map(|v| s(&v["userId"])).unwrap_or("").to_owned();
@@ -348,7 +336,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     };
     let org = &data["organization"];
     if p.mode == "delete" && org["deletable"] == true {
-        return account_delete::render(p, Some(org), cx);
+        let prompt = account_delete::render(p, Some(org), cx);
+        p.question.set(Some(("Delete this organization?", prompt)));
     }
     let members = list(&org["members"]);
     let manage = org["invitePeople"] == true || members.len() > 1;

@@ -276,15 +276,13 @@ fn connections(p: &Page, cx: &Ctx<Page>) -> View {
         }
         for install in installations {
             let id = install["installationId"].to_string();
-            if p.mode == format!("disconnect-{id}") {
-                body=body.child(p.help(format!("Private repositories of {} can no longer be imported. Skills already imported stay. The app stays installed on GitHub until you uninstall it there.",s(&install["account"]))));
-            }
             body = body.child(
                 row()
                     .child(p.heading(s(&install["account"]).to_owned()))
-                    .child(p.confirm(
+                    .child(p.confirm_with(
                         "Disconnect",
-                        &format!("disconnect-{id}"),
+                        &format!("disconnect-{id}"),"Disconnect GitHub",
+                        format!("Private repositories of {} can no longer be imported. Skills already imported stay. The app stays installed on GitHub until you uninstall it there.",s(&install["account"])),
                         cx,
                         move |p, cx| {
                             p.run(
@@ -297,13 +295,10 @@ fn connections(p: &Page, cx: &Ctx<Page>) -> View {
             )
         }
         if let Some(user) = data["username"].as_str().filter(|s| !s.is_empty()) {
-            if p.mode == "disconnect-gitlab" {
-                body=body.child(p.help(format!("Private projects of {user} can no longer be imported. Skills already imported stay. AgentRQ asks GitLab to revoke its access.")));
-            }
             body = body.child(
                 row()
                     .child(p.heading(format!("{user} {}", s(&data["host"]))))
-                    .child(p.confirm("Disconnect", "disconnect-gitlab", cx, |p, cx| {
+                    .child(p.confirm_with("Disconnect", "disconnect-gitlab","Disconnect GitLab",format!("Private projects of {user} can no longer be imported. Skills already imported stay. AgentRQ asks GitLab to revoke its access."), cx, |p, cx| {
                         p.run(request!(r::delete_gitlab_connection()), Page::saved, cx)
                     })),
             )

@@ -331,9 +331,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                 }),
                         )
                         .when(person["you"] != true, |d| {
-                            d.child(p.confirm(
+                            d.child(p.confirm_with(
                                 "Remove",
-                                &format!("remove-{id}"),
+                                &format!("remove-{id}"),"Remove member",format!("Remove {label} from {name}? Their shared workspaces leave {name} too."),
                                 cx,
                                 move |p, cx| {
                                     p.run(
@@ -515,32 +515,45 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 .child(p.help(
                     "Your shares to it are removed. The last member to leave deletes the team.",
                 ))
-                .when(p.mode == "leave", |b| {
-                    b.child(p.help(if members.len() <= 1 {
-                        format!("You are the last member. Leaving deletes {name}.")
+                .child(p.confirm_with(
+                    "Leave",
+                    "leave",
+                    "Leave team",
+                    if members.len() <= 1 {
+                        format!("You are the last member: leaving deletes {name}.")
                     } else {
                         format!("Leave {name}? Your shares to it are removed.")
-                    }))
-                })
-                .child(p.confirm("Leave", "leave", cx, move |p, cx| {
-                    p.run(
-                        request!(
-                            r::post_teams_team_id_leave(&p.segment(2), &Default::default())
-                                .json(&json!({"version":v}))
-                        ),
-                        |p, _, cx| {
-                            p.refresh_teams(cx);
-                            p.go("/", cx)
-                        },
-                        cx,
-                    )
-                }));
+                    },
+                    cx,
+                    move |p, cx| {
+                        p.run(
+                            request!(
+                                r::post_teams_team_id_leave(&p.segment(2), &Default::default())
+                                    .json(&json!({"version":v}))
+                            ),
+                            |p, _, cx| {
+                                p.refresh_teams(cx);
+                                p.go("/", cx)
+                            },
+                            cx,
+                        )
+                    },
+                ));
             if p.mode == "delete" {
-                b = b
-                    .child(p.help(format!(
+                let prompt = ui::confirmation::Confirmation::new(
+                    ui::confirmation::Variant::Danger,
+                    "Delete team",
+                    p.p,
+                    p.tight,
+                );
+                let body = col()
+                    .gap(px(12.))
+                    .child(format!(
                         "Delete {name} for everyone in it? This cannot be undone."
-                    )))
-                    .child(p.field("confirm", &format!("Type {name} to confirm."), "", cx))
+                    ))
+                    .child(p.field("confirm", &format!("Type {name} to confirm."), "", cx));
+                let footer = prompt
+                    .footer()
                     .child(p.choose("Cancel", "", cx))
                     .child(p.action(
                         ui::forms::Action::Danger,
@@ -569,7 +582,15 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                 cx,
                             )
                         },
-                    ))
+                    ));
+                p.question.set(Some((
+                    "Delete team",
+                    prompt.render(
+                        body,
+                        footer,
+                        cx.listener(|p, _, _, cx| super::account_delete::dismiss(p, cx)),
+                    ),
+                )));
             } else {
                 b = b
                     .child(p.heading("Delete Team"))
@@ -621,8 +642,16 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
         if !s(&w["forkOfId"]).is_empty() {
             item = item.child(p.help("Shared with parent"));
         } else if p.mode == format!("unshare-{id}") {
-            item = item.child(
-                p.confirm("Unshare", &format!("unshare-{id}"), cx, move |p, cx| {
+            item = item.child(p.confirm_with(
+                "Stop sharing",
+                &format!("unshare-{id}"),
+                "Stop sharing",
+                format!(
+                    "Teammates in {} will stop seeing {name} and its tasks immediately.",
+                    s(&p.data["team"]["name"])
+                ),
+                cx,
+                move |p, cx| {
                     p.run(
                         request!(
                             r::delete_workspaces_id_shares_team_id(&id, &p.segment(2))
@@ -631,8 +660,8 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
                         Page::saved,
                         cx,
                     )
-                }),
-            );
+                },
+            ));
         } else {
             let key = format!("share-{id}");
             let change = cx.listener(move |p, _: &(), _, cx| {

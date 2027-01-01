@@ -899,40 +899,13 @@ pub(super) fn dialog(p: &Page, cx: &Ctx<Page>) -> View {
     let q = &p.data["quote"];
     let saving = p.data["saving"] == true;
     let asking = p.busy && !saving;
-    let mut body = col()
-        .px(px(if p.tight { 24. } else { 32. }))
-        .pt(px(if p.tight { 28. } else { 32. }))
-        .pb(px(if p.tight { 24. } else { 28. }))
-        .gap(px(12.))
-        .child(
-            row()
-                .flex_nowrap()
-                .mb(px(-4.))
-                .child(
-                    line(s(&p.data["changeTitle"]).to_owned(), 20., 32., p.p.ink)
-                        .font_weight(FontWeight::BOLD)
-                        .flex_1(),
-                )
-                .child(
-                    ui::rows::button(
-                        "dismiss-change",
-                        "Close",
-                        p.p,
-                        cx.listener(|p, _, _, cx| {
-                            close(p, cx);
-                            cx.notify()
-                        }),
-                    )
-                    .size(px(28.))
-                    .mr(px(if p.tight { -8. } else { -12. }))
-                    .justify_center()
-                    .child(ui::icons::icon(
-                        r#"<path d="M6 18L18 6M6 6l12 12" stroke-width="2"/>"#,
-                        16.,
-                        p.p.muted,
-                    )),
-                ),
-        );
+    let prompt = ui::confirmation::Confirmation::new(
+        ui::confirmation::Variant::Neutral,
+        s(&p.data["changeTitle"]).to_owned(),
+        p.p,
+        p.tight,
+    );
+    let mut body = col().gap(px(12.));
     if let Some(msg) = p.data["changeError"].as_str() {
         body = body.child(line(msg.to_owned(), 14., 22.75, 0xe7000b))
     }
@@ -950,25 +923,16 @@ pub(super) fn dialog(p: &Page, cx: &Ctx<Page>) -> View {
         }
     }
     let available = q.is_object() || p.busy;
-    let mut footer = row()
-        .justify_end()
-        .gap(px(if p.tight { 8. } else { 12. }))
-        .when(p.tight, |d| d.flex_col_reverse().items_stretch())
-        .px(px(if p.tight { 16. } else { 20. }))
-        .py(px(12.))
-        .border_t_1()
-        .border_color(rgb(if p.dark { 0x27272a } else { 0xf3f4f6 }))
-        .bg(rgb(if p.dark { 0x121215 } else { 0xfbfcfd }))
-        .child(Action::Cancel.render(
-            "close-change",
-            if available { "Cancel" } else { "Close" },
-            p.p,
-            saving,
-            cx.listener(|p, _, _, cx| {
-                close(p, cx);
-                cx.notify()
-            }),
-        ));
+    let mut footer = prompt.footer().child(Action::Cancel.render(
+        "close-change",
+        if available { "Cancel" } else { "Close" },
+        p.p,
+        saving,
+        cx.listener(|p, _, _, cx| {
+            close(p, cx);
+            cx.notify()
+        }),
+    ));
     if available {
         let label = if costs(q) {
             format!("Change and pay {}", due(q))
@@ -986,7 +950,14 @@ pub(super) fn dialog(p: &Page, cx: &Ctx<Page>) -> View {
             }),
         ))
     }
-    col().child(body).child(footer)
+    prompt.render(
+        body,
+        footer,
+        cx.listener(|p, _, _, cx| {
+            close(p, cx);
+            cx.notify()
+        }),
+    )
 }
 fn number(p: &mut Page, key: &'static str, label: &str, initial: i64, cx: &mut Ctx<Page>) -> View {
     let new = !p.fields.contains_key(key);

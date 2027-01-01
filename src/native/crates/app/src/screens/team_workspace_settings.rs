@@ -215,21 +215,40 @@ fn open_file(p: &mut Page, path: Option<String>, cx: &mut Ctx<Page>) {
 fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(12.));
     if let Some(target) = p.choices.get("discard").cloned() {
-        let form = col()
-            .gap(px(16.))
-            .child(p.help("Your changes to the current file have not been saved."))
+        use ui::{
+            confirmation::{Confirmation, Variant},
+            forms::Action,
+        };
+        let prompt = Confirmation::new(Variant::Danger, "Discard changes?", p.p, p.tight);
+        let footer = prompt
+            .footer()
             .child(
-                row()
-                    .child(p.button("Keep editing", cx, |p, _, _| {
-                        p.choices.remove("discard");
-                    }))
-                    .child(p.button("Discard changes", cx, move |p, _, cx| {
-                        p.choices.remove("discard");
-                        p.fields.clear();
-                        open_file(p, target.strip_prefix("file:").map(str::to_string), cx)
-                    })),
-            );
-        return super::team_projects::dialog(p, "Discard changes?", form, cx);
+                p.action(Action::Cancel, false, "Keep editing", cx, |p, _, _| {
+                    p.choices.remove("discard");
+                }),
+            )
+            .child(p.action(
+                Action::Danger,
+                false,
+                "Discard changes",
+                cx,
+                move |p, _, cx| {
+                    p.choices.remove("discard");
+                    p.fields.clear();
+                    open_file(p, target.strip_prefix("file:").map(str::to_string), cx)
+                },
+            ));
+        p.question.set(Some((
+            "Discard changes?",
+            prompt.render(
+                "Your changes to the current file have not been saved.",
+                footer,
+                cx.listener(|p, _, _, cx| {
+                    p.choices.remove("discard");
+                    cx.notify()
+                }),
+            ),
+        )));
     }
     if let Some(skill) = p.choices.get("skill").cloned() {
         let Some(data) = p.read(

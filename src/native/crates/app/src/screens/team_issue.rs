@@ -499,8 +499,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     if p.mode == "delete" {
         let form = col()
             .gap(px(12.))
-            .child(p.help(format!("Delete {} for everyone?", s(&issue["identifier"]))))
-            .child(p.confirm("Delete issue", "delete", cx, move |p, cx| {
+            .child(p.confirm_with("Delete issue", "delete","Delete issue",
+                format!("Delete {} for the whole team? Its history goes with it. Its tasks stay, and stop working on it{}.",s(&issue["identifier"]),if !list(&data["subIssues"]).is_empty() && data["parent"].is_null(){"; its sub-issues become top-level issues"}else{""}),cx, move |p, cx| {
                 let back = project.clone();
                 p.run(
                     request!(
@@ -584,9 +584,13 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                 )
                             })
                             .child(
-                                p.confirm(
+                                p.confirm_with(
                                     "Unlink task",
-                                    &format!("task-{task}"),
+                                    &format!("task-{task}"), "Unlink the task",
+                                    format!("{} in {} stops working on {}. The task itself stays, and the issue {}.",
+                                        t["owner"]["name"].as_str().filter(|v|!v.is_empty()).map(|v|format!("{v}'s task")).unwrap_or_else(||"The task".into()),
+                                        t["workspace"]["name"].as_str().filter(|v|!v.is_empty()).unwrap_or("its workspace"),s(&data["issue"]["identifier"]),
+                                        if list(&data["tasks"]).len()>1 {"follows the others"} else {"keeps its status"}),
                                     cx,
                                     move |p, cx| {
                                         p.run(

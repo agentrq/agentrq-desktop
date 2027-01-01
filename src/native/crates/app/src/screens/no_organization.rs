@@ -7,7 +7,7 @@ use super::{account::*, account_delete, invitation};
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     if p.mode == "delete" {
         let body = account_delete::render(p, None, cx);
-        return p.layout("Delete your account?", "", body);
+        p.question.set(Some(("Delete your account?", body)));
     }
     let Some(data) = invitation::incoming(p, cx) else {
         return p.wait(cx);

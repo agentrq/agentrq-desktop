@@ -2079,6 +2079,13 @@ impl Desktop {
             let remove = a.shares.iter().any(|s| s.team_id == team.id);
             let note = id.to_owned();
             let title = team.name.clone().unwrap_or_default();
+            let unshare = format!(
+                "Teammates in {title} will stop seeing {} immediately.",
+                a.doc
+                    .as_ref()
+                    .and_then(|d| d.title.as_deref())
+                    .unwrap_or("this note")
+            );
             side = side.child(
                 button(
                     format!("team-{}", team.id.as_deref().unwrap_or_default()),
@@ -2098,7 +2105,7 @@ impl Desktop {
                         if remove {
                             t.ask(
                                 "Stop sharing",
-                                "Stop sharing this note?".into(),
+                                unshare.clone(),
                                 "Stop sharing",
                                 p,
                                 w,

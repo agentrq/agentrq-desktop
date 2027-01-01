@@ -579,7 +579,8 @@ pub(super) fn dialog(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     } else {
         ("Rotate the signing secret?","Deliveries are signed with a new secret from now on. The old one keeps signing beside it for 24 hours, so your endpoint can switch to the new one without missing a message.".into(),"Rotate")
     };
-    col().gap(px(16.)).child(line(title,18.,24.,p.p.ink).font_weight(Weight::BOLD)).child(line(body,14.,20.,p.p.quiet)).child(row().justify_end().child(p.action(Action::Secondary,false,"Cancel",cx,|p,_,cx|cancel(p,cx))).child(p.action(Action::Danger,false,label,cx,move|p,_,cx|{
+    use ui::confirmation::{Confirmation, Variant};
+    Confirmation::new(if del{Variant::Danger}else{Variant::Warning},title,p.p,p.tight).prompt(body,label,p.busy,cx,cancel,move|p,cx|{
  let ws=p.segment(2);let id=p.query("webhook");
  cancel(p,cx);
  if del{
@@ -590,7 +591,7 @@ pub(super) fn dialog(p: &mut Page, cx: &mut Ctx<Page>) -> View {
  receive(p,v,format!("New secret made. Give it to your endpoint: the old one keeps signing until {until}."));
  },cx)
  }
- })))
+ })
 }
 fn compact(
     p: &Page,

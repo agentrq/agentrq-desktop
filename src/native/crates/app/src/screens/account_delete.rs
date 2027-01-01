@@ -65,7 +65,7 @@ fn fallback_skips_the_removed_membership() {
 }
 
 pub(super) fn dismiss(p: &mut Page, cx: &mut Ctx<Page>) {
-    if !p.busy {
+    if !p.busy && p.choices.remove("discard").is_none() {
         p.set_mode("");
         cx.notify();
     }
@@ -140,10 +140,9 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
     } else {
         ("Delete this organization?", "Its workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good, agents on its machines that are online stop, and open invitations are taken back.".to_owned())
     };
-    let mut body = col()
-        .gap(px(12.))
-        .child(p.heading(title))
-        .child(p.help(warning));
+    let mut body = col().gap(px(12.)).child(warning);
+    let prompt =
+        ui::confirmation::Confirmation::new(ui::confirmation::Variant::Danger, title, p.p, p.tight);
     if account {
         if !elsewhere.is_empty() {
             body = body.child(p.help(format!(
@@ -166,19 +165,23 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
             request!(r::get_billing_founded()),
             cx,
         ) else {
-            if p.error.is_empty() {
-                return body.child(p.help("Looking for a subscription that would end…"));
-            }
-            return body.child(p.help("Whether a subscription would end, and until when it is paid for, could not be read."))
-                .child(p.button("Try again",cx,|p,_,_|p.error.clear())).child(p.choose("Cancel","",cx));
+            let footer = prompt.footer().child(p.choose("Cancel", "", cx));
+            let body = if p.error.is_empty() {
+                body.child(p.help("Looking for a subscription that would end…"))
+            } else {
+                body.child(p.help("Whether a subscription would end, and until when it is paid for, could not be read."))
+                    .child(p.button("Try again",cx,|p,_,_|p.error.clear()))
+            };
+            return prompt.render(body, footer, cx.listener(|p, _, _, cx| dismiss(p, cx)));
         };
         if !reply["subscriptions"].is_array() {
-            return body
+            let footer = prompt.footer().child(p.choose("Close", "", cx));
+            let body = body
                 .child(p.help("Subscriptions could not be verified."))
                 .child(p.button("Try again", cx, |p, _, _| {
                     p.data.as_object_mut().unwrap().remove("subscriptions");
-                }))
-                .child(p.choose("Close", "", cx));
+                }));
+            return prompt.render(body, footer, cx.listener(|p, _, _, cx| dismiss(p, cx)));
         }
         for sub in list(&reply["subscriptions"]).iter().filter(|sub| {
             org_id
@@ -233,49 +236,46 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
     if !account {
         body = body.child(p.help("You then work in your other organization."));
     }
-    body.child(p.field("confirmation", &format!("Type {name} to confirm."), "", cx))
-        .child(
-            row()
-                .flex_wrap()
-                .justify_end()
-                .gap(px(8.))
-                .child(p.choose(close, "", cx))
-                .child(p.action(
-                    ui::forms::Action::Danger,
-                    !matches(p.fields["confirmation"].read(cx).value(), &name),
-                    if account {
-                        "Delete my account"
-                    } else {
-                        "Delete organization"
-                    },
-                    cx,
-                    move |p, _, cx| {
-                        if !matches(p.fields["confirmation"].read(cx).value(), &name) {
-                            p.error = "The confirmation does not match.".into();
-                            return;
-                        }
-                        if account {
-                            p.run(
-                                request!(r::delete_account(&r::DeleteAccountBody {
-                                    confirmation: Some(name.clone()),
-                                    ..Default::default()
-                                })),
-                                |p, _, cx| p.sign_out(cx),
-                                cx,
-                            )
-                        } else {
-                            p.run(
-                                request!(r::delete_organization(&r::DeleteRequest {
-                                    name: Some(name.clone()),
-                                    ..Default::default()
-                                })),
-                                removed,
-                                cx,
-                            )
-                        }
-                    },
-                )),
-        )
+    let body = body.child(p.field("confirmation", &format!("Type {name} to confirm."), "", cx));
+    let footer = prompt
+        .footer()
+        .child(p.choose(close, "", cx))
+        .child(p.action(
+            ui::forms::Action::Danger,
+            !matches(p.fields["confirmation"].read(cx).value(), &name),
+            if account {
+                "Delete my account"
+            } else {
+                "Delete organization"
+            },
+            cx,
+            move |p, _, cx| {
+                if !matches(p.fields["confirmation"].read(cx).value(), &name) {
+                    p.error = "The confirmation does not match.".into();
+                    return;
+                }
+                if account {
+                    p.run(
+                        request!(r::delete_account(&r::DeleteAccountBody {
+                            confirmation: Some(name.clone()),
+                            ..Default::default()
+                        })),
+                        |p, _, cx| p.sign_out(cx),
+                        cx,
+                    )
+                } else {
+                    p.run(
+                        request!(r::delete_organization(&r::DeleteRequest {
+                            name: Some(name.clone()),
+                            ..Default::default()
+                        })),
+                        removed,
+                        cx,
+                    )
+                }
+            },
+        ));
+    prompt.render(body, footer, cx.listener(|p, _, _, cx| dismiss(p, cx)))
 }
 #[test]
 fn exact_confirmation() {
