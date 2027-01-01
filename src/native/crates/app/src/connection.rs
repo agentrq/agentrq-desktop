@@ -165,6 +165,8 @@ impl Desktop {
                 if self.toast.as_deref() == Some("Disconnected. Reconnecting…") {
                     self.toast = None;
                 }
+                // Events missed while away are not sent again.
+                self.pages.refresh();
                 if !self.connection.team_id.is_empty() {
                     cx.emit(crate::screens::account::TeamChanged(
                         self.connection.team_id.clone(),

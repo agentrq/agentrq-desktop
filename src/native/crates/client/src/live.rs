@@ -203,7 +203,7 @@ enum Command {
     Page(String, usize),
     Loaded(String, usize, u64, Result<Vec<Task>>),
     Resync,
-    Sync(u64, Result<(bool, Vec<Workspace>, Vec<Task>)>),
+    Sync(u64, Result<(bool, Vec<Workspace>, Vec<Window>)>),
     Detail(String, u64, Result<Box<routes::TaskDetailEnvelope>>),
     Connected,
     Down(Error),
@@ -272,6 +272,8 @@ struct Store {
     opened: HashMap<String, String>,
     workspace_changes: HashMap<String, u64>,
     reads: HashMap<String, u64>,
+    // The rows loaded for each filter, which a paged client reads again.
+    windows: HashMap<String, usize>,
 }
 impl Store {
     fn thread(&mut self, id: &str) -> &mut Thread {
@@ -416,12 +418,58 @@ impl Store {
         Ok(gap)
     }
     fn reconcile(&mut self, rev: u64, workspaces: Vec<Workspace>, tasks: Vec<Task>) {
-        let ids: HashSet<String> = tasks.iter().filter_map(|t| t.id.clone()).collect();
-        self.state
-            .tasks
-            .retain(|id, _| ids.contains(id) || self.touched.get(id).is_some_and(|n| *n > rev));
+        self.keep(rev, &tasks, |_| false);
         self.merge_page(rev, tasks);
         self.replace_spaces(rev, workspaces);
+    }
+    // The loaded pages, read again. A task open on screen may be on none of
+    // them: its own read says whether it is still there.
+    fn refresh(&mut self, rev: u64, windows: Vec<Window>) {
+        let mut tasks = Vec::new();
+        for w in windows {
+            // A window grown since this was asked has its own answer coming.
+            if self
+                .windows
+                .get(&w.filter)
+                .is_none_or(|rows| *rows == w.rows)
+            {
+                self.loaded(w.filter, w.rows, w.tasks.len());
+            }
+            tasks.extend(w.tasks);
+        }
+        let open: HashSet<String> = self.opened.keys().cloned().collect();
+        self.keep(rev, &tasks, |id| open.contains(id));
+        self.merge_page(rev, tasks);
+    }
+    // Forget what a complete answer no longer has, unless it changed since the
+    // question or holds messages still queued on this device.
+    fn keep(&mut self, rev: u64, tasks: &[Task], also: impl Fn(&str) -> bool) {
+        let ids: HashSet<&str> = tasks.iter().filter_map(|t| t.id.as_deref()).collect();
+        let gone: Vec<String> = self
+            .state
+            .tasks
+            .iter()
+            .filter(|(id, t)| {
+                !ids.contains(id.as_str())
+                    && !also(id)
+                    && t.local_queue == 0
+                    && self.touched.get(*id).is_none_or(|n| *n <= rev)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in gone {
+            self.remove(&id);
+        }
+    }
+    fn remove(&mut self, id: &str) {
+        self.state.tasks.remove(id);
+        self.state.changed.insert(id.into());
+    }
+    fn loaded(&mut self, filter: String, rows: usize, found: usize) {
+        self.state
+            .pages
+            .insert(filter.clone(), (found == rows).then_some(rows));
+        self.windows.insert(filter, rows);
     }
     fn merge_page(&mut self, rev: u64, tasks: Vec<Task>) {
         for task in tasks {
@@ -486,16 +534,37 @@ fn page_filter(filter: &str) -> (&'static str, &'static str) {
         _ => ("status", "ongoing,blocked,notstarted,cron"),
     }
 }
-async fn page(api: &Api, filter: &str, offset: usize) -> Result<Vec<Task>> {
-    let (key, value) = page_filter(filter);
-    routes::get_tasks()
-        .query(key, value)
-        .query("offset", offset)
-        .query("limit", PAGE)
-        .send(api)
-        .await?
-        .tasks
-        .ok_or(Error::Invalid("no task list"))
+// The first `rows` tasks of a filter. Read from the top each time: a task
+// finished since the last page moves those below it up, past an offset.
+async fn window(api: &Api, filter: String, rows: usize) -> Result<Window> {
+    let (key, value) = page_filter(&filter);
+    let mut tasks = Vec::new();
+    while tasks.len() < rows {
+        let limit = (rows - tasks.len()).min(50);
+        let part = routes::get_tasks()
+            .query(key, value)
+            .query("offset", tasks.len())
+            .query("limit", limit)
+            .send(api)
+            .await?
+            .tasks
+            .ok_or(Error::Invalid("no task list"))?;
+        let short = part.len() < limit;
+        tasks.extend(part);
+        if short {
+            break;
+        }
+    }
+    Ok(Window {
+        filter,
+        rows,
+        tasks,
+    })
+}
+struct Window {
+    filter: String,
+    rows: usize,
+    tasks: Vec<Task>,
 }
 
 #[test]
@@ -531,7 +600,11 @@ fn filtered_pages_are_partial_and_keep_concurrent_changes() {
     assert_eq!(store.state.tasks["a"].task.title.as_deref(), Some("live"));
 }
 
-async fn sync(api: &Api, paged: bool) -> Result<(bool, Vec<Workspace>, Vec<Task>)> {
+async fn sync(
+    api: &Api,
+    paged: bool,
+    mut loaded: HashMap<String, usize>,
+) -> Result<(bool, Vec<Workspace>, Vec<Window>)> {
     let reply = routes::get_workspaces().send(api).await?;
     let has_archived = reply
         .additional
@@ -540,7 +613,12 @@ async fn sync(api: &Api, paged: bool) -> Result<(bool, Vec<Workspace>, Vec<Task>
         .unwrap_or(false);
     let ws = reply.workspaces.ok_or(Error::Invalid("no workspaces"))?;
     if paged {
-        return Ok((has_archived, ws, page(api, "active", 0).await?));
+        loaded.entry("active".into()).or_insert(PAGE);
+        let mut windows = Vec::new();
+        for (filter, rows) in loaded {
+            windows.push(window(api, filter, rows).await?);
+        }
+        return Ok((has_archived, ws, windows));
     }
     let mut tasks = Vec::new();
     loop {
@@ -557,7 +635,12 @@ async fn sync(api: &Api, paged: bool) -> Result<(bool, Vec<Workspace>, Vec<Task>
             break;
         }
     }
-    Ok((has_archived, ws, tasks))
+    let all = Window {
+        filter: String::new(),
+        rows: 0,
+        tasks,
+    };
+    Ok((has_archived, ws, vec![all]))
 }
 fn detail(api: Api, tx: Sender, w: String, id: String, rev: u64) {
     tokio::spawn(async move {
@@ -637,7 +720,9 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                     let tx = tx.clone();
                     let rev = store.revision;
                     tokio::spawn(async move {
-                        let result = page(&api, &filter, offset).await;
+                        let result = window(&api, filter.clone(), offset + PAGE)
+                            .await
+                            .map(|w| w.tasks);
                         let _ = tx.send(Command::Loaded(filter, offset, rev, result));
                     });
                 }
@@ -646,10 +731,10 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                 loading.remove(&filter);
                 match result {
                     Ok(tasks) => {
-                        store
-                            .state
-                            .pages
-                            .insert(filter, (tasks.len() == PAGE).then_some(offset + PAGE));
+                        store.loaded(filter, offset + PAGE, tasks.len());
+                        // Newer than any whole read still on its way, which
+                        // must not drop the rows only this one asked for.
+                        store.revision += 1;
                         store.merge_page(rev, tasks);
                     }
                     Err(err) => errors.push(err),
@@ -720,6 +805,10 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                 }
                 Err(e) if store.reads.get(&id) == Some(&rev) => {
                     store.reads.remove(&id);
+                    if matches!(e, Error::Http(404, _)) {
+                        store.opened.remove(&id);
+                        store.remove(&id);
+                    }
                     errors.push(e);
                 }
                 _ => {}
@@ -727,17 +816,16 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
             Some(Command::Sync(rev, result)) => {
                 syncing = false;
                 match result {
-                    Ok((has_archived, ws, tasks)) => {
+                    Ok((has_archived, ws, windows)) => {
                         retry = None;
                         retry_delay = sse::INITIAL_RECONNECT_DELAY;
                         store.state.has_archived = has_archived;
                         if paged {
-                            let next = (tasks.len() == PAGE).then_some(PAGE);
-                            store.state.pages.entry("active".into()).or_insert(next);
                             store.replace_spaces(rev, ws);
-                            store.merge_page(rev, tasks);
+                            store.refresh(rev, windows);
                         } else {
-                            store.reconcile(rev, ws, tasks);
+                            let all = windows.into_iter().flat_map(|w| w.tasks).collect();
+                            store.reconcile(rev, ws, all);
                         }
                         for (id, w) in store.opened.clone() {
                             store.fetch(&api, &tx, w, id);
@@ -759,8 +847,9 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
             let api = api.clone();
             let tx = tx.clone();
             let rev = store.revision;
+            let loaded = store.windows.clone();
             tokio::spawn(async move {
-                let _ = tx.send(Command::Sync(rev, sync(&api, paged).await));
+                let _ = tx.send(Command::Sync(rev, sync(&api, paged, loaded).await));
             });
         }
     }
@@ -1070,6 +1159,87 @@ mod tests {
                 let frame = frames.recv().await.unwrap();
                 if frame.state.workspaces.contains_key("w") {
                     assert!(frame.state.has_archived);
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+    }
+    #[tokio::test]
+    async fn a_reconnect_drops_what_left_the_loaded_pages() {
+        use crate::test_server::{Step, TestServer, reply, send};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let changed = std::sync::Arc::new(AtomicBool::new(false));
+        let (server_changed, dropped) = (changed.clone(), AtomicBool::new(false));
+        let server = TestServer::start(move |r| {
+            let (path, query) = r.target.split_once('?').unwrap_or((&r.target, ""));
+            let number = |name: &str| {
+                query
+                    .split('&')
+                    .find_map(|v| {
+                        v.strip_prefix(name)?
+                            .strip_prefix('=')?
+                            .parse::<usize>()
+                            .ok()
+                    })
+                    .unwrap_or_default()
+            };
+            match path {
+                // The first stream ends once the server's list has changed.
+                "/api/v1/events/stream" => {
+                    let mut steps = vec![send(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
+                    )];
+                    if dropped.swap(true, Ordering::SeqCst) {
+                        steps.push(Step::Wait(30_000));
+                    } else {
+                        steps.push(Step::Wait(1_500));
+                    }
+                    steps
+                }
+                "/api/v1/workspaces" => reply("200 OK", &[], r#"{"workspaces":[{"id":"w"}]}"#),
+                "/api/v1/tasks" => {
+                    // Three of the first twenty were finished elsewhere.
+                    let gone = if server_changed.load(Ordering::SeqCst) {
+                        &[0, 1, 12][..]
+                    } else {
+                        &[]
+                    };
+                    let tasks: Vec<Value> = (0..30)
+                        .filter(|i| !gone.contains(i))
+                        .skip(number("offset"))
+                        .take(number("limit"))
+                        .map(|i| json!({"id":format!("t{i}"),"workspaceId":"w"}))
+                        .collect();
+                    reply("200 OK", &[], &json!({"tasks":tasks}).to_string())
+                }
+                _ => reply("404 Not Found", &[], ""),
+            }
+        })
+        .await;
+        let live = Live::paged(Api::new(&server.url).unwrap()).unwrap();
+        let mut frames = live.subscribe();
+        let ids = |range: &mut dyn Iterator<Item = usize>| -> HashSet<String> {
+            range.map(|i| format!("t{i}")).collect()
+        };
+        timeout(Duration::from_secs(12), async {
+            let (mut asked, mut opened) = (false, false);
+            loop {
+                let frame = frames.recv().await.unwrap();
+                let have: HashSet<String> = frame.state.tasks.keys().cloned().collect();
+                if !asked && have == ids(&mut (0..10)) {
+                    asked = true;
+                    // The server loses three tasks before the next page is read.
+                    changed.store(true, Ordering::SeqCst);
+                    live.page("active".into(), 10);
+                } else if !opened && have == ids(&mut (0..23).filter(|i| ![0, 1, 12].contains(i))) {
+                    assert_eq!(frame.state.pages["active"], Some(20));
+                    // Its own read answers 404: it was deleted.
+                    opened = true;
+                    live.open_task("w", "t5");
+                } else if opened && !have.contains("t5") {
+                    assert!(frame.state.changed.contains("t5"));
                     break;
                 }
             }
