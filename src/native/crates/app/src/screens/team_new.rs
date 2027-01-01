@@ -13,11 +13,12 @@ fn create(p: &mut Page, cx: &mut Ctx<Page>) {
         p.error = "Enter a team name of up to 100 characters.".into();
         return;
     }
-    p.run(
+    p.run_then(
         request!(r::post_teams(&r::TeamNameRequest {
             name: Some(name),
             ..Default::default()
         })),
+        Page::teams_changed,
         |p, v, cx| {
             p.refresh_teams(cx);
             p.go(

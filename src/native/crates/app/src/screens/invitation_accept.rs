@@ -94,8 +94,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             if p.busy { "Joining…" } else { "Accept" },
             cx,
             move |p, _, cx| {
-                p.run(
+                p.run_then(
                     request!(r::post_invitations_accept(&body)),
+                    Page::teams_changed,
                     invitations::joined,
                     cx,
                 )

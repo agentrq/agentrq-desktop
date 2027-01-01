@@ -67,7 +67,7 @@ fn answer(p: &mut Page, id: String, accept: bool, cx: &mut Ctx<Page>) {
     p.data["answered"] = json!(true);
     let single = !link_token(&p.path).is_empty();
     let key = id.clone();
-    p.run(
+    p.run_then(
         move |api, _| async move {
             let result = if accept {
                 r::post_organization_invitations_id_accept(&key)
@@ -95,6 +95,11 @@ fn answer(p: &mut Page, id: String, accept: bool, cx: &mut Ctx<Page>) {
                     }
                     Ok(reply)
                 }
+            }
+        },
+        move |d, v, cx| {
+            if accept {
+                Page::switched(d, v, cx)
             }
         },
         move |p, mut v, cx| {

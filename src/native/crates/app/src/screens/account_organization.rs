@@ -205,8 +205,9 @@ pub(super) fn question(p: &Page, cx: &Ctx<Page>) -> View {
         .prompt(desc, confirm, p.busy, cx, cancel, move |p, cx| {
             cancel(p, cx);
             match s(&p.data["question"]["kind"]) {
-                "leave" => p.run(
+                "leave" => p.run_then(
                     request!(r::delete_organization_membership()),
+                    account_delete::left(p),
                     account_delete::removed,
                     cx,
                 ),

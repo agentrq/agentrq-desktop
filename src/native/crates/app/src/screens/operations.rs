@@ -799,10 +799,11 @@ impl Ops {
             .then(|| (self.owner.clone(), self.profile.clone(), self.route.clone()));
         cx.spawn(async move |weak, cx| {
             let result = task.await;
+            let open = weak.upgrade().is_some();
             if let Some((owner, profile, route)) = receipt
                 && owner
                     .update(cx, |d, cx| {
-                        d.report_background_save(&profile, &route, &result, cx)
+                        d.report_background_save(&profile, &route, open, &result, cx)
                     })
                     .unwrap_or(false)
             {

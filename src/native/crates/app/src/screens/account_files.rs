@@ -430,6 +430,9 @@ impl Page {
                             }
                         };
                         if p.busy {
+                            p.error =
+                                "The export was not started: the page was busy. Try again.".into();
+                            cx.notify();
                             return;
                         }
                         p.run(
@@ -476,7 +479,10 @@ impl Page {
         cx: &mut Ctx<Page>,
     ) {
         let saved = bytes.clone();
-        self.run(
+        // The first upload only asks what the file holds.
+        let write = approval.is_some();
+        self.execute(
+            write,
             move |api, account| async move {
                 macro_rules! send {
                     ($req:expr) => {{
@@ -501,6 +507,7 @@ impl Page {
                 };
                 Ok(response)
             },
+            |_, _, _| {},
             move |p, mut v, _| {
                 if p.upload_bytes.is_some() && keep_review(&mut p.data["import"], &v) {
                     return;

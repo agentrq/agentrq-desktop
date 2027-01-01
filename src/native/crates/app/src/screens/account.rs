@@ -607,7 +607,17 @@ impl Page {
     pub fn refresh_teams(&self, cx: &mut Context<Self>) {
         let _ = self
             .desktop
-            .update(cx, |d, _| d.dispatch(crate::worker::Command::Teams));
+            .update(cx, |d, cx| Self::teams_changed(d, &Value::Null, cx));
+    }
+    pub fn teams_changed(d: &mut Desktop, _: &Value, _: &mut Context<Desktop>) {
+        d.dispatch(crate::worker::Command::Teams)
+    }
+    /// The rest of [`Page::switch`] for a page that was left meanwhile.
+    pub fn switched(d: &mut Desktop, reply: &Value, cx: &mut Context<Desktop>) {
+        match reply["accountId"].as_str().filter(|id| !id.is_empty()) {
+            Some(id) => d.switch_account(id.to_owned(), cx),
+            None => d.reload_account(),
+        }
     }
     pub fn go(&self, path: &str, cx: &mut Context<Self>) {
         let _ = self.desktop.update(cx, |d, cx| {
@@ -809,12 +819,38 @@ impl Page {
     ) where
         F: Future<Output = client::api::Result<Value>> + Send + 'static,
     {
-        self.execute(true, work, done, cx)
+        self.execute(true, work, |_, _, _| {}, done, cx)
     }
-    fn execute<F>(
+    /// A write that changes more than its page: `follow` does the rest when
+    /// the answer comes after the page was left.
+    pub fn run_then<F>(
+        &mut self,
+        work: impl FnOnce(Api, String) -> F + Send + 'static,
+        follow: impl FnOnce(&mut Desktop, &Value, &mut Context<Desktop>) + 'static,
+        done: impl FnOnce(&mut Self, Value, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = client::api::Result<Value>> + Send + 'static,
+    {
+        self.execute(true, work, follow, done, cx)
+    }
+    /// A request that changes nothing of the person's, so nothing is said of
+    /// it once its page was left.
+    pub fn fetch<F>(
+        &mut self,
+        work: impl FnOnce(Api, String) -> F + Send + 'static,
+        done: impl FnOnce(&mut Self, Value, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = client::api::Result<Value>> + Send + 'static,
+    {
+        self.execute(false, work, |_, _, _| {}, done, cx)
+    }
+    pub(super) fn execute<F>(
         &mut self,
         write: bool,
         work: impl FnOnce(Api, String) -> F + Send + 'static,
+        follow: impl FnOnce(&mut Desktop, &Value, &mut Context<Desktop>) + 'static,
         done: impl FnOnce(&mut Self, Value, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) where
@@ -858,11 +894,19 @@ impl Page {
                         .block_on(work(api, account))
                 })
                 .await;
+            let open = view.upgrade().is_some();
             if write
                 && route.starts_with('/')
                 && owner
                     .update(cx, |d, cx| {
-                        d.report_background_save(&profile, &route, &result, cx)
+                        let left = d.report_background_save(&profile, &route, open, &result, cx);
+                        if left
+                            && let Ok(value) = &result
+                            && crate::shell::receipt::refused(value).is_none()
+                        {
+                            follow(d, value, cx)
+                        }
+                        left
                     })
                     .unwrap_or(false)
             {
@@ -899,7 +943,11 @@ impl Page {
             .rounded(px(6.))
             .bg(rgb(self.p.hover))
             .child(self.help("Changed by someone else: reload to see it"))
-            .child(self.button("Reload", cx, |p, _, _| p.reload_team()))
+            .child(self.button("Reload", cx, |p, _, _| {
+                // The form now shows what changed, so it saves over that.
+                p.choices.remove("edit-version");
+                p.reload_team()
+            }))
     }
     pub(super) fn invalidate(&mut self, key: &str) {
         if let Some(data) = self.data.as_object_mut() {
@@ -995,6 +1043,7 @@ impl Page {
             self.execute(
                 false,
                 work,
+                |_, _, _| {},
                 move |page, value, _| page.data[key] = value,
                 cx,
             );
@@ -1201,13 +1250,14 @@ impl Page {
             p.reload(cx);
             return;
         };
-        p.run(
+        p.run_then(
             request!(r::post_auth_refresh_account(
                 &r::PostAuthRefreshAccountBody {
                     account_id: Some(id.into()),
                     ..Default::default()
                 }
             )),
+            |d, _, _| d.reload_account(),
             |p, _, cx| p.reload(cx),
             cx,
         )

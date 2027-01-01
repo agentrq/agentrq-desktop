@@ -714,7 +714,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             let cursor = s(&history["nextCursor"]).to_owned();
             if !cursor.is_empty() {
                 b = b.child(p.button("Load more", cx, move |p, _, cx| {
-                    p.run(
+                    p.fetch(
                         request!(
                             r::get_teams_team_issues_id_history(&team, &id)
                                 .query("cursor", &cursor)

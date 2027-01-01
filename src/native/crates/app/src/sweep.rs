@@ -905,6 +905,10 @@ impl Harness {
                             Err(e) => Update::Failed(Some(key), screens::account::explain(e)),
                         }
                     }
+                    Command::Teams => match r::get_teams().send(api).await {
+                        Ok(reply) => Update::Teams(reply.teams.unwrap_or_default()),
+                        Err(_) => return None,
+                    },
                     Command::Team(id) if !id.is_empty() => {
                         let (id, tasks) = worker::team_tasks(api.clone(), id).await;
                         match tasks {
@@ -922,7 +926,9 @@ impl Harness {
                     Command::Open(None)
                     | Command::Team(_)
                     | Command::Picture(_)
-                    | Command::People(_) => return None,
+                    | Command::People(_)
+                    // The account is read again. It is the same one here.
+                    | Command::Activate(_) => return None,
                     Command::Queued(ref key,..) | Command::Configure(ref key,_) | Command::Handoff(ref key,..) => {
                         let key=key.clone();
                         let queued=matches!(cmd,Command::Queued(..));

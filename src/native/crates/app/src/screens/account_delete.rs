@@ -28,16 +28,25 @@ pub(super) fn removed(p: &mut Page, _: Value, cx: &mut Ctx<Page>) {
 fn resume(p: &mut Page, cx: &mut Ctx<Page>) {
     // An empty id returns to the personal account or no-organization page.
     let account_id = Some(s(&p.data["removed"]).to_string());
-    p.run(
+    p.run_then(
         request!(r::post_auth_refresh_account(
             &r::PostAuthRefreshAccountBody {
                 account_id,
                 ..Default::default()
             }
         )),
+        |d, _, _| d.reload_account(),
         |p, _, cx| p.reload(cx),
         cx,
     )
+}
+
+/// The rest of [`removed`] for a page that was left meanwhile.
+pub(super) fn left(
+    p: &Page,
+) -> impl FnOnce(&mut crate::Desktop, &Value, &mut Ctx<crate::Desktop>) + use<> {
+    let next = remaining_account(&p.data["user"], &p.data["accounts"]);
+    move |d, _, cx| d.switch_account(next, cx)
 }
 
 pub(super) fn recovery(p: &Page, cx: &Ctx<Page>) -> View {
@@ -418,20 +427,22 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
                     return;
                 }
                 if account {
-                    p.run(
+                    p.run_then(
                         request!(r::delete_account(&r::DeleteAccountBody {
                             confirmation: Some(name.clone()),
                             ..Default::default()
                         })),
+                        |d, _, _| d.leave(crate::worker::Command::AccountGone),
                         |p, _, cx| p.account_gone(cx),
                         cx,
                     )
                 } else {
-                    p.run(
+                    p.run_then(
                         request!(r::delete_organization(&r::DeleteRequest {
                             name: Some(name.clone()),
                             ..Default::default()
                         })),
+                        left(p),
                         removed,
                         cx,
                     )

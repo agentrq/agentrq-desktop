@@ -25,7 +25,7 @@ pub(super) fn render(page: &mut Page, cx: &mut Ctx<Page>) -> View {
     .when(page.mode=="checked",|d|d.child(line("Still locked.",12.,16.,0xb45309).mt(px(12.))))
     .child(page.button(if page.busy{"Checking…"}else{"Try again"},cx,|page,_,cx|{
         if page.demo{page.mode="checked".into();return}
-        page.run(request!(r::get_auth_user()),|page,user,cx|{
+        page.fetch(request!(r::get_auth_user()),|page,user,cx|{
             if user["license"]["locked"]==true{page.data["user"]=user;page.mode="checked".into()}else{page.go("/",cx)}
         },cx)
     }).mt(px(24.)));

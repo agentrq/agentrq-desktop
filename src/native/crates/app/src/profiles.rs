@@ -711,13 +711,14 @@ fn organization_rows(
                 if !to.is_empty() {
                     page.go(to, cx)
                 } else if !active {
-                    page.run(
+                    page.run_then(
                         request!(r::post_auth_refresh_account(
                             &r::PostAuthRefreshAccountBody {
                                 account_id: Some(id.clone()),
                                 ..Default::default()
                             }
                         )),
+                        |d, _, _| d.reload_account(),
                         |p, _, cx| p.reload(cx),
                         cx,
                     )

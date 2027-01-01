@@ -130,9 +130,11 @@ impl Page {
                 ui::typography::Style::Label.text(label.to_owned(), self.p)
             })
             .child(editor)
-            .when(conflict, |d| {
-                d.child(self.help(format!("Current server value · {value}")))
-            })
+            .when(conflict, |d| d.child(self.server_value(value)))
+    }
+    /// What somebody else saved meanwhile, under the text that would replace it.
+    pub(in crate::screens) fn server_value(&self, value: &str) -> Div {
+        self.help(format!("Current server value · {value}"))
     }
     pub(in crate::screens) fn edited(&self, key: &str, cx: &Context<Self>) -> bool {
         self.fields.get(key).is_some_and(|editor| {

@@ -523,7 +523,7 @@ fn deliveries(p: &mut Page, ro: bool, cx: &mut Ctx<Page>) -> View {
             "Load more",
             cx,
             move |p, _, cx| {
-                p.run(
+                p.fetch(
                     request!(
                         r::get_workspaces_id_webhooks_hook_deliveries(&ws, &id)
                             .query("limit", 25)

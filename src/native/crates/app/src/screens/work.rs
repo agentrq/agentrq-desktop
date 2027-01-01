@@ -841,22 +841,34 @@ impl Desktop {
     fn answered_elsewhere(&mut self, route: &str, result: ApiResult<Value>) {
         self.work.refresh();
         let failed = match result {
-            Ok(data) => data["error"]
-                .as_str()
-                .or_else(|| {
-                    data["conflict"]
-                        .as_str()
-                        .map(|_| "it changed on the server")
-                })
-                .map(String::from)
-                .ok_or(data["launchError"].as_str().map(String::from)),
+            Ok(data) => {
+                // The form is kept, and a retry goes to the fork it made.
+                if let Some(fork) = data["forked"].as_str().filter(|id| !id.is_empty()) {
+                    let form = (base(route).to_owned(), "target".into());
+                    self.work.values.insert(form, fork.to_owned());
+                }
+                match crate::shell::receipt::refused(&data) {
+                    Some(why) => Ok(why),
+                    None => {
+                        self.toast = Some(
+                            crate::shell::receipt::unfinished(&data)
+                                .unwrap_or("Saved.")
+                                .into(),
+                        );
+                        if self.show_hook_address(&data) {
+                            return;
+                        }
+                        Err(data["launchError"].as_str().map(String::from))
+                    }
+                }
+            }
             Err(e) => {
                 self.toast = Some(Self::save_failure(&e, &failure_reason(&e)));
                 return;
             }
         };
         match failed {
-            Ok(reason) => self.toast = Some(format!("Not saved: {reason}")),
+            Ok(why) => self.toast = Some(why),
             Err(launch) if base(route).ends_with("/new") => {
                 let here = std::mem::replace(&mut self.work.route, route.into());
                 self.work.clear();
@@ -866,7 +878,7 @@ impl Desktop {
                     None => "Created.".into(),
                 });
             }
-            Err(_) => self.toast = Some("Saved.".into()),
+            Err(_) => {}
         }
     }
 }
@@ -1294,6 +1306,11 @@ mod tests {
                         "Not saved: it changed on the server",
                         true,
                     ),
+                    (
+                        json!({"conflicts":{"Mission":"theirs"}}),
+                        "Not saved: it changed on the server",
+                        true,
+                    ),
                 ] {
                     draft(d);
                     d.answered_elsewhere("/workspaces/new", Ok(answer));
@@ -1306,7 +1323,85 @@ mod tests {
                 d.answered_elsewhere("/workspaces/w0/settings", Ok(json!({})));
                 assert_eq!(d.toast.as_deref(), Some("Saved."));
                 assert!(kept(d));
+                // A task that was refused goes to the fork already made for it.
+                let fork = json!({"forked":"made","error":"No room."});
+                d.answered_elsewhere("/tasks/new?fork=a", Ok(fork));
+                d.work.route = "/tasks/new".into();
+                assert_eq!(d.work.get("target"), "made");
+                // The new address of a hook is in this answer only.
+                let hook = json!({"id":"h1","urlWithToken":"https://hook.test/?t=1"});
+                d.answered_elsewhere("/tasks/paused", Ok(hook));
+                assert_eq!(d.path, "/events/hooks/h1");
+                let address = ("h1".to_owned(), "https://hook.test/?t=1".to_owned());
+                assert_eq!(d.new_hook_url, Some(address));
+                assert!(d.toast.as_deref().unwrap().contains("Copy the new address"));
             })
         });
+    }
+    #[gpui::test]
+    fn an_answer_after_leaving_is_told_and_finished(cx: &mut TestAppContext) {
+        use crate::screens::account::Page;
+        let (app, cx) =
+            cx.add_window_view(|_, _| Desktop::new("/teams/t/settings".into(), true, false));
+        let route = "/teams/t/settings";
+        // What was asked, the answer, what is said, and whether the rest is done.
+        for (write, here, answer, said, rest) in [
+            (true, false, json!({}), Some("Saved."), true),
+            (
+                true,
+                false,
+                json!({"failure":"Maybe paid."}),
+                Some("Maybe paid."),
+                false,
+            ),
+            (true, false, json!("No."), Some("Not saved: No."), false),
+            (false, false, json!({"failure":"No."}), None, false),
+            // The page is open again, but is not the one that asked.
+            (true, true, json!("No."), Some("Not saved: No."), false),
+        ] {
+            cx.update(|_, cx| {
+                cx.set_global(terminal::SessionClient(
+                    Api::new("http://127.0.0.1:1").unwrap(),
+                ));
+                app.update(cx, |d, _| {
+                    d.connection.signed = true;
+                    d.toast = None;
+                    d.toasts.clear();
+                    d.path = route.into();
+                });
+                let owner = app.downgrade();
+                let profile = app.read(cx).profile.clone();
+                let page =
+                    cx.new(|_| Page::new(owner, |p, _| p.title(""), route, &profile, false, false));
+                page.update(cx, |p, cx| {
+                    let reply = answer.clone();
+                    let work = move |_, _| async move { Ok(reply) };
+                    if write {
+                        p.run_then(
+                            work,
+                            |d, _, _| d.account = "the rest".into(),
+                            |_, _, _| panic!("the page is gone"),
+                            cx,
+                        )
+                    } else {
+                        p.fetch(work, |_, _, _| panic!("the page is gone"), cx)
+                    }
+                });
+                app.update(cx, |d, _| {
+                    d.account = "before".into();
+                    if !here {
+                        d.path = "/tasks/active".into()
+                    }
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let d = app.read(cx);
+                let toast = d.toast.as_deref();
+                let toast = toast.or_else(|| d.toasts.last().map(|(_, t, _)| t.message.as_str()));
+                assert_eq!(toast, said, "{answer}");
+                assert_eq!(d.account == "the rest", rest, "{answer}");
+            });
+        }
     }
 }

@@ -23,6 +23,7 @@ use ui::{
 
 mod frame;
 mod popups;
+pub(crate) mod receipt;
 mod shortcuts;
 mod toasts;
 pub(crate) use toasts::stream_toast;
@@ -630,25 +631,63 @@ impl Desktop {
         &mut self,
         profile: &str,
         route: &str,
+        open: bool,
         result: &client::api::Result<serde_json::Value>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.profile != profile || !self.connection.signed || self.path == route {
+        if self.profile != profile || !self.connection.signed || (self.path == route && open) {
             return false;
         }
         self.toast = Some(match result {
             Err(error) => Self::save_failure(error, "The server refused the change."),
-            Ok(data)
-                if data["error"].is_string()
-                    || data["problem"].is_string()
-                    || data["conflict"] == true =>
-            {
-                "Not saved. Check the form and try again.".into()
-            }
-            Ok(_) => "Saved.".into(),
+            Ok(data) => match receipt::refused(data) {
+                Some(why) => why,
+                None => receipt::unfinished(data).map_or("Saved.", |why| why).into(),
+            },
         });
+        if let Ok(data) = result {
+            self.show_hook_address(data);
+        }
         cx.notify();
         true
+    }
+    /// A hook's new address is in this one answer and nowhere else, and the
+    /// old one no longer works: open the page that shows it.
+    pub(crate) fn show_hook_address(&mut self, data: &serde_json::Value) -> bool {
+        let (Some(id), Some(url)) = (data["id"].as_str(), data["urlWithToken"].as_str()) else {
+            return false;
+        };
+        let toast = self.toast.take();
+        self.visit(format!("/events/hooks/{id}"));
+        self.new_hook_url = Some((id.to_owned(), url.to_owned()));
+        self.toast = toast;
+        true
+    }
+    /// Work in `account` from now on, and read everything again as it.
+    pub(crate) fn switch_account(&mut self, account: String, cx: &mut Context<Self>) {
+        boards::run(
+            self.profile.clone(),
+            cx,
+            |api| async move {
+                client::routes::post_auth_refresh_account(
+                    &client::routes::PostAuthRefreshAccountBody {
+                        account_id: Some(account),
+                        ..Default::default()
+                    },
+                )
+                .send(&api)
+                .await
+            },
+            |t, result, _| match result {
+                Ok(_) => t.reload_account(),
+                Err(e) => {
+                    t.toast = Some(format!(
+                        "Could not change to the other organization: {}",
+                        crate::screens::account::explain(e)
+                    ))
+                }
+            },
+        )
     }
     pub(crate) fn visit(&mut self, path: String) {
         self.remember_mode();

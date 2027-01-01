@@ -166,8 +166,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                             },
                         ))
                         .child(p.button("Accept", cx, move |p, _, cx| {
-                            p.run(
+                            p.run_then(
                                 request!(r::post_invitations_invitation_id_accept(&accept)),
+                                Page::teams_changed,
                                 joined,
                                 cx,
                             )

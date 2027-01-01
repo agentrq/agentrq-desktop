@@ -26,6 +26,52 @@ fn send(p: &mut Page, mail: String, cx: &mut Ctx<Page>) {
     )
 }
 
+/// Revoke an invitation and send it again. One request for both: the person
+/// may leave in between, and a revoked one alone is a dead link.
+fn renew(p: &mut Page, id: String, mail: String, version: i64, cx: &mut Ctx<Page>) {
+    let team = p.segment(2);
+    let email = mail.clone();
+    p.run(
+        move |api, _| async move {
+            let gone = r::delete_teams_team_id_invitations_invitation_id(&team, &id)
+                .query("version", version)
+                .send(&api)
+                .await?;
+            let version = json!(gone)["version"].clone();
+            let sent = r::post_teams_team_id_invitations(&team, &Default::default())
+                .json(&json!({"email":email,"version":version}))
+                .send(&api)
+                .await;
+            Ok(match sent {
+                Ok(sent) => json!(sent),
+                // Revocation succeeded even if the replacement fails.
+                Err(e) => json!({"version":version,
+                    "error":format!("The old invitation is revoked, but no new one was sent to {email}. {}", explain(e))}),
+            })
+        },
+        move |p, v, cx| {
+            let Some(why) = v["error"].as_str().map(str::to_owned) else {
+                invitation_created(p, &mail, v, cx);
+                return;
+            };
+            p.data["team"]["version"] = v["version"].clone();
+            if let Some(rows) = p.data["pending"]["invitations"].as_array_mut() {
+                rows.retain(|row| row["email"] != mail);
+            }
+            p.invalidate("link");
+            if let Some(field) = p.fields.get("email") {
+                field.update(cx, |e, cx| {
+                    if e.value().is_empty() {
+                        e.set_value(&mail, cx)
+                    }
+                });
+            }
+            p.error = why;
+        },
+        cx,
+    )
+}
+
 fn invitation_created(p: &mut Page, mail: &str, v: Value, cx: &mut Ctx<Page>) {
     // A resend or an edit made while the request was in flight must not
     // consume the next address. Only clear the address we actually sent.
@@ -141,11 +187,12 @@ fn rename(p: &mut Page, cx: &mut Ctx<Page>) {
         return;
     }
     let version = p.data["team"]["version"].clone();
-    p.run(
+    p.run_then(
         request!(
             r::patch_teams_team_id(&p.segment(2), &Default::default())
                 .json(&json!({"name":name,"version":version}))
         ),
+        Page::teams_changed,
         |p, v, cx| {
             p.refresh_teams(cx);
             Page::saved(p, v, cx);
@@ -676,35 +723,7 @@ fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
                                 ))),
                         )
                         .child(p.button("Resend", cx, move |p, _, cx| {
-                            let email = email.clone();
-                            p.run(
-                                request!(
-                                    r::delete_teams_team_id_invitations_invitation_id(
-                                        &p.segment(2),
-                                        &resend
-                                    )
-                                    .query("version", v)
-                                ),
-                                move |p, v, cx| {
-                                    p.data["team"]["version"] = v["version"].clone();
-                                    // Revocation succeeded even if the replacement fails.
-                                    if let Some(rows) =
-                                        p.data["pending"]["invitations"].as_array_mut()
-                                    {
-                                        rows.retain(|row| row["email"] != email);
-                                    }
-                                    p.invalidate("link");
-                                    if let Some(field) = p.fields.get("email") {
-                                        field.update(cx, |e, cx| {
-                                            if e.value().is_empty() {
-                                                e.set_value(&email, cx)
-                                            }
-                                        });
-                                    }
-                                    send(p, email, cx)
-                                },
-                                cx,
-                            )
+                            renew(p, resend.clone(), email.clone(), v, cx)
                         }))
                         .child(p.button("Revoke", cx, move |p, _, cx| {
                             let notice = revoked.clone();
@@ -769,7 +788,7 @@ fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
             {
                 let cursor = s(&last["id"]).to_owned();
                 b = b.child(p.button("Show older", cx, move |p, _, cx| {
-                    p.run(
+                    p.fetch(
                         request!(
                             r::get_teams_team_id_activities(&p.segment(2))
                                 .query("before", &cursor)
@@ -820,11 +839,12 @@ fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
                 cx,
                 move |p, cx| {
                     let notice = left.clone();
-                    p.run(
+                    p.run_then(
                         request!(
                             r::post_teams_team_id_leave(&p.segment(2), &Default::default())
                                 .json(&json!({"version":v}))
                         ),
+                        Page::teams_changed,
                         move |p, _, cx| {
                             p.refresh_teams(cx);
                             p.go("/", cx);
@@ -892,10 +912,11 @@ fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
                                 p.error = "The team name does not match.".into();
                                 return;
                             }
-                            p.run(
+                            p.run_then(
                                 request!(
                                     r::delete_teams_team_id(&p.segment(2)).query("version", v)
                                 ),
+                                Page::teams_changed,
                                 |p, _, cx| {
                                     p.refresh_teams(cx);
                                     p.go("/", cx)

@@ -74,5 +74,10 @@ fn create(p: &mut Page, cx: &mut Ctx<Page>) {
         name: Some(name),
         ..Default::default()
     };
-    p.run(request!(r::post_organization(&body)), Page::switch, cx);
+    p.run_then(
+        request!(r::post_organization(&body)),
+        Page::switched,
+        Page::switch,
+        cx,
+    );
 }

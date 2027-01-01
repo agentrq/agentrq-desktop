@@ -113,17 +113,13 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         ("mission", "Mission Description", 8),
         ("note", "Self-Learning Strategy", 6),
     ] {
-        let (field, _) = p.input_editor(
-            key,
-            title,
-            s(&data[if key == "note" {
-                "selfLearningLoopNote"
-            } else {
-                key
-            }]),
-            ui::editor::Mode::TextArea(rows),
-            cx,
-        );
+        let value = s(&data[if key == "note" {
+            "selfLearningLoopNote"
+        } else {
+            key
+        }]);
+        let (field, conflict) =
+            p.input_editor(key, title, value, ui::editor::Mode::TextArea(rows), cx);
         field.update(cx, |e, _| {
             e.unframed();
             e.inline = Some(ui::editor::Inline {
@@ -159,7 +155,9 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 .in_focus(move |d| d.shadow(ui::theme::ring(ring, 2.)))
                 .child(field),
         );
-        out = out.child(group);
+        out = out
+            .child(group)
+            .children(conflict.then(|| p.server_value(value)));
     }
     out.child(col().gap(px(8.)).mt(px(-12.)).child(p.help("Guidance for the agent to optimize its strategy over time."))
         .child(p.help(format!("Every workspace shared into {} gives its agent these in place of its own, unless its share keeps its own.",s(&data["name"])))))
@@ -539,7 +537,7 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
             let skill = skill.clone();
             // A file keeps its path: another one here would write a second file.
             let new = path.is_empty();
-            p.input(
+            let (_, conflict) = p.input_editor(
                 "content",
                 "Contents",
                 s(&file["content"]),
@@ -552,7 +550,8 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
                 } else {
                     p.heading(path.clone())
                 })
-                .child(team_ui::field(p.fields["content"].clone(), 16, p.p, cx).flex_none());
+                .child(team_ui::field(p.fields["content"].clone(), 16, p.p, cx).flex_none())
+                .children(conflict.then(|| p.server_value(s(&file["content"]))));
             let changed = new || p.edited("content", cx);
             b = b.child(
                 row()

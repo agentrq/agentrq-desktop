@@ -693,7 +693,7 @@ fn payment(p: &mut Page, cx: &mut Ctx<Page>) {
         }
         return;
     }
-    p.run(
+    p.fetch(
         attempt!(r::get_billing_payment(), ""),
         |p, v, _| {
             if n(&v["amount"]) != 0
@@ -729,7 +729,7 @@ fn confirm_return(p: &mut Page, left: usize, cx: &mut Ctx<Page>) {
         );
         return;
     }
-    p.run(
+    p.fetch(
         move |api, account| refresh_billing(api, account, ""),
         move |p, b, cx| {
             if subscribed(&b) {
@@ -755,7 +755,7 @@ fn confirm_return(p: &mut Page, left: usize, cx: &mut Ctx<Page>) {
 }
 fn fresh(p: &mut Page, reason: &'static str, cx: &mut Ctx<Page>) {
     clear_ticks(p);
-    p.run(
+    p.fetch(
         move |api, account| refresh_billing(api, account, reason),
         |p, v, cx| {
             if let Some(msg) = v["failure"].as_str() {
@@ -866,7 +866,7 @@ pub(super) fn close(p: &mut Page, cx: &mut Ctx<Page>) {
 }
 fn ask(p: &mut Page, cx: &mut Ctx<Page>) {
     let c = &p.data["change"];
-    p.run(
+    p.fetch(
         attempt!(
             r::post_billing_quote(&Default::default()).json(c),
             "That did not work. Try again."
@@ -1189,7 +1189,7 @@ pub(super) fn panel(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         }
     } else if p.data.get("billing").is_none() {
         if !p.busy && p.error.is_empty() {
-            p.run(
+            p.fetch(
                 load_billing,
                 |p, mut value, _| {
                     p.data["billing"] = value["billing"].take();
