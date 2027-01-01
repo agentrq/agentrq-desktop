@@ -119,15 +119,22 @@ impl Rows {
         }
         Some(
             layer.child(
-                gpui::canvas(|_, _, _| (), |_, _, w, _| w.request_animation_frame())
-                    .absolute()
-                    .inset_0(),
+                gpui::canvas(
+                    |_, _, _| (),
+                    |_, _, w, _| {
+                        if super::foreground(w) {
+                            w.request_animation_frame()
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
             ),
         )
     }
 
     pub fn row(&self, index: usize, label: &str, row: Div, w: &Window, cx: &App) -> AnyElement {
-        if cx.reduce_motion() || !w.is_visible() {
+        if cx.reduce_motion() || !super::foreground(w) {
             return row.into_any_element();
         }
         let mut history = self.0.borrow_mut();

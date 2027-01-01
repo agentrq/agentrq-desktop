@@ -458,7 +458,7 @@ impl Controls {
                         (crate::theme::Tone::Stalled, true) => {
                             crate::motion::pulse(mark(tone, p, 0, false), 2000, 0.5)
                         }
-                        _ => mark(tone, p, 0, reduced),
+                        _ => mark(tone, p, 0, reduced).into(),
                     }),
             );
         }

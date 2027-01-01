@@ -988,7 +988,7 @@ impl Desktop {
                             Tone::Stalled => {
                                 ui::motion::pulse(icons::mark(tone, p, 0, false), 2000, 0.5)
                             }
-                            _ => icons::mark(tone, p, 0, false),
+                            _ => icons::mark(tone, p, 0, false).into(),
                         }),
                     cx.listener(move |t, _, _, cx| {
                         t.visit(path.clone());

@@ -127,6 +127,8 @@ fn settled_and_reduced_controls_do_not_request_frames(cx: &mut gpui::TestAppCont
         }
     }
     let (_, cx) = cx.add_window_view(|_, _| Sample);
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
     cx.simulate_mouse_move(point(px(100.), px(100.)), None, Default::default());
     cx.update(|w, cx| {
         cx.set_reduce_motion(true);

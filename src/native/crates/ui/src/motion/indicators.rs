@@ -2,8 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! GPUI retains timed sprites in the scene only if they intersect the clip.
-//! They don't re-layout the owning view, and use the system motion preference.
+//! Keep recurring SVG motion on GPUI's shared scene clock. Only sprites
+//! intersecting the clip get into the scene. Presenting those sprites skips
+//! layout and paint, and the cap doesn't throttle input or short transitions.
 use super::{CONTROL, PROGRESS, transition};
 use crate::{icons::icon, scale::px};
 use gpui::{
@@ -12,17 +13,53 @@ use gpui::{
 };
 use std::time::{Duration, Instant};
 
-pub fn pulse(svg: Svg, period_ms: u64, low: f32) -> Svg {
-    svg.with_timed_transformation(
-        TimedTransformation::new(Duration::from_millis(period_ms))
-            .to(Transformation::alpha(low))
-            .alternate()
-            .with_easing(Easing::EaseInOut)
-            .with_max_fps(24.),
+const FPS: u32 = 10;
+
+pub fn foreground(w: &Window) -> bool {
+    w.is_window_active() && w.is_visible()
+}
+
+// Decide when the element is mounted, including in a cached list. A window
+// refresh on activation or visibility change replaces the retained scene.
+#[derive(IntoElement)]
+pub struct Indicator(Svg, Option<TimedTransformation>);
+
+impl From<Svg> for Indicator {
+    fn from(svg: Svg) -> Self {
+        Self(svg, None)
+    }
+}
+
+impl Styled for Indicator {
+    fn style(&mut self) -> &mut gpui::StyleRefinement {
+        self.0.style()
+    }
+}
+
+impl RenderOnce for Indicator {
+    fn render(self, w: &mut Window, _: &mut App) -> impl IntoElement {
+        match self.1 {
+            Some(timing) if foreground(w) => self
+                .0
+                .with_timed_transformation(timing.with_max_fps(FPS as f32)),
+            _ => self.0,
+        }
+    }
+}
+
+pub fn pulse(svg: Svg, period_ms: u64, low: f32) -> Indicator {
+    Indicator(
+        svg,
+        Some(
+            TimedTransformation::new(Duration::from_millis(period_ms))
+                .to(Transformation::alpha(low))
+                .alternate()
+                .with_easing(Easing::EaseInOut),
+        ),
     )
 }
 
-pub fn pulse_dot(diameter: f32, color: u32) -> Svg {
+pub fn pulse_dot(diameter: f32, color: u32) -> Indicator {
     pulse(
         icon(
             r#"<circle cx="12" cy="12" r="12" fill="black" stroke="none"/>"#,
@@ -34,14 +71,17 @@ pub fn pulse_dot(diameter: f32, color: u32) -> Svg {
     )
 }
 
-pub fn spin(svg: Svg) -> Svg {
-    svg.with_timed_transformation(
-        TimedTransformation::rotation(Duration::from_secs(1), Transformation::default())
-            .with_max_fps(30.),
+pub fn spin(svg: Svg) -> Indicator {
+    Indicator(
+        svg,
+        Some(TimedTransformation::rotation(
+            Duration::from_secs(1),
+            Transformation::default(),
+        )),
     )
 }
 
-pub fn spinner(color: u32) -> Svg {
+pub fn spinner(color: u32) -> Indicator {
     spin(icon(
         r#"<circle cx="12" cy="12" r="9" opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke-width="3"/>"#,
         16.,
@@ -49,7 +89,7 @@ pub fn spinner(color: u32) -> Svg {
     ))
 }
 
-pub fn placeholder(color: u32) -> Svg {
+pub fn placeholder(color: u32) -> Indicator {
     pulse(
         icon(
             r#"<rect width="24" height="24" rx="4" fill="black" stroke="none"/>"#,

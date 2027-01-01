@@ -4,8 +4,6 @@
 
 //! The session belongs to the visible editor, including a conversation in a split view.
 use super::*;
-use gpui::{TimedTransformation, Transformation};
-use std::time::Duration;
 use ui::editor::Editor;
 use ui::tooltip::{Hint, Side};
 use voice::{Event, Model, SIZE_MB, Session};
@@ -229,12 +227,7 @@ impl Desktop {
                     .child(div().size(px(8.)).rounded_full().bg(rgb(0xffffff)))
             })
             .when(busy, |b| {
-                b.child(icon(SPINNER, size, color).with_timed_transformation(
-                    TimedTransformation::rotation(
-                        Duration::from_secs(1),
-                        Transformation::default(),
-                    ),
-                ))
+                b.child(ui::motion::spin(icon(SPINNER, size, color)))
             })
             .when(!recording && !busy, |b| b.child(icon(MIC, size, color)))
     }

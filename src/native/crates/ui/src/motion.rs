@@ -149,7 +149,7 @@ impl Tween {
             Instant::now(),
             target,
             timing,
-            cx.reduce_motion() || !w.is_visible(),
+            cx.reduce_motion() || !foreground(w),
         );
         if self.from != self.to {
             w.request_animation_frame();

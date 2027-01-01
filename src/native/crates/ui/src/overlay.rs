@@ -878,7 +878,7 @@ impl Toast {
             .child(div().absolute().inset_0().child(if new {
                 motion::pulse(ring, 1000, 0.45)
             } else {
-                ring
+                ring.into()
             }))
             .when(!glyph.is_empty(), |d| {
                 d.child(
@@ -896,7 +896,7 @@ impl Toast {
                         ink,
                     );
                     d.child(if kind == "disconnected" {
-                        dot
+                        dot.into()
                     } else {
                         motion::pulse(dot, 800, 0.45)
                     })

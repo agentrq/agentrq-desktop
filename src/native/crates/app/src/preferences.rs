@@ -168,6 +168,9 @@ impl Desktop {
         .detach();
         cx.on_text_scale_factor_change(|cx| cx.refresh_windows())
             .detach();
+        // GPUI refreshes cached views on activation, but visibility (e.g.
+        // another window covering this one) can change without a focus event.
+        w.observe_window_visibility(|_, w, _| w.refresh()).detach();
         cx.observe_window_activation(w, |_, w, cx| {
             if w.is_window_active() {
                 Self::refresh_preferences(cx);
