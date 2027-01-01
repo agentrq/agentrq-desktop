@@ -5,7 +5,7 @@
 //! V017 · Machine sessions, launch, custom agents and machine settings.
 use super::*;
 pub(super) fn demo(_: &str) -> Value {
-    json!({"machine":machines::demo("")["machines"][0],"workspaces":[{"name":"Observatory","id":"w0","workingDirectory":"/observatory"},{"name":"Southern field","id":"w1","workingDirectory":"/south"}],"sessions":[{"id":"s0","machineId":"m0","machineName":"Station","workspaceName":"Observatory","workspaceId":"w0","kind":"acp-gateway","agent":"observer","status":"running","cols":100,"rows":32}],"custom":{"agents":[{"id":"observer","name":"Observer","command":["observer","--stdio"]}]},"agents":[{"name":"Observer","id":"observer"}]})
+    json!({"machine":{ "id":"m0","name":"Station","hostname":"station","enabled":true,"online":true,"os":"linux","arch":"arm64","version":"1.0.0","sessions":1,"metrics":{"cpuPercent":12.0,"memTotal":17179869184u64,"memAvailable":10737418240u64,"uptimeSec":100000,"loadAvg":[0.12,0.18,0.27],"reportedAt":chrono::Utc::now().to_rfc3339(),"disks":[{"mount":"/","total":512000000000u64,"free":180000000000u64},{"mount":"/data","total":1000000000000u64,"free":42000000000u64}]}},"workspaces":[{"name":"Observatory","id":"w0","workingDirectory":"/observatory"},{"name":"Southern field","id":"w1","workingDirectory":"/south"}],"sessions":[{"id":"s0","machineId":"m0","machineName":"Station","workspaceName":"Observatory","workspaceId":"w0","kind":"acp-gateway","agent":"observer","status":"running","cols":100,"rows":32}],"custom":{"agents":[{"id":"observer","name":"Observer","command":["observer","--stdio"]}]},"agents":[{"name":"Observer","id":"observer"}]})
 }
 pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
     let (machine, sessions, spaces) = tokio::try_join!(
@@ -14,6 +14,9 @@ pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
         get_workspaces().send(&api)
     )?;
     let mut d = json!({"machine":machine.machine,"sessions":sessions.sessions,"workspaces":spaces.workspaces});
+    if let Some(rows) = d["workspaces"].as_array_mut() {
+        rows.retain(|v| s(&v["archivedAt"]).is_empty())
+    }
     if d["machine"]["online"] == true {
         let (agents, custom, gateway) = tokio::join!(
             get_machines_id_acp_agents(key).send(&api),
@@ -1241,6 +1244,9 @@ fn workspace_blocker(data: &Value, key: &str) -> Option<(String, String)> {
             ));
         }
     }
+    None
+}
+fn session_blocker(data: &Value, key: &str) -> Option<(String, String)> {
     if let Some(v) = list(&data["sessions"])
         .iter()
         .find(|v| v["workspaceId"] == key && live(v))
@@ -1272,20 +1278,95 @@ fn launch_reasons() {
     assert!(workspace_blocker(&data, "f").is_none());
     data["sessions"] = json!([{"workspaceId":"f","status":"starting"}]);
     assert!(
-        workspace_blocker(&data, "f")
+        session_blocker(&data, "f")
             .unwrap()
             .0
             .contains("already running")
     );
 }
+fn launch_blockers(
+    data: &Value,
+    key: &str,
+    pick: &crate::model::Pick,
+    consent_needed: bool,
+) -> Vec<(String, String)> {
+    let m = &data["machine"];
+    let machine = if m.is_null() {
+        Some("Loading…")
+    } else if m["enabled"] == false {
+        Some("This machine is disabled. Enable it below to run agents on it.")
+    } else if m["online"] != true {
+        Some("This machine is offline. Start agentrqd on it, and it will reconnect on its own.")
+    } else if m["needsConfirmation"] == true {
+        Some("New work and terminals are paused until you say this machine is yours.")
+    } else {
+        None
+    };
+    let mut reasons: Vec<_> = [
+        machine.map(|s| (s.to_owned(), String::new())),
+        workspace_blocker(data, key),
+        session_blocker(data, key),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let params = [
+        ("agent", &pick.agent),
+        ("model", &pick.model),
+        ("effort", &pick.effort),
+        if pick.agent == "claude-code" {
+            ("autocompact", &pick.compact)
+        } else {
+            ("mode", &pick.mode)
+        },
+    ];
+    if let Some((field, _)) = params.iter().find(|(k, v)| !launch_value(k, v)) {
+        reasons.push((
+            format!("Check the {field} value. The daemon cannot accept it."),
+            String::new(),
+        ))
+    } else if consent_needed {
+        reasons.push((
+            "Confirm installing this agent without a checksum.".into(),
+            String::new(),
+        ))
+    }
+    reasons
+}
+#[std::prelude::v1::test]
+fn simultaneous_blockers() {
+    let mut data = json!({"machine":{"online":false},"workspaces":[{"id":"w"}],"sessions":[{"status":"starting","workspaceId":"w"}]});
+    let pick = crate::model::Pick {
+        agent: "x".into(),
+        ..Default::default()
+    };
+    let reasons = launch_blockers(&data, "w", &pick, true);
+    assert_eq!(reasons.len(), 4);
+    assert_eq!(reasons[1].1, "w");
+    data["machine"]["online"] = json!(true);
+    data["workspaces"][0]["workingDirectory"] = json!("/tmp");
+    data["sessions"][0]["status"] = json!("stopped");
+    assert!(launch_blockers(&data, "w", &pick, false).is_empty());
+    data["machine"]["needsConfirmation"] = json!(true);
+    assert_eq!(launch_blockers(&data, "w", &pick, false).len(), 1);
+}
 fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
     let spaces = list(&o.data["workspaces"]).to_vec();
-    let mut form = o.card().child("Run an agent here");
+    let mut form = col()
+        .gap(px(2.))
+        .child(text("Run an agent here", 14., 20., o.p.button).font_weight(FontWeight::BOLD));
     let help = "Starts it in the workspace's folder on this machine";
     if let [v] = spaces.as_slice() {
         return form.child(o.note(format!("{help}: {}, your only workspace.", name(v))));
     }
-    form = form.child(o.note(format!("{help}."))).child("Workspace");
+    form = form
+        .child(text(format!("{help}."), 11., 16.5, o.p.quiet))
+        .child(div().h(px(20.)))
+        .when(!o.narrow, |d| {
+            d.child(
+                ui::rows::tracked("WORKSPACE", 10., 1., o.p.muted, FontWeight::BLACK).mb(px(4.)),
+            )
+        });
     if spaces.is_empty() {
         return form.child(o.note("No workspaces yet."));
     }
@@ -1294,13 +1375,23 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
         .find(|v| v["id"] == o.item["workspaceId"])
         .map(name)
         .unwrap_or_else(|| "Search workspaces".into());
-    form = form.child(o.action("pick-workspace", selected, cx, |o, _| {
-        if o.picker == "workspaceId" {
-            o.picker.clear()
-        } else {
-            o.picker = "workspaceId".into()
-        }
-    }));
+    form = form.child(
+        o.action("pick-workspace", "", cx, |o, _| {
+            if o.picker == "workspaceId" {
+                o.picker.clear()
+            } else {
+                o.picker = "workspaceId".into()
+            }
+        })
+        .h(px(38.))
+        .border_1()
+        .border_color(rgb(o.p.line))
+        .rounded(px(8.))
+        .gap(px(8.))
+        .aria_label("Search workspaces")
+        .child(icon(ui::icons::WORKSPACE_ICON, 16., o.p.muted))
+        .child(text(selected, 14., 20., o.p.ink).truncate()),
+    );
     if o.picker != "workspaceId" {
         return form;
     }
@@ -1368,30 +1459,19 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.panel == "Sign in" {
         return ways(o, cx);
     }
-    if o.item["agent"].is_null() {
-        o.item["agent"] = json!("claude-code")
-    }
+
     if o.item["workspaceId"].is_null() && list(&o.data["workspaces"]).len() == 1 {
         o.item["workspaceId"] = o.data["workspaces"][0]["id"].clone()
     }
     let mut form = workspace_picker(o, cx);
     let choices = agent_choices(&o.data);
-    let picked = choices
-        .iter()
-        .find(|(id, _)| o.item["agent"] == *id)
-        .map(|(_, name)| name.clone())
-        .unwrap_or_else(|| s(&o.item["agent"]).to_owned());
-    let start = format!("Start {picked}");
     use crate::agent_picker::{self, Picker, Purpose};
     let ws = s(&o.item["workspaceId"]).to_string();
     if o.agent_panel
         .as_ref()
         .is_none_or(|e| e.read(cx).workspace != ws || e.read(cx).machine != o.id)
     {
-        let initial = crate::model::Pick {
-            agent: s(&o.item["agent"]).to_owned(),
-            ..Default::default()
-        };
+        let initial = Default::default();
         let launch = cx.new(|cx| {
             Picker::new(
                 ws,
@@ -1405,17 +1485,25 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
                 cx,
             )
         });
+        o.item["agent"] = json!(launch.read(cx).draft.agent);
         attach_picker(o, launch, cx);
     }
     let launch = o.agent_panel.as_ref().unwrap();
-    form = form.child(agent_picker::embedded(launch, o.p, cx));
+    form = form
+        .child(div().h(px(20.)))
+        .when(!o.narrow, |d| {
+            d.child(ui::rows::tracked("AGENT", 10., 1., o.p.muted, FontWeight::BLACK).mb(px(4.)))
+        })
+        .child(
+            agent_picker::embedded(launch, o.p, cx)
+                .max_w_full()
+                .rounded(px(8.)),
+        );
     let picker = launch.read(cx);
     let needs_sign_in = picker.needs_sign_in();
     let agent = s(&o.item["agent"]).to_owned();
     let gateway = agent != "claude-code";
-    if gateway && picker.checking {
-        return form.child(o.note("Loading agents…"));
-    }
+
     let unverified = gateway
         && (picker.unverified.contains(&agent)
             || list(&o.data["agents"])
@@ -1440,52 +1528,68 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
             },
         ));
     }
-    form = form.child(o.action("recheck", "Check available models", cx, |o, cx| {
-        if let Some(panel) = &o.agent_panel {
-            panel.update(cx, |p, cx| p.recheck(cx))
-        }
-    }));
-    if unverified && !consented(o) {
-        return form
-            .child(o.note("Confirm installing this agent without a checksum."))
-            .child(ui::forms::Action::Primary.render(
-                "start-disabled",
-                "Start agent",
-                o.p,
-                true,
-                |_, _, _| {},
-            ));
-    }
-    if let Some((reason, fix)) = workspace_blocker(&o.data, s(&o.item["workspaceId"])) {
-        form = form.child(o.note(reason));
+    let blockers = launch_blockers(
+        &o.data,
+        s(&o.item["workspaceId"]),
+        &picker.draft,
+        unverified && !consented(o),
+    );
+    let disabled = !blockers.is_empty() || picker.checking_launch() || o.busy;
+    let mut reasons = col().gap(px(4.)).flex_1();
+    for (why, fix) in blockers {
+        reasons = reasons.child(text(why, 11., 16.5, o.p.quiet));
         if !fix.is_empty() {
-            form = form.child(o.link(
-                "Set one in workspace settings",
-                format!("/workspaces/{fix}/settings"),
-                cx,
-            ))
+            let label = if fix == s(&o.item["workspaceId"]) {
+                "Set one in workspace settings".to_owned()
+            } else {
+                let parent = list(&o.data["workspaces"])
+                    .iter()
+                    .find(|v| v["id"] == fix)
+                    .map(name)
+                    .unwrap_or_default();
+                format!("Set one in {parent}'s settings")
+            };
+            reasons = reasons.child(
+                o.link(&label, format!("/workspaces/{fix}/settings"), cx)
+                    .underline(),
+            );
         }
-        return form.child(ui::forms::Action::Primary.render(
-            "blocked",
-            &start,
-            o.p,
-            true,
-            |_, _, _| {},
-        ));
     }
+    let start = if o.busy {
+        "Starting…".to_owned()
+    } else {
+        format!("Start {}", picker.agent().name)
+    };
     if o.item["openSignIn"] == true && !o.busy {
         o.item["openSignIn"] = json!(false);
         sign_in(o, cx);
         return ways(o, cx);
     }
-    if needs_sign_in && o.item["done"] != true {
-        return form.child(o.primary("Sign in", cx, sign_in));
-    }
+    let sign = needs_sign_in && o.item["done"] != true;
+    let weak = cx.weak_entity();
+    let action = ui::forms::Action::Primary.render(
+        "launch-start",
+        if sign { "Sign in" } else { &start },
+        o.p,
+        if sign { o.busy } else { disabled },
+        move |_, _, cx| {
+            let _ = weak.update(cx, |o, cx| {
+                if sign {
+                    sign_in(o, cx)
+                } else {
+                    start_agent(o, cx)
+                };
+                cx.notify()
+            });
+        },
+    );
     form.child(
-        wrap()
-            .justify_end()
-            .child(o.action("sign-in", "Sign in", cx, sign_in))
-            .child(o.primary(&start, cx, start_agent)),
+        line()
+            .mt(px(22.))
+            .gap(px(12.))
+            .when(o.narrow, |d| d.flex_col().items_stretch())
+            .child(reasons)
+            .child(action.when(o.narrow, |d| d.w_full())),
     )
 }
 fn start_agent(o: &mut Ops, cx: &mut Cx) {
@@ -1505,41 +1609,15 @@ fn start_agent(o: &mut Ops, cx: &mut Cx) {
             || list(&o.data["agents"])
                 .iter()
                 .any(|v| v["id"] == agent && v["unverified"] == true));
-    if let Some((reason, _)) = workspace_blocker(&o.data, s(&o.item["workspaceId"])) {
-        o.error = reason;
-        return;
-    }
     let space = s(&o.item["workspaceId"]);
-    if space.is_empty() || agent.is_empty() {
-        o.error = "Choose a workspace and an agent.".into();
-        return;
-    }
-    if unverified && !consented(o) {
-        o.error = "Confirm installing this agent without a checksum.".into();
-        return;
-    }
-    if list(&o.data["sessions"])
-        .iter()
-        .any(|v| v["workspaceId"] == space && live(v))
+    if let Some((why, _)) =
+        launch_blockers(&o.data, space, &draft, unverified && !consented(o)).first()
     {
-        o.error = "This workspace already has a live session.".into();
+        o.error = why.clone();
         return;
     }
-    for (k, v) in [
-        ("agent", &draft.agent),
-        ("model", &draft.model),
-        ("effort", &draft.effort),
-        if gateway {
-            ("mode", &draft.mode)
-        } else {
-            ("compact", &draft.compact)
-        },
-    ] {
-        if !launch_value(k, v) {
-            o.error = format!("Check the {k} value. The daemon cannot accept it.");
-            return;
-        }
-    }
+    let saved = draft.clone();
+    let ws = space.to_owned();
     let optional = |v: String| (!v.is_empty()).then_some(v);
     let body = LaunchAgent {
         machine_id: Some(o.id.clone()),
@@ -1566,7 +1644,22 @@ fn start_agent(o: &mut Ops, cx: &mut Cx) {
         rows: Some(32),
         ..Default::default()
     };
-    save!(o, cx, post_workspaces_id_agent(space, &body), opened)
+    save!(
+        o,
+        cx,
+        post_workspaces_id_agent(space, &body),
+        move |o, d, cx| {
+            let ok = o.demo || !id(&d["session"]).is_empty();
+            opened(o, d, cx);
+            if ok {
+                crate::agent_picker::remember(&ws, &o.id, &saved, cx);
+                let _ = o.owner.update(cx, |t, cx| {
+                    t.toast = Some("Asked the machine to start the agent".into());
+                    cx.notify()
+                });
+            }
+        }
+    )
 }
 fn session_label(v: &Value) -> &str {
     let title = s(&v["workspaceName"]).trim();
@@ -1889,6 +1982,164 @@ fn settings(o: &mut Ops, cx: &mut Cx) -> Div {
             )),
     )
 }
+fn disk_fill(d: &Value) -> Option<f64> {
+    let total = d["total"].as_f64().filter(|n| *n > 0.)?;
+    Some(((total - d["free"].as_f64().unwrap_or_default()) / total * 100.).clamp(0., 100.))
+}
+fn measured(stamp: &str, now: i64) -> Option<String> {
+    let then = chrono::DateTime::parse_from_rfc3339(stamp)
+        .ok()?
+        .timestamp_millis();
+    let secs = (now - then + 500) / 1000;
+    Some(if secs < 60 {
+        "measured just now".into()
+    } else {
+        format!("measured {} ago", machines::uptime(secs as u64))
+    })
+}
+#[std::prelude::v1::test]
+fn stale_and_missing_readings() {
+    let then = "1970-01-01T00:00:00Z";
+    assert_eq!(measured("", 0), None);
+    assert_eq!(measured(then, -1000).unwrap(), "measured just now");
+    assert_eq!(measured(then, 59500).unwrap(), "measured 1m ago");
+    assert_eq!(disk_fill(&json!({"total":0})), None);
+    assert_eq!(disk_fill(&json!({"total":10,"free":1})), Some(90.));
+    assert_eq!(disk_fill(&json!({"total":10,"free":12})), Some(0.));
+    assert_eq!(disk_fill(&json!({"total":10})), Some(100.));
+}
+fn resources(o: &Ops, m: &Value) -> Div {
+    let p = o.p;
+    let dark = p.stage == ui::theme::DARK.stage;
+    let mut header = line()
+        .justify_between()
+        .mb(px(8.))
+        .child(text("Resources", 14., 20., p.button).font_weight(FontWeight::BOLD));
+    if let Some(label) = measured(s(&m["reportedAt"]), chrono::Utc::now().timestamp_millis()) {
+        header = header.child(text(label, 11., 16.5, p.muted))
+    }
+    let mut info = col().gap(px(8.)).child(header);
+    if !m.is_object() {
+        return info.child(text(
+            "This machine has not reported any readings yet.",
+            12.,
+            16.,
+            p.muted,
+        ));
+    }
+    let tile = |d: Div| {
+        d.p(px(12.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(if dark { p.line } else { 0xf3f4f6 }))
+            .bg(rgb(if dark { 0x1d1d20 } else { 0xfbfcfd }))
+    };
+    let metric = |label: &'static str| {
+        tile(col().flex_1()).child(ui::rows::tracked(
+            label,
+            10.,
+            1.,
+            p.muted,
+            FontWeight::BLACK,
+        ))
+    };
+    let up = metric("UPTIME").child(
+        text(
+            m["uptimeSec"]
+                .as_u64()
+                .map(machines::uptime)
+                .unwrap_or_else(|| "—".into()),
+            16.,
+            24.,
+            p.ink,
+        )
+        .font_weight(FontWeight::BOLD),
+    );
+    let load = list(&m["loadAvg"]);
+    let mut extra = line().items_stretch().child(up);
+    if !load.is_empty() {
+        let value = load
+            .iter()
+            .map(|n| n.as_f64().map_or_else(|| "—".into(), |v| format!("{v:.2}")))
+            .collect::<Vec<_>>()
+            .join("  ");
+        extra = extra.child(
+            metric("LOAD")
+                .child(
+                    text(value, if o.narrow { 12. } else { 14. }, 20., p.ink)
+                        .font_family(ui::fonts::system_mono())
+                        .font_weight(FontWeight::BOLD),
+                )
+                .child(text("1-, 5- and 15-minute", 11., 16.5, p.muted)),
+        );
+    } else if o.columns < 3 {
+        extra = extra.child(grow())
+    }
+    let usage = machines::metrics(m, p);
+    info = if o.columns < 3 {
+        info.child(usage).child(extra)
+    } else {
+        info.child(line().items_stretch().child(usage.flex_1()).child(
+            extra.flex_1().when(load.is_empty(), |d| {
+                d.w(gpui::relative(1. / 3.)).flex_none()
+            }),
+        ))
+    };
+    let disks = list(&m["disks"]);
+    let mount_width = disks
+        .iter()
+        .map(|d| s(&d["mount"]).chars().count())
+        .max()
+        .unwrap_or_default()
+        .min(if o.narrow { 9 } else { 24 }) as f32
+        * 7.;
+    for d in disks {
+        let bar = grow().h(px(6.)).rounded_full().overflow_hidden().when_some(
+            disk_fill(d),
+            |bar, percent| {
+                let color = if percent > 90. {
+                    0x9f0712
+                } else if dark {
+                    0xaec477
+                } else {
+                    0x6a7282
+                };
+                bar.bg(rgb(if dark { 0x3f3f46 } else { 0xe5e7eb })).child(
+                    div()
+                        .rounded_full()
+                        .h_full()
+                        .w(gpui::relative(percent as f32 / 100.))
+                        .bg(rgb(color)),
+                )
+            },
+        );
+        info = info.child(
+            tile(line().gap(px(12.)))
+                .child(
+                    text(s(&d["mount"]).to_owned(), 11., 16.5, p.ink)
+                        .w(px(mount_width))
+                        .truncate()
+                        .font_family(ui::fonts::system_mono()),
+                )
+                .child(bar)
+                .child(
+                    text(
+                        format!(
+                            "{} free of {}",
+                            machines::bytes(&d["free"]),
+                            machines::bytes(&d["total"])
+                        ),
+                        11.,
+                        16.5,
+                        p.quiet,
+                    )
+                    .w(px(133.))
+                    .text_right(),
+                ),
+        );
+    }
+    info
+}
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let machine = o.data["machine"].clone();
     if machine.is_null() {
@@ -2042,75 +2293,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         .when(o.narrow, |d| d.flex_col().items_stretch())
         .child(sections(o, cx));
     let content = match o.tab.as_str() {
-        "New Session"
-            if !online || machine["enabled"] == false || machine["needsConfirmation"] == true =>
-        {
-            o.note(if machine["enabled"] == false {
-                "This machine is disabled. Enable it below to run agents on it."
-            } else if !online {
-                "This machine is offline. Start agentrqd on it, and it will reconnect on its own."
-            } else {
-                "New work and terminals are paused until you say this machine is yours."
-            })
-        }
         "New Session" => launch(o, cx),
         "Custom Agents" => custom(o, cx),
-        "Machine Info" => {
-            let m = &machine["metrics"];
-            let mut info = o.card().child("Resources");
-            if !m.is_object() {
-                info = info.child(o.note("This machine has not reported any readings yet."))
-            } else {
-                info = info.child(machines::metrics(m, o.p)).child(format!(
-                    "Uptime · {}",
-                    m["uptimeSec"]
-                        .as_u64()
-                        .map(machines::uptime)
-                        .unwrap_or_else(|| "—".into())
-                ));
-                if !list(&m["loadAvg"]).is_empty() {
-                    let load = list(&m["loadAvg"])
-                        .iter()
-                        .map(|v| v.as_f64().map_or_else(|| "—".into(), |n| format!("{n:.2}")))
-                        .collect::<Vec<_>>()
-                        .join("  ");
-                    info = info
-                        .child(format!("Load · {load}"))
-                        .child(o.note("1-, 5- and 15-minute"));
-                }
-                for disk in list(&m["disks"]) {
-                    info = info.child(format!(
-                        "{} · {} free of {}",
-                        s(&disk["mount"]),
-                        machines::bytes(&disk["free"]),
-                        machines::bytes(&disk["total"])
-                    ))
-                }
-            }
-            for (k, label) in [
-                ("hostname", "Host"),
-                ("os", "Operating system"),
-                ("arch", "Architecture"),
-                ("version", "Agent daemon"),
-                ("connectedFrom", "Connected from"),
-                ("lastSeenAt", "Last seen"),
-                ("sessionLimit", "Session limit"),
-            ] {
-                if !machine[k].is_null() {
-                    info = info.child(
-                        wrap().child(grow().child(label)).child(
-                            o.note(
-                                machine[k]
-                                    .as_str()
-                                    .map(str::to_string)
-                                    .unwrap_or_else(|| machine[k].to_string()),
-                            ),
-                        ),
-                    )
-                }
-            }
-            info
-        }
+        "Machine Info" => resources(o, &machine["metrics"]),
         "Settings" => settings(o, cx),
         _ => sessions(o, cx),
     };
