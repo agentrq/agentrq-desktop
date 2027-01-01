@@ -136,6 +136,7 @@ fn supervisor_is_ensured_once_per_visit_even_if_a_fork_has_that_name() {
 }
 #[derive(Default)]
 pub(super) struct Notes {
+    pub(super) enlarged: bool,
     supervisor_attempt: Option<u64>,
     deleting: HashSet<String>,
     pub docs: Vec<Doc>,
@@ -513,14 +514,16 @@ pub(super) async fn task(
     if let Some(id) = doc {
         payload["panoDocId"] = json!(id)
     }
-    send_payload(api, workspace, payload, files).await
+    send_payload(api, workspace, payload, files)
+        .await
+        .map(|(key, _)| key)
 }
 async fn send_payload(
     api: &Api,
     workspace: &str,
     payload: serde_json::Value,
     files: &[r::PanoUpload],
-) -> Result<Key> {
+) -> Result<(Key, bool)> {
     let req = r::post_workspaces_id_tasks(workspace, &Default::default()).json(&payload);
     let t = limited(api, req, files)
         .await?
@@ -528,10 +531,13 @@ async fn send_payload(
         .await?
         .task
         .ok_or_else(missing)?;
-    Ok(Key {
-        space: workspace.into(),
-        id: t.id.ok_or_else(missing)?,
-    })
+    Ok((
+        Key {
+            space: workspace.into(),
+            id: t.id.ok_or_else(missing)?,
+        },
+        t.status.as_deref() == Some("cron"),
+    ))
 }
 fn upload_files(paths: Vec<Upload>, max: u64, total: u64) -> Result<Vec<r::PanoUpload>> {
     use std::io::Read;
@@ -879,10 +885,15 @@ impl Desktop {
                 let d=read(&api,&id).await?;
                 let body=format!("{}\n\n---\nFrom the Pano doc `{id}`: read it with the pano tool for its files and comments.",d.markdown.unwrap_or_default());
                 task(&api,&workspace,&d.title.unwrap_or_default(),&body,json!({}),&[],None).await
-            },move|t,res,_|{
+            },move|t,res,cx|{
                 t.pages.notes.making_task=false;
                 match res{
-                    Ok(k)=>{t.visit(format!("/workspaces/{}/tasks/{}",k.space,k.id));t.toast=Some(format!("Task created in {name}"));},
+                    Ok(k)=>t.add_toast(ui::overlay::Toast {
+                    message: format!("Task created in {name}"),
+                    path: Some(format!("/workspaces/{}/tasks/{}",k.space,k.id)),
+                    tone: "success",
+                    ..Default::default()
+                },cx),
                     Err(e)=>t.toast=Some(format!("Failed to create the task. {}",failure(&e)))
                 }
             })
@@ -1083,14 +1094,16 @@ impl Desktop {
                 let notes = &mut t.pages.notes;
                 notes.busy = false;
                 match res {
-                    Ok(k) => {
+                    Ok((k, scheduled)) => {
                         if notes.value("board", "Message supervisor", cx) == input {
                             notes.set("board", "Message supervisor", "", cx);
                         }
                         notes.tag = None;
                         notes.uploads.clear();
                         t.reset_pano_options();
-                        if base(&t.path) == "/pano" {
+                        if scheduled {
+                            t.toast = Some("Task scheduled".into())
+                        } else if base(&t.path) == "/pano" {
                             t.visit(k.path("/pano/chat"))
                         }
                     }
@@ -1273,7 +1286,7 @@ impl Desktop {
         let color = n.color.clone();
         let mut pills = row()
             .id("pano-colors")
-            .role(Role::Group)
+            .role(Role::RadioGroup)
             .aria_label("Filter by color")
             .flex_wrap()
             .gap(px(6.));
@@ -1415,17 +1428,24 @@ impl Desktop {
             .filter_map(|(i, d)| matches(d).then_some(i))
             .collect::<Vec<_>>();
         if !n.docs.is_empty() && (!query.trim().is_empty() || !color.is_empty()) {
-            grid = grid.child(chip(
-                "reset",
-                format!("{} of {}    Reset", shown.len(), n.docs.len()),
-                p,
-                cx,
-                |t, _, cx| {
-                    let n = &mut t.pages.notes;
-                    n.color.clear();
-                    n.set("board", "Filter by title", "", cx)
-                },
-            ))
+            grid = grid.child(
+                row()
+                    .gap(px(12.))
+                    .child(text(
+                        format!("Showing {} of {}", shown.len(), n.docs.len()),
+                        11.,
+                        16.,
+                        p.quiet,
+                    ))
+                    .child(
+                        button("reset", "Reset", p, cx, |t, _, cx| {
+                            let n = &mut t.pages.notes;
+                            n.color.clear();
+                            n.set("board", "Filter by title", "", cx)
+                        })
+                        .child(text("Reset", 11., 16., p.button)),
+                    ),
+            )
         }
         if let Some(error) = &n.error {
             grid = grid.child(chip(
@@ -1491,7 +1511,7 @@ impl Desktop {
             let section = self.sections.rows("pano", count, 288., 28.);
             grid = grid.child(layout(section, cols, |i| match i {
                 0 => first.take(),
-                1 if empty => Some(text("No matching notes", 11., 16., p.quiet).flex_1()),
+                1 if empty => Some(text(no_matches(&query, &color), 11., 16., p.quiet).flex_1()),
                 _ => shown
                     .get(i - 1)
                     .map(|&index| self.note_card(&self.pages.notes.docs[index], p, cx)),
@@ -1563,6 +1583,27 @@ mod tests {
             1
         );
     }
+}
+
+fn no_matches(query: &str, color: &str) -> String {
+    if query.trim().is_empty() {
+        return "No doc in this color.".into();
+    }
+    let suffix = if color.is_empty() {
+        ""
+    } else {
+        " in this color"
+    };
+    format!("No doc's title matches “{query}”{suffix}.")
+}
+#[test]
+fn empty_result_explains_both_filters() {
+    assert_eq!(no_matches(" ", "pink"), "No doc in this color.");
+    assert_eq!(no_matches("a", ""), "No doc's title matches “a”.");
+    assert_eq!(
+        no_matches("a", "pink"),
+        "No doc's title matches “a” in this color."
+    );
 }
 
 fn chat_task(msg: &str, doc: Option<(&str, &str)>) -> (String, String) {

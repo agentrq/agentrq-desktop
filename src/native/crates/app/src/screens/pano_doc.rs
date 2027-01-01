@@ -4,7 +4,6 @@
 
 //! V020. Drafts keep their original version until save or an explicit reload.
 use super::{pano::*, *};
-use gpui::EntityInputHandler;
 use std::{ops::Range, rc::Rc};
 use ui::editor::{Editor, Mode};
 #[derive(Default)]
@@ -27,7 +26,50 @@ pub(super) struct Article {
     initialized: bool,
     draft_version: Option<i64>,
     mention: MentionMenu,
+    lookup: TaskLookup,
 }
+#[derive(Default)]
+struct TaskLookup {
+    active: Option<(String, usize)>,
+    tasks: Option<Vec<crate::model::Task>>,
+    generation: u64,
+}
+impl TaskLookup {
+    // A new # starts a fresh request. Further typing only filters the result.
+    fn begin(&mut self, space: &str, start: usize) -> Option<u64> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|(id, pos)| id == space && *pos == start)
+        {
+            return None;
+        }
+        self.active = Some((space.into(), start));
+        self.generation += 1;
+        self.tasks = None;
+        Some(self.generation)
+    }
+    fn accepts(&self, generation: u64) -> bool {
+        self.active.is_some() && self.generation == generation
+    }
+}
+#[test]
+fn mentions_refresh_once_and_ignore_old_responses() {
+    let mut state = TaskLookup::default();
+    let first = state.begin("a", 5).unwrap();
+    assert!(state.accepts(first));
+    assert_eq!(state.begin("a", 5), None);
+    state.tasks = Some(Vec::new());
+    let next = state.begin("b", 5).unwrap();
+    assert!(state.tasks.is_none());
+    assert!(!state.accepts(first));
+    assert!(state.accepts(next));
+    let later = state.begin("b", 15).unwrap();
+    state.active = None;
+    assert!(!state.accepts(later));
+    assert!(state.begin("b", 15).is_some());
+}
+
 impl Article {
     // Keep the conflicted draft, including uploads, until a replacement is available.
     fn finish_reload(&mut self, result: Result<Doc>) -> Option<Doc> {
@@ -55,7 +97,7 @@ pub(super) fn doc_action(
         "Enlarge" => {
             r#"<path stroke-width="2" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15"/>"#
         }
-        "Reduce" => {
+        "Shrink" | "Reduce" => {
             r#"<path stroke-width="2" d="M9 9V4.5M9 9H4.5M9 9 3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5 5.25 5.25"/>"#
         }
         "Make it a task" => PANO_TASK,
@@ -182,6 +224,9 @@ struct Item {
 }
 /// Whether the task link closing an item's line says its task is finished.
 fn finished(line: &str) -> bool {
+    matches!(assignment_status(line), Some("completed" | "done"))
+}
+fn assignment_status(line: &str) -> Option<&str> {
     line.trim_end()
         .strip_suffix("\")")
         .and_then(|l| l.rsplit_once('"'))
@@ -190,7 +235,14 @@ fn finished(line: &str) -> bool {
                 .split_whitespace()
                 .find(|w| !matches!(*w, "manual" | "unticked"))
         })
-        .is_some_and(|status| matches!(status, "completed" | "done"))
+}
+#[test]
+fn checklist_status_skips_manual_flags() {
+    assert_eq!(
+        assignment_status(r#"- [ ] test → [@A](/workspaces/w/tasks/t "manual ongoing")"#),
+        Some("ongoing")
+    );
+    assert_eq!(assignment_status("no link"), None);
 }
 fn items(source: &str) -> Vec<Item> {
     let mut fence = None;
@@ -774,6 +826,7 @@ mod tests {
         assert_eq!(lifetime("").unwrap(), 0);
         assert_eq!(lifetime("20").unwrap(), 20);
         assert!(lifetime("-1").is_err());
+        assert!(lifetime("0").is_err());
         assert_eq!(link_name(" ..a  b @.png"), "a-b-.png");
         assert_eq!(link_name("----"), "file");
     }
@@ -999,6 +1052,7 @@ impl Desktop {
             article.doc = Some(d);
             return;
         }
+        let assigned = assign.as_ref().map(|s| format!("Assigned to {}", s.name));
         article.busy = true;
         run(
             self.profile.clone(),
@@ -1010,8 +1064,8 @@ impl Desktop {
                     match res {
                         Ok(warning) => {
                             t.reload_doc(&key);
-                            if warning.is_some() {
-                                t.toast = warning
+                            if let Some(message) = warning.or(assigned) {
+                                t.toast = Some(message)
                             }
                         }
                         Err(e) if classify(&e).0 => {
@@ -1152,24 +1206,38 @@ fn list_buttons_start_the_lines() {
     }
     assert_eq!(prefixed("", 0..0, "- [ ] ").1, "- [ ] ");
 }
+fn inline_format(style: &str, selected: &str, start: usize) -> (String, Range<usize>) {
+    let (wrap, placeholder) = match style {
+        "Bold" => ("**", "bold"),
+        "Italic" => ("_", "italic"),
+        _ => ("`", "code"),
+    };
+    let inner = if selected.is_empty() {
+        placeholder
+    } else {
+        selected
+    };
+    let at = start + wrap.len();
+    (format!("{wrap}{inner}{wrap}"), at..at + inner.len())
+}
+#[test]
+fn inline_placeholders_and_selection() {
+    for (style, example, inside) in [
+        ("Bold", "**bold**", 2..6),
+        ("Italic", "_italic_", 1..7),
+        ("Code", "`code`", 1..5),
+    ] {
+        assert_eq!(inline_format(style, "", 0), (example.to_owned(), inside));
+    }
+    assert_eq!(inline_format("Italic", "é", 3), ("_é_".into(), 4..6));
+}
 fn format_field(field: &Entity<Editor>, style: &str, w: &mut Window, cx: &mut Cx) {
     field.update(cx, |e, cx| {
         if matches!(style, "Bold" | "Italic" | "Code") {
-            let range = e.selected_text_range(false, w, cx).unwrap().range;
-            let selected = e
-                .text_for_range(range.clone(), &mut None, w, cx)
-                .unwrap_or_default();
-            let s = if selected.is_empty() {
-                "text"
-            } else {
-                &selected
-            };
-            let next = match style {
-                "Bold" => format!("**{s}**"),
-                "Italic" => format!("*{s}*"),
-                _ => format!("\x60{s}\x60"),
-            };
-            e.replace_text_in_range(Some(range), &next, w, cx);
+            let range = e.selection();
+            let (next, inside) = inline_format(style, &e.value()[range.clone()], range.start);
+            e.type_over(range, &next, cx);
+            e.select_range(inside, cx);
         } else {
             let prefix = if style == "List" { "- " } else { "- [ ] " };
             let (range, next) = prefixed(e.value(), e.selection(), prefix);
@@ -1227,20 +1295,26 @@ impl Desktop {
             let edit = d.clone();
             let delete = d.clone();
             if width(self, w) >= 1024. {
-                bar = bar.child(doc_action(
-                    "enlarge",
-                    if self.article().enlarged {
-                        "Reduce"
+                bar = bar.child(
+                    doc_action(
+                        "enlarge",
+                        if self.pages.notes.enlarged {
+                            "Shrink"
+                        } else {
+                            "Enlarge"
+                        },
+                        p,
+                        cx,
+                        |t, _, _| {
+                            t.pages.notes.enlarged = !t.pages.notes.enlarged;
+                        },
+                    )
+                    .aria_toggled(if self.pages.notes.enlarged {
+                        gpui::Toggled::True
                     } else {
-                        "Enlarge"
-                    },
-                    p,
-                    cx,
-                    |t, _, _| {
-                        let a = t.article();
-                        a.enlarged = !a.enlarged
-                    },
-                ))
+                        gpui::Toggled::False
+                    }),
+                )
             }
             if d.created_by_workspace_id.is_none() {
                 let d = d.clone();
@@ -1381,6 +1455,12 @@ impl Desktop {
         let title = field("Title");
         let md = field("Write in markdown");
         let ttl = field("Lives for");
+        if !ttl.read(cx).numeric {
+            ttl.update(cx, |e, _| {
+                e.numeric = true;
+                e.placeholder = Some("Default".into());
+            });
+        }
         for f in [&title, &md, &ttl] {
             if f.read(cx).disabled != disabled {
                 f.update(cx, |e, cx| {
@@ -1438,38 +1518,21 @@ impl Desktop {
                     .justify_center()
                     .child(icon(r#"<path stroke-width="1.75" d="M6 18 18 6M6 6l12 12"/>"#,20.,p.quiet)),
             );
-        let mut choices = row()
-            .w(px(154.))
-            .h(px(39.))
-            .p(px(4.))
-            .gap(px(4.))
-            .border_1()
-            .border_color(rgb(p.line))
-            .rounded(px(8.))
-            .bg(rgb(if self.dark { 0x09090b } else { 0xf3f4f6 }));
-        for (label, on) in [("Write", false), ("Preview", true)] {
-            choices = choices.child(
-                button(label, label, p, cx, move |t, _, _| t.article().preview = on)
-                    .flex_1()
-                    .justify_center()
-                    .h(px(28.))
-                    .child(
-                        text(
-                            label,
-                            10.,
-                            15.,
-                            if on == preview { p.button } else { p.quiet },
-                        )
-                        .font_weight(FontWeight::BOLD),
-                    )
-                    .when(on == preview, |d| {
-                        d.shadow(ui::theme::shadow_sm())
-                            .bg(rgb(if self.dark { 0x27272a } else { p.stage }))
-                            .border_1()
-                            .border_color(rgb(if self.dark { 0x3f3f46 } else { p.line }))
-                    }),
-            )
-        }
+        let weak = cx.weak_entity();
+        let choices = ui::forms::segmented(
+            "note-mode",
+            "Note surface",
+            vec!["Write".into(), "Preview".into()],
+            usize::from(preview),
+            ui::forms::SegmentStyle::Default,
+            p,
+            move |i, _, cx| {
+                let _ = weak.update(cx, |t, cx| {
+                    t.article().preview = i == 1;
+                    cx.notify()
+                });
+            },
+        );
         let tabs = row()
             .child(caps("Note surface", p.muted).font_weight(FontWeight::BOLD))
             .child(fill())
@@ -1893,7 +1956,13 @@ impl Desktop {
         let color = paper(d.color.as_deref().unwrap_or_default());
         let id = d.id.clone().unwrap_or_default();
         let available = width(self, w);
-        let wide = available >= 1024. && !self.article().enlarged;
+        let enlarged = available >= 1024.
+            && if team {
+                self.article().enlarged
+            } else {
+                self.pages.notes.enlarged
+            };
+        let wide = available >= 1024. && !enlarged;
         let (inset, size, line) = paper_metrics(available);
         let clock = AccountClock::current(cx);
         let updated = d
@@ -2020,66 +2089,91 @@ impl Desktop {
                     .into_any_element()
                 })
                 .child(fill().child(markdown(&item.title, color, p, Some(&d), item.line, w, cx)));
+            let mut assignment = None;
             if item.assigned
                 && let Some((_, tail)) = lines[item.line].rsplit_once(" → [@")
                 && let Some((name, link)) = tail.split_once("](")
             {
                 let path = link.split([' ', ')']).next().unwrap_or_default().to_owned();
                 if path.starts_with("/workspaces/") {
-                    let doc = d.clone();
-                    let i = item.clone();
-                    check = check
-                        .child(
-                            chip(
-                                ("assignee", item.line),
-                                format!("@{name}"),
-                                p,
-                                cx,
-                                move |t, _, _| t.visit(path.clone()),
-                            )
-                            .bg(rgb(color.swatch)),
-                        )
-                        .child(chip(
-                            ("manual", item.line),
-                            if item.manual { "Auto" } else { "Manual" },
+                    let status = assignment_status(lines[item.line]).unwrap_or_default();
+                    let status = if status == "done" {
+                        "Completed"
+                    } else {
+                        crate::model::label(status)
+                    };
+                    let task = path.rsplit('/').next().unwrap_or_default();
+                    assignment = Some((path.clone(), format!("@{name} · {status} · {task}")));
+                    check = check.child(
+                        chip(
+                            ("assignee", item.line),
+                            format!("@{name}"),
                             p,
                             cx,
-                            move |t, _, cx| t.edit_item(doc.clone(), i.clone(), None, true, cx),
-                        ))
+                            move |t, _, _| t.visit(path.clone()),
+                        )
+                        .bg(rgb(color.swatch)),
+                    );
                 }
             }
             sheet = sheet.child(
                 check.child(
                     button(
                         ("assign", item.line),
-                        "Assign to workspace",
+                        if assignment.is_some() {
+                            "Reassign to"
+                        } else {
+                            "Assign to workspace"
+                        },
                         p,
                         cx,
                         move |t, w, cx| {
                             let spaces = t.board.spaces.clone();
-                            if spaces.is_empty() {
+                            let mut actions = Vec::new();
+                            let title = if let Some((_, label)) = &assignment {
+                                actions.push(label.clone());
+                                actions.push(
+                                    if assign.manual {
+                                        "Tick when its task completes"
+                                    } else {
+                                        "Tick by hand"
+                                    }
+                                    .into(),
+                                );
+                                "Assigned"
+                            } else {
+                                "Assign to workspace"
+                            };
+                            let offset = actions.len();
+                            actions.extend(spaces.iter().map(|s| {
+                                if offset == 0 {
+                                    s.name.clone()
+                                } else {
+                                    format!("Reassign to {}", s.name)
+                                }
+                            }));
+                            if actions.is_empty() {
                                 t.toast = Some("No workspaces yet.".into());
                                 return;
                             }
                             let d = other.clone();
                             let i = assign.clone();
-                            t.choose(
-                                "Assign to workspace",
-                                spaces.iter().map(|s| s.name.clone()).collect(),
-                                None,
-                                p,
-                                w,
-                                cx,
-                                move |t, j, _, cx| {
+                            let current = assignment.clone();
+                            t.choose(title, actions, None, p, w, cx, move |t, j, _, cx| {
+                                if j >= offset {
                                     t.edit_item(
                                         d.clone(),
                                         i.clone(),
-                                        Some(spaces[j].clone()),
+                                        Some(spaces[j - offset].clone()),
                                         false,
                                         cx,
                                     )
-                                },
-                            )
+                                } else if j == 1 {
+                                    t.edit_item(d.clone(), i.clone(), None, true, cx)
+                                } else if let Some((path, _)) = &current {
+                                    t.visit(path.clone())
+                                }
+                            })
                         },
                     )
                     .opacity(0.)
@@ -2125,6 +2219,11 @@ impl Desktop {
             });
         if !team {
             side = self.sharing(side, &id, p, cx);
+        }
+        let mut metadata = None;
+        if enlarged && !team {
+            metadata = Some(side.flex_1());
+            side = column().gap(px(8.)).min_w_0();
         }
         for (label, files) in [("Linked files", &d.files), ("Attachments", &d.attachments)] {
             if !team && label == "Attachments" {
@@ -2205,7 +2304,17 @@ impl Desktop {
             }
         }
         if !team {
-            side = side.child(self.personal_side(d, p, w, cx))
+            let discussion = self.personal_side(d, p, w, cx);
+            side = if let Some(info) = metadata {
+                row()
+                    .items_start()
+                    .gap(px(24.))
+                    .child(info)
+                    .child(side.flex_1())
+                    .child(discussion.min_w_0().flex_1())
+            } else {
+                side.child(discussion)
+            }
         }
         if wide {
             row().items_start().gap(px(32.)).child(sheet).child(side)
@@ -2484,14 +2593,64 @@ impl Desktop {
         let before = &raw[..caret];
         // Each option is what to show, what is typed in its place, and from where.
         let mut options = vec![];
-        if let Some((space, start, q)) = task_mention_at(before, &self.board.spaces) {
+        let mention = task_mention_at(before, &self.board.spaces)
+            .map(|(space, start, q)| (space.id.clone(), space.name.clone(), start, q));
+        if mention.is_none() {
+            self.article().lookup.active = None;
+        }
+        if let Some((space, name, start, q)) = mention {
             let q = q.to_lowercase();
-            let mut named: Vec<_> = self
-                .board
-                .tasks
+            if !self.demo
+                && let Some(generation) = self.article().lookup.begin(&space, start)
+            {
+                let ws = space.clone();
+                let key = base(&self.path).to_owned();
+                run(
+                    self.profile.clone(),
+                    cx,
+                    move |api| async move {
+                        let result = r::get_workspaces_id_tasks(&ws)
+                            .query("status", "ongoing,blocked,notstarted")
+                            .query("limit", 50)
+                            .send(&api)
+                            .await?;
+                        Ok(result
+                            .tasks
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter_map(crate::records::summary)
+                            .collect())
+                    },
+                    move |t, result, _| {
+                        let Some(article) = t.pages.articles.get_mut(&key) else {
+                            return;
+                        };
+                        if !article.lookup.accepts(generation) {
+                            return;
+                        }
+                        match result {
+                            Ok(tasks) => article.lookup.tasks = Some(tasks),
+                            Err(e) if base(&t.path) == key => {
+                                t.toast = Some(format!(
+                                    "Could not read the tasks of {name}: {}",
+                                    failure(&e)
+                                ))
+                            }
+                            Err(_) => {}
+                        }
+                    },
+                );
+            }
+            let tasks = self
+                .pages
+                .articles
+                .get(base(&self.path))
+                .and_then(|a| a.lookup.tasks.as_ref())
+                .unwrap_or(&self.board.tasks);
+            let mut named: Vec<_> = tasks
                 .iter()
                 .filter(|task| {
-                    task.key.space == space.id
+                    task.key.space == space
                         && matches!(task.status.as_str(), "ongoing" | "blocked" | "notstarted")
                         && (task.key.id.to_lowercase().contains(&q)
                             || task.title.to_lowercase().contains(&q))
@@ -2601,10 +2760,10 @@ fn mention_at(before: &str, sigil: char) -> Option<(usize, &str)> {
 }
 /// A `#task` being typed right after a whole `@workspace`: the workspace,
 /// where the `#` is and what follows it.
-fn task_mention_at<'a>(
+fn task_mention_at<'a, 'b>(
     before: &'a str,
-    spaces: &'a [Space],
-) -> Option<(&'a Space, usize, &'a str)> {
+    spaces: &'b [Space],
+) -> Option<(&'b Space, usize, &'a str)> {
     let start = before.rfind('#')?;
     let query = &before[start + 1..];
     if query.len() > 40 || !query.chars().all(|c| c.is_ascii_alphanumeric()) {

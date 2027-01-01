@@ -208,8 +208,15 @@ impl Editor {
         }
     }
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
-        self.select(0, false);
-        self.select(self.value().len(), true);
+        self.select_range(0..self.value().len(), cx)
+    }
+    /// Select a byte range, e.g. the inside of newly inserted formatting.
+    pub fn select_range(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        if self.value().get(range.clone()).is_none() {
+            return;
+        }
+        self.select(range.start, false);
+        self.select(range.end, true);
         self.publish_selection(cx);
         cx.notify();
     }

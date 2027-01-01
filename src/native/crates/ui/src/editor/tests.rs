@@ -420,3 +420,16 @@ fn input_filter_preserves_caret_and_undo(cx: &mut TestAppContext) {
     });
     expect(&view, cx, "ctrl-z", "tail", 0, 0);
 }
+
+#[gpui::test]
+fn select_inside_unicode_markup(cx: &mut TestAppContext) {
+    let (view, cx) = field(cx, false, "**café**");
+    view.update(cx, |e, cx| {
+        e.select_range(2..7, cx);
+        assert_eq!(e.selection(), 2..7);
+        e.select_range(1..6, cx);
+        assert_eq!(e.selection(), 2..7);
+        e.select_all(cx);
+        assert_eq!(e.selection(), 0..9);
+    });
+}
