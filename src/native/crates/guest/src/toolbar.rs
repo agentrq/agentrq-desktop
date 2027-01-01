@@ -588,6 +588,7 @@ impl Render for Panel {
                 name: &file.name,
                 mime: &file.display_type,
                 link: file.public_link.as_deref(),
+                available: true,
                 downloading: self.downloading,
             };
             panel = panel.child(bar.render(

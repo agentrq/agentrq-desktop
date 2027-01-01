@@ -18,6 +18,8 @@ pub struct FileBar<'a> {
     pub mime: &'a str,
     /// Optional public URL.
     pub link: Option<&'a str>,
+    /// Only offer Save once the original bytes are available.
+    pub available: bool,
     /// Whether the download is in progress.
     pub downloading: bool,
 }
@@ -129,7 +131,9 @@ impl FileBar<'_> {
                     ),
             )
             .child(div().flex_none().w(px(1.)).h(px(32.)).bg(rgb(0x3f3f46)))
-            .child(action("download-file", label, DOWNLOAD, true).on_click(download))
+            .when(self.available, |d| {
+                d.child(action("download-file", label, DOWNLOAD, true).on_click(download))
+            })
             .when_some(self.link, |d, url| {
                 let open = url.to_owned();
                 let copy = ui::copy::button(

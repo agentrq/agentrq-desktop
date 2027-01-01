@@ -678,97 +678,164 @@ impl Desktop {
         p: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        if let Some(crate::attachment::Document {
-            name,
-            mime,
-            preview,
-            raw,
-            downloading,
-            public_link,
-            ..
-        }) = &self.preview
-        {
-            let bar = guest::FileBar {
+        let Some(state) = &self.preview else {
+            return frame;
+        };
+        let (bar, contents) = match state {
+            FilePreview::Fetch { file, error, .. } => {
+                let bar = guest::FileBar {
+                    name: &file.filename,
+                    mime: &file.mime,
+                    link: None,
+                    downloading: false,
+                    available: false,
+                };
+                let center = column()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(16.));
+                let contents = if let Some(reason) = error {
+                    center
+                        .child(
+                            text(*reason, 14., 20., 0xffffff)
+                                .id("preview-error")
+                                .font_weight(FontWeight::BOLD)
+                                .role(Role::Alert),
+                        )
+                        .child(
+                            button(
+                                "retry-preview",
+                                "Try again",
+                                theme::LIGHT,
+                                cx,
+                                |t, _, cx| {
+                                    if let Some(FilePreview::Fetch {
+                                        key,
+                                        file,
+                                        error: Some(_),
+                                        ..
+                                    }) = &t.preview
+                                    {
+                                        t.file(key.clone(), file.clone(), cx);
+                                    }
+                                },
+                            )
+                            .bg(rgb(0xffffff))
+                            .text_color(rgb(0))
+                            .rounded(px(4.))
+                            .px(px(16.))
+                            .py(px(8.))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Try again"),
+                        )
+                } else {
+                    center
+                        .debug_selector(|| "preview-loading".to_owned())
+                        .child(ui::motion::spinner(0xffffff).size(px(32.)))
+                        .child(
+                            text("Loading…", 14., 20., 0xffffff)
+                                .id("preview-status")
+                                .role(Role::Status),
+                        )
+                };
+                (bar, contents)
+            }
+            FilePreview::Ready(crate::attachment::Document {
                 name,
                 mime,
-                link: public_link.as_deref(),
-                downloading: *downloading,
-            };
-            let v = content::View::new(
-                p,
-                std::rc::Rc::new(cx.processor(|t, event, _, cx| {
-                    if let content::Action::Source(raw) = event
-                        && let Some(preview) = &mut t.preview
-                    {
-                        preview.raw = raw;
-                        cx.notify()
+                preview,
+                raw,
+                downloading,
+                public_link,
+                ..
+            }) => {
+                let bar = guest::FileBar {
+                    name,
+                    mime,
+                    link: public_link.as_deref(),
+                    available: true,
+                    downloading: *downloading,
+                };
+                let v = content::View::new(
+                    p,
+                    std::rc::Rc::new(cx.processor(|t, event, _, cx| {
+                        if let content::Action::Source(raw) = event
+                            && let Some(FilePreview::Ready(preview)) = &mut t.preview
+                        {
+                            preview.raw = raw;
+                            cx.notify()
+                        }
+                    })),
+                    cx,
+                );
+                let contents = match preview {
+                    None | Some(content::preview::Preview::TooLarge) => {
+                        let file_icon = r#"<path stroke-width="1" d="M7 21h10a2 2 0 002-2V9.4L12.6 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>"#;
+                        column()
+                            .size_full()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(16.))
+                            .p(px(32.))
+                            .child(icon(file_icon, 96., 0x333333))
+                            .child(
+                                div()
+                                    .text_center()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(0xffffff))
+                                    .child(name.clone()),
+                            )
                     }
-                })),
-                cx,
-            );
-            let contents = match preview {
-                None | Some(content::preview::Preview::TooLarge) => {
-                    let file_icon = r#"<path stroke-width="1" d="M7 21h10a2 2 0 002-2V9.4L12.6 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>"#;
-                    column()
-                        .size_full()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(16.))
-                        .p(px(32.))
-                        .child(icon(file_icon, 96., 0x333333))
-                        .child(
-                            div()
-                                .text_center()
-                                .text_size(px(14.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(0xffffff))
-                                .child(name.clone()),
-                        )
+                    Some(file) => file.view(*raw, &v, width),
+                };
+
+                (bar, contents)
+            }
+        };
+        let footer = bar.render(
+            width,
+            None,
+            cx.listener(|t, _, _, cx| {
+                if let Some(FilePreview::Ready(doc)) = &mut t.preview
+                    && !doc.downloading
+                {
+                    doc.downloading = true;
+                    let (name, data) = (doc.name.clone(), doc.data.clone());
+                    t.download_file(name, data, None, cx);
+                    cx.notify();
                 }
-                Some(file) => file.view(*raw, &v, width),
-            };
-            let footer = bar.render(
-                width,
-                None,
-                cx.listener(|t, _, _, cx| {
-                    if let Some(doc) = &mut t.preview
-                        && !doc.downloading
-                    {
-                        doc.downloading = true;
-                        let (name, data) = (doc.name.clone(), doc.data.clone());
-                        t.download_file(name, data, None, cx);
-                        cx.notify();
-                    }
-                }),
-                cx.listener(|t, _, _, cx| {
-                    t.preview = None;
-                    cx.notify()
-                }),
-            );
-            frame = frame.child(
-                column()
-                    .id("preview-dialog")
-                    .role(Role::Dialog)
-                    .aria_label(name.clone())
-                    .when_some(scope.filter(|_| self.popup.is_none()), |d, focus| {
-                        d.track_focus(focus)
-                    })
-                    .absolute()
-                    .inset_0()
-                    .top(height)
-                    .occlude()
-                    .bg(rgb(0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_hidden()
-                            .child(contents),
-                    )
-                    .child(footer),
-            );
-        }
+            }),
+            cx.listener(|t, _, _, cx| {
+                t.preview = None;
+                cx.notify()
+            }),
+        );
+        frame = frame.child(
+            column()
+                .id("preview-dialog")
+                .role(Role::Dialog)
+                .aria_label(bar.name.to_owned())
+                .when_some(scope.filter(|_| self.popup.is_none()), |d, focus| {
+                    d.track_focus(focus)
+                })
+                .absolute()
+                .inset_0()
+                .top(height)
+                .occlude()
+                .bg(rgb(0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(contents),
+                )
+                .child(footer),
+        );
         frame
     }
 
