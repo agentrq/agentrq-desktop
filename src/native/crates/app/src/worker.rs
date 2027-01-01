@@ -698,7 +698,7 @@ async fn online(
         Request(Command),
     }
     // One request in flight, plus one refresh if another event arrived.
-    let mut directory = tokio::task::JoinSet::new();
+    let mut directory = tokio::task::JoinSet::<Directory>::new();
     let mut names = tokio::task::JoinSet::new();
     let mut requested = HashMap::new();
     let mut previews = tokio::task::JoinSet::new();
