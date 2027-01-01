@@ -294,6 +294,10 @@ impl Desktop {
         }
         if !thread.ticking
             && (asking
+                || thread.messages.iter().any(|m| {
+                    crate::questions::deadline(m)
+                        .is_some_and(|at| at > chrono::Utc::now().timestamp_millis())
+                })
                 || thread
                     .messages
                     .first()
@@ -1094,6 +1098,13 @@ impl Desktop {
         }
         if raw {
             block = block.child(m.text.clone())
+        } else if crate::questions::expired(m) {
+            block = block.child(text(
+                "The agent stopped waiting for this answer. It has to ask again.",
+                11.,
+                16.5,
+                p.quiet,
+            ));
         } else if m.document.is_some() || m.activity.is_some() || m.card.is_some() {
             let view = thread.views.entry(i).or_insert_with(|| {
                 let target = key.clone();
@@ -1127,8 +1138,24 @@ impl Desktop {
         } else {
             block = block.child(m.text.clone())
         }
+        if !raw && let Some(outcome) = crate::questions::outcome(&m.metadata) {
+            block = block.child(text(outcome, 11., 16.5, p.quiet));
+        }
         if !raw && m.metadata["status"] == "pending" && self.connection.team_id.is_empty() {
-            if m.metadata["type"] == "elicitation_request" && m.metadata["mode"] != "a2ui" {
+            if crate::questions::expired(m) {
+                let k = key.clone();
+                let req = m.request.clone();
+                block = block.child(
+                    answer(format!("dismiss-{i}"), "Dismiss", p, cx, move |t, _, _| {
+                        t.dispatch(Command::Change(
+                            k.clone(),
+                            Change::Elicit(req.clone(), "cancel".into(), None),
+                        ))
+                    })
+                    .p(px(6.))
+                    .child("Dismiss"),
+                );
+            } else if m.metadata["type"] == "elicitation_request" && m.metadata["mode"] != "a2ui" {
                 let mut buttons = row().flex_wrap().gap(px(8.));
                 if m.metadata["mode"] == "form" {
                     block = block.child(m.text.clone());
@@ -1150,7 +1177,7 @@ impl Desktop {
                     let k = key.clone();
                     let id = m.id.clone();
                     buttons = buttons.child(
-                        answer(format!("{action}-{i}"), label, p, cx, move |t, _, _| {
+                        answer(format!("{action}-{i}"), label, p, cx, move |t, _, cx| {
                             let Some(m) = t
                                 .threads
                                 .get(&k)
@@ -1158,6 +1185,10 @@ impl Desktop {
                             else {
                                 return;
                             };
+                            if crate::questions::expired(m) {
+                                cx.notify();
+                                return;
+                            }
                             let values = if action == "accept" && m.metadata["mode"] == "form" {
                                 let Some(surface) = &m.surface else { return };
                                 match crate::questions::answer(&m.metadata, &surface.model) {
@@ -1983,7 +2014,7 @@ impl Desktop {
                 ..
             } => {
                 let req = m.request.clone();
-                if !req.is_empty() {
+                if !req.is_empty() && m.metadata["status"]=="pending" {
                     self.dispatch(Command::Permission(
                         key.clone(),
                         id.into(),
@@ -2005,6 +2036,7 @@ impl Desktop {
                     return;
                 }
                 if m.metadata["type"]=="elicitation_request"{
+                    if m.metadata["status"]!="pending" || crate::questions::expired(m) {return;}
                     let request=m.request.clone();
                     let content=serde_json::json!({"name":name,"context":context,"dataModel":model});
                     self.dispatch(Command::Change(key.clone(),Change::Elicit(request,"accept".into(),Some(content))));

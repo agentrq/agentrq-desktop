@@ -43,7 +43,15 @@ pub fn summary(t: api::Task) -> Option<Task> {
                         )
                 }));
     Some(Task {
-        permission: None,
+        permission: (!matches!(status.as_str(), "completed" | "rejected"))
+            .then(|| {
+                t.messages
+                    .iter()
+                    .flatten()
+                    .rev()
+                    .find_map(pending_permission)
+            })
+            .flatten(),
         key: Key {
             space: t.workspace_id?,
             id: t.id?,
@@ -364,11 +372,22 @@ fn permission(id: &str, meta: &Value) -> Permission {
                     && (!preview.starts_with('[') || preview.starts_with("[ "))
             }
         };
+    let words = visible(field(&["description", "reason"]));
+    let description = if words == tool || words == raw {
+        String::new()
+    } else {
+        words
+    };
     Permission {
+        description,
         message: id.into(),
         request: field(&["requestId", "request_id"]).into(),
         tool,
-        input: visible(raw),
+        input: if matches!(preview, "" | "null" | "{}") {
+            String::new()
+        } else {
+            visible(raw)
+        },
         whole,
     }
 }
@@ -398,7 +417,7 @@ pub fn message(m: api::Message) -> Message {
             tool: p.tool,
             complete: p.whole && !p.request.is_empty(),
             input: p.input,
-            reason: visible(&field("reason", "description")),
+            reason: p.description,
             state: match meta["status"].as_str() {
                 Some("pending") => State::Waiting,
                 Some("allow" | "allow_always") => State::Answered(Decision::Allow),

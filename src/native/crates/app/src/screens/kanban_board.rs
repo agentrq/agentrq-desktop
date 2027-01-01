@@ -60,7 +60,6 @@ struct Card {
     schedule: String,
     order: f64,
     changed: i64,
-    permission: Option<(String, String)>,
     proposed: bool,
     worked: i64,
     since: i64,
@@ -96,22 +95,8 @@ impl Card {
         let created = stamp(t.created_at.as_deref());
         let human = t.assignee.as_deref() != Some("agent");
         let timing = t.timing.clone().unwrap_or_default();
-        let permission = t.messages.iter().flatten().rev().find_map(|m| {
-            let v = m.metadata.as_ref()?;
-            if v["type"] != "permission_request" || v["status"] != "pending" {
-                return None;
-            }
-            Some((
-                m.id.clone()?,
-                v["requestId"]
-                    .as_str()
-                    .or_else(|| v["request_id"].as_str())?
-                    .into(),
-            ))
-        });
         let mut card = Self {
             human,
-            permission,
             agent: t.agent.clone().unwrap_or_default(),
             schedule: t.cron_schedule.clone().unwrap_or_default(),
             proposed: human
@@ -1033,9 +1018,26 @@ impl Desktop {
                     )),
             )
         }
-        if known && space.is_some_and(|s| s.connected) && (c.proposed || c.permission.is_some()) {
+        if known && space.is_some_and(|s| s.connected) && (c.proposed || t.permission.is_some()) {
             let mut controls = row().gap(px(8.)).mt(px(12.)).flex_wrap();
+            let mut can_allow = true;
+            if let Some(prompt) = &t.permission {
+                let (preview, whole) = task_list::permission_preview(prompt, p);
+                item = item.child(preview);
+                can_allow = whole;
+                if !whole {
+                    controls = controls.child(task_list::review_permission(
+                        t,
+                        scope.chat(k, &self.path),
+                        p,
+                        cx,
+                    ));
+                }
+            }
             for allow in [true, false] {
+                if allow && !can_allow {
+                    continue;
+                }
                 let label = if !allow {
                     "Deny"
                 } else if c.proposed {
@@ -1044,9 +1046,12 @@ impl Desktop {
                     "Allow"
                 };
                 let key = k.clone();
-                let perm = c.permission.clone();
+                let perm = t
+                    .permission
+                    .as_ref()
+                    .map(|v| (v.message.clone(), v.request.clone()));
                 controls = controls.child(
-                    button(
+                    answer(
                         format!("{label}-{}", k.id),
                         label,
                         p,

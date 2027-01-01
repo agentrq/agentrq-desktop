@@ -5,6 +5,100 @@
 //! V028 • Task lists. Keep the scroll handle alive across route changes.
 use super::*;
 
+fn compact_input(input: &str) -> (String, bool) {
+    let mut column = 0;
+    let mut row = 1;
+    for (i, c) in input.char_indices() {
+        if c == '\n' {
+            row += 1;
+            column = 0;
+        } else {
+            column += 1;
+            if column > 80 {
+                row += 1;
+                column = 1;
+            }
+        }
+        if row > 4 {
+            return (format!("{}…", &input[..i]), false);
+        }
+    }
+    (input.to_owned(), true)
+}
+#[test]
+fn permission_preview_never_approves_a_hidden_tail() {
+    assert!(compact_input(&"é".repeat(320)).1);
+    assert!(!compact_input(&"é".repeat(321)).1);
+    assert_eq!(
+        compact_input("1\n2\n3\n4\n5"),
+        ("1\n2\n3\n4…".into(), false)
+    );
+    assert!(compact_input("one\ntwo").1);
+}
+
+pub(super) fn permission_preview(prompt: &Permission, p: Palette) -> (Div, bool) {
+    let (input, fits) = compact_input(&prompt.input);
+    let allow = prompt.whole && fits && !input.is_empty();
+    let mut detail = column()
+        .min_w_0()
+        .gap(px(6.))
+        .child(text(prompt.tool.clone(), 10., 15., p.ink).font_weight(FontWeight::SEMIBOLD));
+    if !input.is_empty() {
+        detail = detail.child(
+            text(input, 10., 15., p.button)
+                .font_family(ui::fonts::system_mono())
+                .p(px(8.))
+                .bg(rgb(p.hover)),
+        )
+    }
+    if !allow {
+        detail = detail.child(text(
+            if prompt.input.is_empty() {
+                "The agent did not send what it will do. Open the task to decide."
+            } else {
+                "This is not all of it. Open the task to read the rest."
+            },
+            10.,
+            15.,
+            if p.stage == theme::DARK.stage {
+                0xfe9a00
+            } else {
+                0xbb4d00
+            },
+        ));
+    }
+    if !prompt.description.is_empty() {
+        detail = detail.child(text(
+            format!("The agent's own words: {}", prompt.description),
+            10.,
+            15.,
+            p.quiet,
+        ))
+    }
+    (detail, allow)
+}
+
+pub(super) fn review_permission(
+    task: &Task,
+    path: String,
+    p: Palette,
+    cx: &Context<Desktop>,
+) -> Stateful<Div> {
+    button(
+        format!("review-permission-{}", task.key.id),
+        "Open to review",
+        p,
+        cx,
+        move |t, _, cx| {
+            cx.stop_propagation();
+            t.visit(path.clone())
+        },
+    )
+    .px(px(8.))
+    .py(px(4.))
+    .child(text("Open to review", 11., 16., p.ink))
+}
+
 use ui::icons::FILTERS;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Dimension {
@@ -619,31 +713,12 @@ impl Desktop {
                         let mut actions = row().gap(px(8.));
                         let mut allow = true;
                         if let Some(prompt) = &task.permission {
-                            let limit = if narrow { 32 } else { 80 };
-                            let lines = prompt
-                                .input
-                                .split('\n')
-                                .map(|s| s.chars().count().max(1).div_ceil(limit))
-                                .sum::<usize>();
-                            allow = prompt.whole && lines <= 4;
-                            detail = detail.child(
-                                text(prompt.tool.clone(), 12., 18., p.ink)
-                                    .font_weight(FontWeight::SEMIBOLD),
-                            );
-                            if lines <= 4 {
-                                detail = detail.child(
-                                    text(prompt.input.clone(), 12., 18., p.button)
-                                        .p(px(8.))
-                                        .bg(rgb(p.hover)),
-                                );
-                            }
+                            let (preview, can_allow) = permission_preview(prompt, p);
+                            allow = can_allow;
+                            detail = detail.child(preview);
                             if !allow {
-                                detail = detail.child(text(
-                                    "Open the task to review the request.",
-                                    12.,
-                                    18.,
-                                    p.pending,
-                                ))
+                                let path = task.key.path("/tasks/pending");
+                                actions = actions.child(review_permission(task, path, p, cx));
                             }
                         }
                         for (label, yes) in [("Allow", true), ("Deny", false)] {

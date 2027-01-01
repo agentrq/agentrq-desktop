@@ -1165,6 +1165,7 @@ async fn online(
                 | Command::Card(ref key, ..) => {
                     let k = key.clone();
                     let handoff = matches!(cmd, Command::Handoff(..));
+                    let verdict = matches!(cmd, Command::AlwaysAllow(..) | Command::Permission(..));
                     let sent = handoff || matches!(cmd, Command::Reply(..));
                     let start = match &cmd {
                         Command::Handoff(_, pick, _, true) => Some(pick.agent.clone()),
@@ -1205,7 +1206,7 @@ async fn online(
                         Err(Error::Expired) => break,
                         Err(e) => {
                             let _ = out
-                                .send(Update::Failed(sent.then_some(k), e.to_string()))
+                                .send(Update::Failed(sent.then_some(k), if verdict {"Not sent: the server could not take your answer. Please answer again.".into()}else{e.to_string()}))
                                 .await;
                         }
                     }

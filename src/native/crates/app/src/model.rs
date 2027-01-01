@@ -107,6 +107,7 @@ pub struct Space {
 }
 #[derive(Clone)]
 pub struct Permission {
+    pub description: String,
     pub message: String,
     pub request: String,
     pub tool: String,

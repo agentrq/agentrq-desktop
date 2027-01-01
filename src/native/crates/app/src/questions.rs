@@ -7,6 +7,70 @@
 use content::card::{Status, Surface};
 use serde_json::{Value, json};
 
+pub fn deadline(m: &crate::model::Message) -> Option<i64> {
+    if m.metadata["type"] != "elicitation_request" || m.metadata["status"] != "pending" {
+        return None;
+    }
+    m.metadata["expiresAt"]
+        .as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|at| at.timestamp_millis())
+        .or_else(|| m.created.map(|at| at.timestamp_millis() + 3_600_000))
+}
+
+pub fn expired(m: &crate::model::Message) -> bool {
+    deadline(m).is_some_and(|at| chrono::Utc::now().timestamp_millis() >= at)
+}
+
+pub fn outcome(meta: &Value) -> Option<String> {
+    if meta["type"] != "elicitation_request" {
+        return None;
+    }
+    Some(match meta["status"].as_str()? {
+        "pending" => return None,
+        "accept" => "Answered".into(),
+        "decline" => "Declined".into(),
+        _ if meta["taskClosed"].as_str().is_some_and(|s| !s.is_empty()) => format!(
+            "Cancelled: the task was {}",
+            meta["taskClosed"].as_str().unwrap()
+        ),
+        _ if meta["mode"] == "form" => "Not answered in time — the agent stopped waiting".into(),
+        _ => "Cancelled".into(),
+    })
+}
+
+#[test]
+fn stale_questions_and_closed_tasks() {
+    let mut m = crate::model::Message {
+        metadata: json!({"type":"elicitation_request","status":"pending","mode":"form"}),
+        created: chrono::DateTime::parse_from_rfc3339("1970-01-01T00:00:00Z").ok(),
+        ..Default::default()
+    };
+    assert_eq!(deadline(&m), Some(3600000));
+    assert!(expired(&m));
+    assert!(outcome(&m.metadata).is_none());
+    m.metadata["expiresAt"] = json!("1970-01-01T00:00:01Z");
+    assert_eq!(deadline(&m), Some(1000));
+    m.metadata["status"] = json!("cancel");
+    assert!(!expired(&m));
+    assert!(
+        outcome(&m.metadata)
+            .unwrap()
+            .starts_with("Not answered in time")
+    );
+    m.metadata["taskClosed"] = json!("rejected");
+    assert_eq!(
+        outcome(&m.metadata).unwrap(),
+        "Cancelled: the task was rejected"
+    );
+    m.metadata["status"] = json!("accept");
+    assert_eq!(outcome(&m.metadata).unwrap(), "Answered");
+    m.metadata["status"] = json!("decline");
+    assert_eq!(outcome(&m.metadata).unwrap(), "Declined");
+    m.metadata["type"] = json!("other");
+    assert!(outcome(&m.metadata).is_none());
+}
+
 fn options(field: &Value) -> Vec<Value> {
     let schema = if field["type"] == "array" {
         &field["items"]

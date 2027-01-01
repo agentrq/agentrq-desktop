@@ -178,12 +178,14 @@ impl Activity {
                 d = d
                     .child(tool.clone())
                     .child(literal(input, v))
-                    .child(reason.clone());
+                    .when(!reason.is_empty(), |d| {
+                        d.child(format!("The agent's own words: {reason}"))
+                    });
                 if !whole {
                     d = d.child(
                         div()
                             .text_color(rgb(p.pending))
-                            .child("Open the task to read the full request."),
+                            .child(if input.is_empty() {"The agent did not send what it will do."} else {"The agent sent only a part of this. What it will do may be more than what is shown."}),
                     )
                 }
                 (id, state, decisions(whole, false))
