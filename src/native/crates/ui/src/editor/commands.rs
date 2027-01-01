@@ -247,7 +247,7 @@ impl Editor {
             Paste | PastePlain => {
                 #[cfg(target_os = "linux")]
                 if cmd == Paste
-                    && self.mode == Mode::Composer
+                    && self.attaching()
                     && let Some(files) = cx.try_global::<ClipboardFiles>()
                 {
                     let paths = (files.0)();

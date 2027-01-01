@@ -240,7 +240,8 @@ fn attach(t: &mut Desktop, _: &mut Window, cx: &mut Cx) {
         if let Ok(Ok(Some(paths))) = picker.await {
             let _ = this.update(cx, |t, cx| {
                 if Rc::ptr_eq(&session, &t.work.session) {
-                    t.work.files.entry(path).or_default().extend(paths);
+                    let files = t.work.files.entry(path).or_default();
+                    files.extend(paths.into_iter().map(Upload::File));
                     cx.notify()
                 }
             });
@@ -341,7 +342,7 @@ fn save(t: &mut Desktop, root: String, target: String, edit: String, mut body: V
                     .await?
                 ));
             }
-            body["task"]["attachments"] = json!(crate::worker::uploads(files)?);
+            body["task"]["attachments"] = json!(crate::worker::encode_files(files)?);
             let mut target = target;
             if let Some(name) = forking {
                 let made = r::post_workspaces_id_forks(&parent, &Default::default())
@@ -2080,10 +2081,7 @@ pub(super) fn render(
     let mut files = actions();
     for (i, file) in t.work.files.get(&form).into_iter().flatten().enumerate() {
         files = files.child(chip(
-            format!(
-                "{} ×",
-                file.file_name().unwrap_or_default().to_string_lossy()
-            ),
+            format!("{} ×", file.name()),
             false,
             p,
             cx,
@@ -2214,7 +2212,14 @@ pub(super) fn render(
                     .files
                     .entry(base(&t.path).to_owned())
                     .or_default()
-                    .extend(paths.0.iter().filter(|p| p.is_file()).cloned());
+                    .extend(
+                        paths
+                            .0
+                            .iter()
+                            .filter(|p| p.is_file())
+                            .cloned()
+                            .map(Upload::File),
+                    );
                 cx.notify();
             }
         }))
@@ -2469,4 +2474,27 @@ fn escape_closes_an_open_option_before_leaving(cx: &mut gpui::TestAppContext) {
     });
     cx.simulate_keystrokes("escape");
     cx.update(|_, cx| assert_ne!(app.read(cx).path, path));
+}
+
+#[gpui::test]
+fn a_pasted_file_is_attached_to_the_new_task(cx: &mut gpui::TestAppContext) {
+    let (app, cx) =
+        cx.add_window_view(|_, _| Desktop::new("/workspaces/w0/tasks/new".into(), true, false));
+    let field = cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.read(cx).work.fields[&app.read(cx).work.key("Instructions")].clone()
+    });
+    let path = std::path::PathBuf::from("/tmp/notes.txt");
+    let pasted = gpui::ExternalPaths([path.clone()].into_iter().collect());
+    field.update(cx, |_, cx| {
+        cx.emit(EditorEvent::Attach(vec![
+            gpui::ClipboardEntry::ExternalPaths(pasted),
+        ]))
+    });
+    cx.run_until_parked();
+    app.read_with(cx, |d, _| {
+        let files = &d.work.files["/workspaces/w0/tasks/new"];
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name(), "notes.txt");
+    });
 }

@@ -77,7 +77,7 @@ pub(super) struct Pages {
     narrow: bool,
     git_enabled: Option<bool>,
     charts: HashMap<(String, bool), Entity<ui::charts::Chart>>,
-    files: HashMap<String, Vec<std::path::PathBuf>>,
+    files: HashMap<String, Vec<Upload>>,
     schedules: HashMap<String, Entity<ui::forms::Select>>,
     #[cfg(feature = "voice")]
     languages: HashMap<String, Entity<ui::forms::Select>>,
@@ -621,10 +621,19 @@ impl Desktop {
                     "Preset text" => Some("pull latest main, tag and push"),
                     _ => None,
                 };
+                if k == "Instructions" && !key.0.ends_with("/edit") {
+                    e.take_files();
+                }
                 e.set_value(initial, cx);
                 e
             });
             cx.subscribe(&e, move |t, e, event, cx| {
+                if let EditorEvent::Attach(entries) = event {
+                    let form = base(&t.path).to_owned();
+                    let files = t.work.files.entry(form).or_default();
+                    files.extend(Upload::from_clipboard(entries));
+                    cx.notify()
+                }
                 if let EditorEvent::Changed = event {
                     if key.1 == "Repository URL" {
                         t.work.set("import-report", "");

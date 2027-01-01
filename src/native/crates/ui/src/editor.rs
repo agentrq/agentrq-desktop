@@ -108,6 +108,7 @@ pub struct Editor {
     pub(crate) toolbar: bool,
     pub(crate) compact: bool,
     on_field: bool,
+    takes_files: bool,
     /// Keep the field border and reserve the left inset for a leading icon.
     pub leading_icon: bool,
     mac: bool,
@@ -160,6 +161,7 @@ impl Editor {
             toolbar: false,
             compact: false,
             on_field: false,
+            takes_files: false,
             leading_icon: false,
             mac: cfg!(target_os = "macos"),
             manual_scroll: false,
@@ -176,6 +178,13 @@ impl Editor {
             height: 18.,
         });
         v
+    }
+    /// A paste of files is told as an attachment, as in a composer.
+    pub fn take_files(&mut self) {
+        self.takes_files = true;
+    }
+    fn attaching(&self) -> bool {
+        self.takes_files || self.mode == Mode::Composer
     }
     /// The field around it is the caller's, its background and focus too.
     pub fn on_field(&mut self) {
@@ -555,7 +564,7 @@ impl EntityInputHandler for Editor {
         if self.disabled || self.readonly {
             return;
         }
-        if self.mode == Mode::Composer && attaches(item.entries()) {
+        if self.attaching() && attaches(item.entries()) {
             cx.emit(EditorEvent::Attach(item.into_entries().collect()));
         } else if let Some(text) = item.text() {
             self.insert(&text, cx);
