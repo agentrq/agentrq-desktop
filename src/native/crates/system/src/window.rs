@@ -433,3 +433,25 @@ fn geometry() {
     fs::remove_file(root.join(state::WINDOW_STATE_FILENAME)).unwrap();
     fs::remove_dir(root).unwrap();
 }
+
+/// Invoke the system emoji picker for the active composer with Win + period.
+#[cfg(windows)]
+pub fn show_emoji(window: &gpui::Window) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn keybd_event(key: u8, scan: u8, flags: u32, extra: usize);
+    }
+    if window.is_window_active() {
+        const WIN: u8 = 0x5b;
+        const PERIOD: u8 = 0xbe;
+        const KEY_UP: u32 = 2;
+        // SAFETY: user32 takes the key codes by value. Release both keys
+        // before returning to the event loop.
+        unsafe {
+            keybd_event(WIN, 0, 0, 0);
+            keybd_event(PERIOD, 0, 0, 0);
+            keybd_event(PERIOD, 0, KEY_UP, 0);
+            keybd_event(WIN, 0, KEY_UP, 0);
+        }
+    }
+}

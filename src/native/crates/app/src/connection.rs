@@ -336,6 +336,7 @@ impl Desktop {
                 self.connection.addons.clear();
                 self.connection.teams.clear();
                 self.connection.team_tasks.clear();
+                self.connection.team_spaces.clear();
                 self.connection.team_id.clear();
                 self.preview = None;
                 self.panel = false;

@@ -249,12 +249,12 @@ fn chip(i: usize, link: &Link, p: Palette, cx: &Context<Desktop>) -> Stateful<Di
         .border_color(rgb(edge(p)))
         .hover(move |s| s.border_color(rgb(p.muted)).text_color(rgb(p.ink)))
         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone(), p)).into())
-        .on_click(cx.listener(move |d, _, _, cx| {
+        .on_click(cx.listener(move |d, _, w, cx| {
             if target.starts_with('/') {
                 d.visit(target.clone());
                 cx.notify()
             } else {
-                cx.open_url(&target)
+                d.message_link(target.clone(), w, cx)
             }
         }))
         .when(mono, |d| d.font_family(ui::fonts::MONO));

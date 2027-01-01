@@ -529,35 +529,40 @@ impl Desktop {
                     )
                 },
             )
-            .when(
-                split || (!chat_route && w.viewport_size().width >= px(640.)),
-                |d| {
-                    d.child(if split {
-                        let page =
-                            format!("{}/workspaces/{}/tasks/{}", self.team(), key.space, key.id);
-                        button("task-expand", "Open full task", p, cx, move |t, _, _| {
-                            t.visit(page.clone())
-                        })
-                        .w(px(if narrow { 26. } else { 29. }))
-                        .h(px(29.))
-                        .flex_none()
-                        .justify_center()
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(rgb(p.line))
-                        .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-                        .child(icon(EXPAND, 14., p.quiet))
-                    } else {
-                        button("panel", "Open side panel", p, cx, |t, _, _| {
-                            t.panel = !t.panel
-                        })
-                        .size(px(29.))
-                        .justify_center()
-                        .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-                        .child(icon(PANEL, 14., p.muted))
+            .when(split || !self.panel, |d| {
+                d.child(if split {
+                    let page = format!("{}/workspaces/{}/tasks/{}", self.team(), key.space, key.id);
+                    button("task-expand", "Open full task", p, cx, move |t, _, _| {
+                        t.visit(page.clone())
                     })
-                },
-            )
+                    .w(px(if narrow { 26. } else { 29. }))
+                    .h(px(29.))
+                    .flex_none()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                    .child(icon(EXPAND, 14., p.quiet))
+                } else {
+                    button("panel", "Side panel", p, cx, |t, _, _| {
+                        t.panel = true;
+                    })
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| Tooltip(shortcut_hint!("Open side panel  ", "\\", "").into(), p))
+                            .into()
+                    })
+                    .w(px(if narrow { 26. } else { 29. }))
+                    .h(px(29.))
+                    .flex_none()
+                    .border_1()
+                    .rounded(px(8.))
+                    .border_color(rgb(p.line))
+                    .justify_center()
+                    .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                    .child(icon(PANEL, 14., p.muted))
+                })
+            })
             .child(
                 bar(p)
                     .id("status")
@@ -657,7 +662,7 @@ impl Desktop {
                     View::new(
                         p,
                         std::rc::Rc::new(
-                            cx.processor(move |t, a, _, cx| t.interact(&k, &id, a, cx)),
+                            cx.processor(move |t, a, w, cx| t.interact(&k, &id, a, w, cx)),
                         ),
                         cx,
                     )
@@ -1239,8 +1244,8 @@ impl Desktop {
                 let desktop = cx.weak_entity();
                 View::new(
                     p,
-                    std::rc::Rc::new(move |action, _, cx| {
-                        let _ = desktop.update(cx, |t, cx| t.interact(&target, &id, action, cx));
+                    std::rc::Rc::new(move |action, w, cx| {
+                        let _ = desktop.update(cx, |t, cx| t.interact(&target, &id, action, w, cx));
                     }),
                     cx,
                 )
@@ -2219,7 +2224,14 @@ impl Desktop {
         })
         .detach();
     }
-    fn interact(&mut self, key: &Key, id: &str, action: Action, cx: &mut Context<Self>) {
+    fn interact(
+        &mut self,
+        key: &Key,
+        id: &str,
+        action: Action,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if Key::from_path(&self.path).as_ref() != Some(key) {
             return;
         }
@@ -2235,9 +2247,7 @@ impl Desktop {
             return;
         }
         match action {
-            Action::Link(url) if web_link(&url) => {
-                cx.open_url(&url)
-            }
+            Action::Link(url) => self.message_link(url,w,cx),
             Action::Media(url) => {
                 if let Some(name) = url.strip_prefix("attachment:")
                     && let Some(file) = m.files.iter().find(|f| f.filename == name).cloned()

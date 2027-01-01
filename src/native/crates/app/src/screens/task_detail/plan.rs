@@ -353,13 +353,11 @@ impl Desktop {
                 Block::Markdown(doc) => {
                     let mut view = View::new(
                         p,
-                        std::rc::Rc::new(|a, _, cx| {
-                            if let Action::Link(url) = a
-                                && web_link(&url)
-                            {
-                                cx.open_url(&url)
+                        std::rc::Rc::new(cx.processor(|t, a, w, cx| {
+                            if let Action::Link(url) = a {
+                                t.message_link(url, w, cx)
                             }
-                        }),
+                        })),
                         cx,
                     );
                     view.palette.ink = secondary(p);

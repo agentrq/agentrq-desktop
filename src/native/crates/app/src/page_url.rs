@@ -157,3 +157,114 @@ fn both_commands_use_the_current_session_and_route(cx: &mut gpui::TestAppContext
         Some("https://two.example/rq/tasks/active?filter=mine")
     );
 }
+
+#[derive(Debug, PartialEq)]
+enum Destination {
+    Page(String),
+    Browser,
+    Panel,
+    Reveal(std::path::PathBuf),
+    Refuse,
+}
+
+// A link in a message may name a page in this profile. Opening that page
+// in the guest would lose the signed-in session. Never send files to the OS
+// as executable URLs, even on modified clicks.
+fn destination(server: &str, raw: &str, modified: bool) -> Destination {
+    use Destination::*;
+    let Ok(link) = url::Url::parse(raw) else {
+        return Refuse;
+    };
+    if link.scheme() == "file" {
+        if raw.contains("////")
+            || raw.contains('\\')
+            || link.host().is_some()
+            || link.path().starts_with("//")
+            || link.path().to_ascii_lowercase().contains("%5c")
+        {
+            return Refuse;
+        }
+        return link
+            .to_file_path()
+            .ok()
+            .filter(|path| path.is_absolute() && !path.to_string_lossy().starts_with(r"\\"))
+            .map_or(Refuse, Reveal);
+    }
+    if !matches!(link.scheme(), "https" | "http")
+        || link.host().is_none()
+        || !link.username().is_empty()
+        || link.password().is_some()
+    {
+        return Refuse;
+    }
+    if modified || link.path().starts_with("/api/v1/auth/") {
+        return Browser;
+    }
+    if let Ok(base) = url::Url::parse(server)
+        && link.origin() == base.origin()
+    {
+        let prefix = base.path().trim_end_matches('/');
+        let path = &link[url::Position::BeforePath..];
+        if let Some(path) = path.strip_prefix(prefix)
+            && path.starts_with('/')
+            && !path.starts_with("//")
+            && !matches!(
+                router::resolve(path).main,
+                "V002" | "V015" | "V016" | "V019"
+            )
+        {
+            return Page(path.to_owned());
+        }
+    }
+    Panel
+}
+
+impl Desktop {
+    pub(super) fn message_link(&mut self, raw: String, w: &Window, cx: &mut Context<Self>) {
+        let server = cx
+            .try_global::<terminal::SessionClient>()
+            .map_or_else(|| self.profile_server(), |s| s.0.server());
+        match destination(server, &raw, w.modifiers().modified()) {
+            Destination::Page(path) => self.visit(path),
+            Destination::Panel => self.open_account_page(raw, cx),
+            Destination::Browser => cx.open_url(&raw),
+            Destination::Reveal(path) => cx.reveal_path(&path),
+            Destination::Refuse => self.toast = Some("Could not open this link.".into()),
+        }
+        cx.notify();
+    }
+}
+
+#[test]
+fn message_links_keep_profiles_separate_and_do_not_launch_local_programs() {
+    use Destination::*;
+    let base = "https://host.example/rq/";
+    let classify = |path: &str| destination(base, path, false);
+    let page = "https://host.example/rq/tasks/active?q=sky#top";
+    assert_eq!(classify(page), Page("/tasks/active?q=sky#top".into()));
+    assert_eq!(destination(base, page, true), Browser);
+    assert_eq!(classify("https://host.example/api/v1/auth/start"), Browser);
+    for url in [
+        "https://host.example/rq/login",
+        "https://host.example/rq/unknown",
+        "https://host.example/rq2/settings",
+        "http://host.example/rq/settings",
+        "https://elsewhere.example/",
+    ] {
+        assert_eq!(classify(url), Panel);
+    }
+    for url in [
+        "https://a:b@host.example/",
+        "file://host.example/test.exe",
+        "file:////host/share",
+        "javascript:alert(0)",
+        "broken",
+    ] {
+        assert_eq!(classify(url), Refuse);
+    }
+    #[cfg(unix)]
+    assert_eq!(
+        classify("file:///tmp/a%20b.sh"),
+        Reveal("/tmp/a b.sh".into())
+    );
+}

@@ -987,7 +987,7 @@ impl Desktop {
             }
             Popup::Agent => panel = panel.child(self.agent_menu(p, cx)),
             Popup::Emoji | Popup::React => {
-                let mut options = row().flex_wrap();
+                let mut options = row().flex_wrap().gap(px(2.));
                 for emoji in ["👍", "❤️", "😂", "😮", "🙏", "✅", "👀", "🎉"] {
                     options = options.child(
                         button(emoji, emoji, p, cx, move |t, w, cx| {
@@ -1009,12 +1009,44 @@ impl Desktop {
                                 });
                             }
                         })
-                        .size(px(40.))
+                        .size(px(28.))
+                        .rounded_full()
+                        .text_size(px(16.))
                         .justify_center()
                         .child(emoji),
                     );
                 }
-                panel = panel.child(options)
+                if popup == Popup::Emoji {
+                    options = options.child(
+                        button("all-emoji", "All emoji", p, cx, |t, w, cx| {
+                            t.dismiss();
+                            if let Some(editor) = Key::from_path(&t.path)
+                                .and_then(|k| t.threads.get(&k))
+                                .and_then(|t| t.editor.clone())
+                            {
+                                w.focus(&editor.focus_handle(cx), cx);
+                                #[cfg(target_os = "macos")]
+                                w.show_character_palette();
+                                #[cfg(windows)]
+                                system::show_emoji(w);
+                                #[cfg(target_os = "linux")]
+                                {
+                                    t.toast =
+                                        Some("Use your system's emoji picker for all emoji".into());
+                                }
+                            }
+                        })
+                        .size(px(28.))
+                        .rounded_full()
+                        .justify_center()
+                        .child(icon(PLUS, 14., p.quiet)),
+                    );
+                }
+                panel = panel
+                    .p(px(4.))
+                    .w(px(if popup == Popup::Emoji { 278. } else { 248. }))
+                    .rounded_full()
+                    .child(options)
             }
             Popup::WindowMenu | Popup::ProfileCard => {
                 let card = popup == Popup::ProfileCard;
@@ -1823,7 +1855,7 @@ impl Render for Desktop {
                 .a11y_synthetic_children(ui::rows::announce)
                 .absolute()
                 .right(px(16.))
-                .top(px(16.))
+                .top(height + px(16.))
                 .p(px(12.))
                 .bg(rgb(p.stage))
                 .shadow(ui::theme::shadow_md())

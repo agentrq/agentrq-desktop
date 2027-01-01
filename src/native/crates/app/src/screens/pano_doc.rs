@@ -1581,7 +1581,7 @@ fn markdown(source: &str, color: Paper, p: Palette, doc: Option<&Doc>, cx: &mut 
             ink: color.body,
             ..p
         },
-        Rc::new(move |event, _, cx| {
+        Rc::new(move |event, w, cx| {
             if let content::Action::Link(url) = event {
                 if let Some(name) = url.strip_prefix("attachment:")
                     && let Some(file) = files.iter().find(|f| f.filename.as_deref() == Some(name))
@@ -1590,8 +1590,8 @@ fn markdown(source: &str, color: Paper, p: Palette, doc: Option<&Doc>, cx: &mut 
                     let _ = host.update(cx, |t, cx| {
                         t.open_note_file(d.clone(), file.clone(), false, cx)
                     });
-                } else if url.starts_with("https://") || url.starts_with("http://") {
-                    cx.open_url(&url)
+                } else if !url.starts_with("attachment:") {
+                    let _ = host.update(cx, |t, cx| t.message_link(url, w, cx));
                 }
             }
         }),
