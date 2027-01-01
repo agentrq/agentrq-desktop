@@ -24,7 +24,7 @@ empty, busy, failed and long content together wherever reachable. Cross these
 with narrow and wide layouts, light and dark, and 100%, 150% and 200% scale
 on each OS. Record why an impossible combination is excluded.
 
-The compiler locates 7,699 desktop elements, including 1,873 inside or on
+The compiler locates 7,729 desktop elements, including 1,871 inside or on
 loops. The historical input matrix retains 790 combinations across 293 Vue sources, including
 the empty assignment for a component without flags. Non-boolean declarations,
 template bindings, user data and provider responses require additional cases.
