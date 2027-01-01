@@ -73,7 +73,7 @@ async fn a_profile_that_cannot_be_saved_does_not_end_the_worker() {
     soon(run(profiles, rx, out, None)).await.unwrap();
     let mut told = 0;
     while let Ok(update) = updates.try_recv() {
-        told += usize::from(matches!(update, Update::Notice(_)));
+        told += usize::from(matches!(update, Update::Failed(None, _)));
     }
     assert_eq!(told, 2);
 }

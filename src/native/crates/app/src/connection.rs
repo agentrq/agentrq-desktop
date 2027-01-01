@@ -357,6 +357,9 @@ impl Desktop {
                 self.profile = id;
                 self.account = name;
                 self.connection.signed = true;
+                if self.toast.as_deref() == Some(worker::UNREACHABLE) {
+                    self.toast = None;
+                }
                 system::set_menus(cx, true);
                 self.connection.busy = false;
                 self.dismiss();

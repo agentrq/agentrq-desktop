@@ -125,11 +125,7 @@ pub(super) async fn run(
         let login = match login {
             Some(user) => Ok(user),
             None if unreachable => {
-                let _ = out
-                    .send(Update::Notice(
-                        "Could not reach the server. Trying again…".into(),
-                    ))
-                    .await;
+                let _ = out.send(Update::Notice(UNREACHABLE.into())).await;
                 reach(&mut profiles_store, &rx).await
             }
             None => Err(rx.recv().await.ok()),
@@ -300,12 +296,15 @@ pub(super) async fn run(
     }
     Ok(())
 }
+/// Shown until the server answers.
+pub(crate) const UNREACHABLE: &str = "Could not reach the server. Trying again…";
 /// The list of profiles could not be written. The account in use stays.
 async fn unsaved(error: Error, out: &Sender<Update>) {
     let _ = out
-        .send(Update::Notice(format!(
-            "Could not change the profile: {error}"
-        )))
+        .send(Update::Failed(
+            None,
+            format!("Could not change the profile: {error}"),
+        ))
         .await;
 }
 /// Whether the server gave no answer about the session, which may well be good.

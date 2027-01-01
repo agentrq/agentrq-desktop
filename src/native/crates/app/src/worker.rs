@@ -31,6 +31,7 @@ use online::online;
 #[path = "worker/tests.rs"]
 mod loop_tests;
 mod session;
+pub(crate) use session::UNREACHABLE;
 #[cfg(test)]
 pub(crate) use session::login_error;
 use session::run;
