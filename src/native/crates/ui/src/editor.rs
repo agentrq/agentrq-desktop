@@ -187,6 +187,21 @@ impl Editor {
     pub fn value(&self) -> &str {
         &self.buffer.current.text
     }
+    /// Where typing goes, as a byte offset: the selection's start.
+    pub fn caret(&self) -> usize {
+        self.buffer.current.selection().start
+    }
+    /// Replaces a byte range as one undoable edit, leaving the caret after it.
+    pub fn type_over(&mut self, range: std::ops::Range<usize>, text: &str, cx: &mut Context<Self>) {
+        if !self.disabled
+            && self
+                .buffer
+                .edit(Some(range), &self.normalize(text))
+                .is_some()
+        {
+            self.changed(cx);
+        }
+    }
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.select(0, false);
         self.select(self.value().len(), true);
@@ -990,6 +1005,26 @@ fn task_preset_replaces_only_the_current_word(cx: &mut TestAppContext) {
             assert_eq!(v.value(), "Plan Check\n✓");
             v.buffer.history(false);
             assert_eq!(v.value(), "Plan #Rev");
+        })
+    });
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn typing_over_a_word_keeps_what_follows(cx: &mut TestAppContext) {
+    let (view, cx) =
+        cx.add_window_view(|_, cx| Editor::new(Mode::Composer, "Note", crate::theme::LIGHT, cx));
+    cx.update(|_, app| {
+        view.update(app, |v, cx| {
+            v.set_value("ask @no about this", cx);
+            v.select(7, false);
+            assert_eq!(v.caret(), 7);
+            v.type_over(4..v.caret(), "@north ", cx);
+            assert_eq!(v.value(), "ask @north  about this");
+            assert_eq!(v.caret(), 11);
+            v.disabled = true;
+            v.type_over(0..3, "", cx);
+            assert_eq!(v.value(), "ask @north  about this");
         })
     });
 }

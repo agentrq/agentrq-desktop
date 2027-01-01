@@ -2186,51 +2186,46 @@ impl Desktop {
             .notes
             .field(&id, "Comment", "", Mode::TextArea(3), p, cx);
         let raw = input.read(cx).value().to_owned();
+        let caret = input.read(cx).caret();
+        let before = &raw[..caret];
+        // Each option is what to show, what is typed in its place, and from where.
         let mut options = vec![];
-        if let Some((prefix, q)) = raw
-            .rsplit_once(" #")
-            .filter(|(_, q)| !q.contains(char::is_whitespace))
-            && let Some((_, name)) = prefix.rsplit_once('@')
-            && let Some(ws) = self.board.spaces.iter().find(|s| s.name == name)
-        {
-            for task in self
+        if let Some((space, start, q)) = task_mention_at(before, &self.board.spaces) {
+            let q = q.to_lowercase();
+            let mut named: Vec<_> = self
                 .board
                 .tasks
                 .iter()
                 .filter(|task| {
-                    task.key.space == ws.id
-                        && (task.key.id.contains(q)
-                            || task.title.to_lowercase().contains(&q.to_lowercase()))
+                    task.key.space == space.id
+                        && matches!(task.status.as_str(), "ongoing" | "blocked" | "notstarted")
+                        && (task.key.id.to_lowercase().contains(&q)
+                            || task.title.to_lowercase().contains(&q))
                 })
-                .take(6)
-            {
-                let next = format!("{prefix} #{} ", task.key.id);
-                options.push((format!("#{} {}", task.key.id, task.title), next));
+                .collect();
+            named.sort_by_key(|task| task.status != "ongoing");
+            for task in named.into_iter().take(6) {
+                options.push((
+                    format!("#{} {}", task.key.id, task.title),
+                    format!("#{} ", task.key.id),
+                    start,
+                ));
+            }
+        } else if let Some((start, q)) = mention_at(before, '@') {
+            let names = self.board.spaces.iter().map(|s| s.name.as_str());
+            for name in named_first(names, q, |name| *name).into_iter().take(6) {
+                options.push((format!("@{name}"), format!("@{name} "), start));
             }
         }
-        if let Some((prefix, q)) = raw
-            .rsplit_once('@')
-            .filter(|(_, q)| !q.contains(char::is_whitespace))
-        {
-            for space in self
-                .board
-                .spaces
-                .iter()
-                .filter(|s| s.name.to_lowercase().contains(&q.to_lowercase()))
-                .take(5)
-            {
-                let next = format!("{prefix}@{} ", space.name);
-                options.push((format!("@{}", space.name), next));
-            }
-        }
-        let selected = self.article().mention.selection(&raw, options.len());
+        let selected = self.article().mention.selection(before, options.len());
         if let Some(index) = selected {
-            for (i, (label, next)) in options.iter().enumerate() {
-                let key = id.clone();
+            for (i, (label, next, start)) in options.iter().enumerate() {
+                let field = input.clone();
                 let next = next.clone();
+                let start = *start;
                 side = side.child(
-                    chip(("mention", i), label.clone(), p, cx, move |t, _, cx| {
-                        t.pages.notes.set(&key, "Comment", &next, cx)
+                    chip(("mention", i), label.clone(), p, cx, move |_, w, cx| {
+                        insert_mention(&field, start, &next, w, cx)
                     })
                     .when(index == i, |s| s.bg(rgb(p.hover))),
                 );
@@ -2238,7 +2233,8 @@ impl Desktop {
         }
         let submit = d.clone();
         let disabled = raw.trim().is_empty() || self.article().busy;
-        side.child(column().relative().id("note-comment").capture_key_down(cx.listener(move |t,e:&KeyDownEvent,_,cx|{
+        let field = input.clone();
+        side.child(column().relative().id("note-comment").capture_key_down(cx.listener(move |t,e:&KeyDownEvent,w,cx|{
             let key=e.keystroke.key.as_str();
             let cmd=e.keystroke.modifiers.platform || e.keystroke.modifiers.control;
             if cmd && key=="enter" {
@@ -2246,7 +2242,7 @@ impl Desktop {
             } else if e.keystroke.modifiers==gpui::Modifiers::default() && let Some(index)=selected {
                 match key {
                     "up"|"down"|"escape" => t.article().mention.navigate(key,options.len()),
-                    "enter"|"tab" => t.pages.notes.set(&id,"Comment",&options[index].1,cx),
+                    "enter"|"tab" => insert_mention(&field, options[index].2, &options[index].1, w, cx),
                     _=>return,
                 }
             } else {return}
@@ -2296,6 +2292,100 @@ fn mention_navigation_follows_results() {
     menu.navigate("escape", 2);
     assert_eq!(menu.selection("@", 2), None);
     assert_eq!(menu.selection("@s", 1), Some(0));
+}
+/// The `@` or `#` of a word being typed just before the caret, and what
+/// follows it. None for one inside a word, such as `a#b`.
+fn mention_at(before: &str, sigil: char) -> Option<(usize, &str)> {
+    let start = before.rfind(sigil)?;
+    let query = &before[start + sigil.len_utf8()..];
+    let opens = before[..start]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace);
+    (opens && query.chars().count() <= 40 && !query.contains(char::is_whitespace))
+        .then_some((start, query))
+}
+/// A `#task` being typed right after a whole `@workspace`: the workspace,
+/// where the `#` is and what follows it.
+fn task_mention_at<'a>(
+    before: &'a str,
+    spaces: &'a [Space],
+) -> Option<(&'a Space, usize, &'a str)> {
+    let start = before.rfind('#')?;
+    let query = &before[start + 1..];
+    if query.len() > 40 || !query.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let head = before[..start].strip_suffix(' ')?;
+    spaces
+        .iter()
+        .filter(|s| {
+            !s.name.is_empty()
+                && head
+                    .strip_suffix(s.name.as_str())
+                    .and_then(|head| head.strip_suffix('@'))
+                    .is_some_and(|head| head.chars().next_back().is_none_or(char::is_whitespace))
+        })
+        // "Ops north" rather than "north".
+        .max_by_key(|s| s.name.len())
+        .map(|s| (s, start, query))
+}
+/// Those whose name holds the query, the ones that start with it first.
+fn named_first<T>(
+    items: impl Iterator<Item = T>,
+    query: &str,
+    name: impl Fn(&T) -> &str,
+) -> Vec<T> {
+    let query = query.to_lowercase();
+    let mut found: Vec<T> = items
+        .filter(|item| name(item).to_lowercase().contains(&query))
+        .collect();
+    found.sort_by_key(|item| !name(item).to_lowercase().starts_with(&query));
+    found
+}
+/// Types `with` over what was typed from `start` up to the caret, keeping what follows.
+fn insert_mention(field: &Entity<Editor>, start: usize, with: &str, w: &mut Window, cx: &mut Cx) {
+    field.update(cx, |e, cx| {
+        let caret = e.caret();
+        e.type_over(start..caret, with, cx);
+        w.focus(&e.focus_handle(cx), cx)
+    })
+}
+#[test]
+fn a_mention_is_the_word_before_the_caret() {
+    assert_eq!(mention_at("@fie", '@'), Some((0, "fie")));
+    assert_eq!(mention_at("see #", '#'), Some((4, "")));
+    assert_eq!(mention_at("é\n@Obs", '@'), Some((3, "Obs")));
+    for none in ["a#b", "##x", "#done now", "plain", ""] {
+        assert_eq!(mention_at(none, '#'), None, "{none}");
+    }
+    assert_eq!(mention_at(&format!("#{}", "x".repeat(41)), '#'), None);
+    let names = ["Deep north", "North", "South"];
+    let found = named_first(names.into_iter(), "north", |name| name);
+    assert_eq!(found, ["North", "Deep north"]);
+}
+#[test]
+fn a_task_is_named_after_a_whole_workspace() {
+    let spaces: Vec<Space> = ["north", "Ops north"]
+        .iter()
+        .map(|name| Space {
+            id: (*name).into(),
+            name: (*name).into(),
+            ..Default::default()
+        })
+        .collect();
+    let (space, start, query) = task_mention_at("hi @Ops north #t1", &spaces).unwrap();
+    assert_eq!((space.id.as_str(), start, query), ("Ops north", 14, "t1"));
+    assert_eq!(task_mention_at("@north #", &spaces).unwrap().2, "");
+    for none in [
+        "@south #t",
+        "a@north #t",
+        "@north#t",
+        "@north #t-1",
+        "@north #t ",
+    ] {
+        assert!(task_mention_at(none, &spaces).is_none(), "{none}");
+    }
 }
 fn mention_targets(text: &str, spaces: &[Space]) -> Vec<(Space, Option<String>)> {
     let whole =
