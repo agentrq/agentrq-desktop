@@ -24,7 +24,7 @@ use crate::shell::workspace_menu::{Reply as WorkspaceReply, Request as Workspace
 mod responses;
 pub use responses::preview;
 use responses::terminal_for;
-pub(crate) use responses::{encode_files, launchable, machine, post, start_agent};
+pub(crate) use responses::{encode_files, launchable, post, start_agent};
 mod profile_reads;
 use profile_reads::ProfileReads;
 mod online;

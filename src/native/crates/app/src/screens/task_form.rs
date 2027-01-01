@@ -333,7 +333,8 @@ async fn clearable(api: &Api, family: Vec<String>) -> Vec<String> {
     found
 }
 fn takes_clear(session: &r::SessionView) -> bool {
-    session.kind.as_deref() == Some("claude-code") && session.status.as_deref() == Some("running")
+    session.kind.as_deref() == Some(crate::agent_picker::TERMINAL)
+        && session.status.as_deref() == Some("running")
 }
 fn offers_clear(data: &Value, target: &str) -> bool {
     data["clearable"]
@@ -410,7 +411,7 @@ fn waiting_offers_open_tasks_beyond_the_loaded_ones() {
 fn task_choice(t: &Desktop, space: &str, cx: &Cx) -> Pick {
     let agent = t.work.value("Agent", cx);
     if agent.is_empty()
-        && let Some(a) = t.board.space(space).and_then(|s| s.current(""))
+        && let Some(a) = t.picker_agent(space, "", crate::agent_picker::Purpose::Task)
     {
         return crate::agent_picker::reported(a);
     }
@@ -431,7 +432,7 @@ fn chip_names(
 ) -> (String, String) {
     if let Some(a) = live {
         return (
-            a.name.clone(),
+            crate::agent_picker::display_name(a, true).to_owned(),
             crate::agent_picker::title(a, selection, true),
         );
     }

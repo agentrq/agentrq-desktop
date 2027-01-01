@@ -15,7 +15,7 @@ use ui::{
     theme::{DARK, Interaction, Palette},
 };
 
-const TERMINAL: &str = "claude-code";
+pub const TERMINAL: &str = "claude-code";
 const FIRST: [&str; 5] = [
     "claude-acp",
     "codex-acp",
@@ -98,6 +98,22 @@ impl Pending {
         Some(choice)
     }
 }
+/// Scope the session to its own agent. Even one settable report takes
+/// precedence over a terminal fallback.
+pub fn resolve<'a>(
+    live: Option<&'a Agent>,
+    chosen: &str,
+    terminal: Option<&'a Agent>,
+) -> Option<&'a Agent> {
+    let id = live.map_or(chosen, |a| a.id.as_str());
+    if (id.is_empty() || id == TERMINAL)
+        && live.is_none_or(|a| a.models.is_empty() && a.efforts.is_empty())
+    {
+        return terminal.or(live);
+    }
+    live
+}
+
 pub fn reported(a: &Agent) -> Pick {
     Pick {
         agent: a.id.clone(),
@@ -160,19 +176,100 @@ pub fn name_in<'a>(items: &'a [(String, String)], id: &'a str) -> &'a str {
         .find(|(k, _)| k == id)
         .map_or(id, |v| v.1.as_str())
 }
+/// The launch list and the running terminal share aliases. Only /model
+/// needs a literal "default", whereas a launch omits the model entirely.
+pub fn terminal_models(entries: &Value, launch: bool) -> Items {
+    const FAMILIES: [(&str, &str); 4] = [
+        ("haiku", "Haiku"),
+        ("sonnet", "Sonnet"),
+        ("opus", "Opus"),
+        ("fable", "Fable"),
+    ];
+    let mut list = options(entries);
+    if list.is_empty() {
+        list = names(&FAMILIES);
+    } else {
+        list.retain(|(id, _)| id != "default" && !id.starts_with("claude-"));
+        list.sort_by_key(|(id, _)| {
+            FAMILIES
+                .iter()
+                .position(|(k, _)| k == id)
+                .unwrap_or(FAMILIES.len())
+        });
+    }
+    list.insert(
+        0,
+        (
+            if launch { "" } else { "default" }.into(),
+            default_name(entries),
+        ),
+    );
+    list
+}
+
+fn default_name(entries: &Value) -> String {
+    entries
+        .as_array()
+        .and_then(|items| items.iter().find(|v| v["id"] == "default"))
+        .and_then(|v| v["description"].as_str())
+        .filter(|s| !s.is_empty())
+        .map_or("Default".into(), |s| format!("Default ({s})"))
+}
+
+pub fn terminal_request(workspace: &str, machine: String) -> client::api::Request<api::AcpModels> {
+    api::get_workspaces_id_acp_models(workspace)
+        .query("machineId", machine)
+        .query("agent", "claude-acp")
+}
+
+pub fn terminal_agent(session: &api::SessionView) -> Option<Agent> {
+    if session.kind.as_deref() != Some(TERMINAL) || session.status.as_deref() != Some("running") {
+        return None;
+    }
+    Some(Agent {
+        id: TERMINAL.into(),
+        name: "Claude Code".into(),
+        model: session
+            .model
+            .clone()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "default".into()),
+        effort: session.effort.clone().unwrap_or_default(),
+        models: terminal_models(&Value::Null, false),
+        efforts: effort_choices().into_iter().skip(1).collect(),
+        ..Default::default()
+    })
+}
+
+pub fn display_name(a: &Agent, rail: bool) -> &str {
+    if rail && a.id == TERMINAL {
+        "Claude Code"
+    } else if a.name == a.id && !a.alias.is_empty() {
+        &a.alias
+    } else {
+        &a.name
+    }
+}
+
 pub fn title(a: &Agent, sel: &Pick, form: bool) -> String {
     let mut labels = vec![];
-    if !sel.model.is_empty() {
-        labels.push(name_in(&a.models, &sel.model))
-    } else if form {
-        labels.push("Default")
-    } else if !a.models.is_empty() {
-        labels.push("Model")
+    if form || !a.models.is_empty() {
+        labels.push(if !sel.model.is_empty() {
+            name_in(&a.models, &sel.model)
+        } else if form {
+            "Default"
+        } else {
+            "Model"
+        });
     }
-    if !sel.effort.is_empty() {
-        labels.push(name_in(&a.efforts, &sel.effort))
-    } else if !a.efforts.is_empty() {
-        labels.push("Effort")
+    if !a.efforts.is_empty() {
+        labels.push(if !sel.effort.is_empty() {
+            name_in(&a.efforts, &sel.effort)
+        } else if !form && a.id == TERMINAL {
+            "Default"
+        } else {
+            "Effort"
+        });
     }
     if form && a.modes.len() > 1 {
         labels.push(if sel.mode.is_empty() {
@@ -181,11 +278,7 @@ pub fn title(a: &Agent, sel: &Pick, form: bool) -> String {
             name_in(&a.modes, &sel.mode)
         })
     }
-    if labels.is_empty() {
-        a.name.clone()
-    } else {
-        labels.join(" · ")
-    }
+    labels.join(" · ")
 }
 pub fn rail(attached: &[Agent], catalogue: &[(String, String)], picked: &[String]) -> Items {
     let mut seen = HashSet::new();
@@ -203,7 +296,7 @@ pub fn rail(attached: &[Agent], catalogue: &[(String, String)], picked: &[String
         }
     };
     for a in attached {
-        add(&a.id, &a.name)
+        add(&a.id, display_name(a, true))
     }
     add(TERMINAL, "Claude Code");
     for id in FIRST {
@@ -323,9 +416,23 @@ pub fn embedded(panel: &Entity<Picker>, p: Palette, cx: &mut App) -> Div {
             cx.notify()
         })
     }
+    let picker = panel.downgrade();
     div()
         .w_full()
         .max_w(px(420.))
+        // Like the web's container query, follow the panel even when the
+        // sidebar or a split view leaves only part of the window available.
+        .on_children_prepainted(move |children, _, cx| {
+            if let Some(bounds) = children.first() {
+                let wide = bounds.size.width >= px(448.);
+                let _ = picker.update(cx, |picker, cx| {
+                    if picker.wide != wide {
+                        picker.wide = wide;
+                        cx.notify();
+                    }
+                });
+            }
+        })
         .flex_none()
         .rounded(px(12.))
         .border_1()
@@ -419,11 +526,12 @@ pub struct Picker {
     pub live: Pick,
     pub machine: String,
     pub attached: Vec<Agent>,
+    terminal: Option<Agent>,
     pub palette: Palette,
     pub unverified: HashSet<String>,
     pub checking: bool,
     pub machine_form: bool,
-    pub workspace_form: bool,
+    wide: bool,
     registry: Items,
     picked: Vec<String>,
     machine_name: String,
@@ -506,10 +614,11 @@ impl Picker {
             machine,
             purpose,
             attached,
+            terminal: None,
             registry,
             checking: false,
             machine_form: false,
-            workspace_form: false,
+            wide: false,
             unverified: HashSet::new(),
             picked: vec![live.agent.clone(), draft.agent.clone()],
             live,
@@ -525,23 +634,26 @@ impl Picker {
             compact: None,
             remembered,
         };
-        picker.lookup(cx);
+        if purpose == Purpose::Launch {
+            picker.lookup(false, cx);
+        }
         picker
     }
-    fn lookup(&mut self, cx: &mut Context<Self>) {
+    /// The issue dialog embeds a task picker without a chip to supply
+    /// its session. Launches only need the selected machine.
+    pub fn lookup(&mut self, connected: bool, cx: &mut Context<Self>) {
         let Some(api) = cx
             .try_global::<terminal::SessionClient>()
             .map(|s| s.0.clone())
         else {
             return;
         };
-        let space = self.workspace.clone();
         let machine = self.machine.clone();
+        let workspace = self.workspace.clone();
         let launch = self.purpose == Purpose::Launch;
-        let registry = self.registry.is_empty() || self.purpose == Purpose::Launch;
         self.checking = true;
         cx.spawn(async move |this, cx| {
-            let (machine, name, mut agents, session, unverified) = cx
+            let (name, mut agents, unverified, terminal) = cx
                 .background_executor()
                 .spawn(async move {
                     tokio::runtime::Builder::new_current_thread()
@@ -549,65 +661,55 @@ impl Picker {
                         .build()
                         .unwrap()
                         .block_on(async {
-                            let sessions = if launch || space.is_empty() {
-                                None
-                            } else {
-                                api::get_workspaces_id_session(&space).send(&api).await.ok()
-                            };
-                            let sessions = sessions
-                                .map(|r| {
-                                    r.sessions
-                                        .unwrap_or_else(|| r.session.into_iter().collect())
-                                })
-                                .unwrap_or_default();
-                            let machines = api::get_machines()
+                            let mut terminal = None;
+                            let mut name = String::new();
+                            let mut local = vec![];
+                            if launch {
+                                name = api::get_machines()
+                                    .send(&api)
+                                    .await
+                                    .ok()
+                                    .and_then(|r| {
+                                        r.machines?
+                                            .into_iter()
+                                            .find(|m| m.id.as_ref() == Some(&machine))?
+                                            .name
+                                    })
+                                    .unwrap_or_default();
+                                if !machine.is_empty() {
+                                    local = api::get_machines_id_acp_agents(&machine)
+                                        .send(&api)
+                                        .await
+                                        .ok()
+                                        .and_then(|r| r.agents)
+                                        .unwrap_or_default();
+                                }
+                            } else if connected
+                                && let Ok(response) =
+                                    api::get_workspaces_id_session(&workspace).send(&api).await
+                                && let Some(session) = response.session
+                                && let Some(mut agent) = terminal_agent(&session)
+                            {
+                                if let Ok(result) = terminal_request(
+                                    &workspace,
+                                    session.machine_id.unwrap_or_default(),
+                                )
+                                .send(&api)
+                                .await
+                                {
+                                    agent.models = terminal_models(&json!(result.models), false);
+                                }
+                                terminal = Some(agent);
+                            }
+                            let mut entries = api::get_acp_registry_agents()
                                 .send(&api)
                                 .await
                                 .ok()
-                                .and_then(|r| r.machines)
+                                .map(|r| options(&json!(r.agents)))
                                 .unwrap_or_default();
-                            let id = if !launch && machine.is_empty() {
-                                crate::worker::machine(&sessions, &machines).unwrap_or_default()
-                            } else {
-                                machine
-                            };
-                            let name = machines
-                                .iter()
-                                .find(|m| m.id.as_ref() == Some(&id))
-                                .and_then(|m| m.name.clone())
-                                .unwrap_or_default();
-                            let local = if id.is_empty() {
-                                vec![]
-                            } else {
-                                api::get_machines_id_acp_agents(&id)
-                                    .send(&api)
-                                    .await
-                                    .ok()
-                                    .and_then(|r| r.agents)
-                                    .unwrap_or_default()
-                            };
-                            let mut entries = if registry {
-                                api::get_acp_registry_agents()
-                                    .send(&api)
-                                    .await
-                                    .ok()
-                                    .map(|r| options(&json!(r.agents)))
-                                    .unwrap_or_default()
-                            } else {
-                                vec![]
-                            };
                             let local = json!(local);
                             entries.extend(options(&local));
-                            (
-                                id,
-                                name,
-                                entries,
-                                json!(
-                                    sessions.iter().find(|s| s.kind.as_deref() == Some(TERMINAL)
-                                        && s.status.as_deref() == Some("running"))
-                                ),
-                                without_checksums(&local),
-                            )
+                            (name, entries, without_checksums(&local), terminal)
                         })
                 })
                 .await;
@@ -615,27 +717,8 @@ impl Picker {
                 t.checking = false;
                 t.unverified = unverified;
                 t.registry.append(&mut agents);
-                t.machine = machine;
+                t.set_terminal(terminal);
                 t.machine_name = name;
-                if !session.is_null()
-                    && t.draft.agent == TERMINAL
-                    && t.purpose != Purpose::Launch
-                    && t.draft == t.opened
-                {
-                    for (field, dst) in [
-                        ("model", &mut t.draft.model),
-                        ("effort", &mut t.draft.effort),
-                    ] {
-                        if dst.is_empty() {
-                            *dst = session[field]
-                                .as_str()
-                                .unwrap_or(if field == "model" { "default" } else { "" })
-                                .into()
-                        }
-                    }
-                    t.live = t.draft.clone();
-                    t.opened = t.draft.clone()
-                }
                 t.load_models(cx);
                 cx.notify()
             });
@@ -664,7 +747,8 @@ impl Picker {
     }
     fn load_models(&mut self, cx: &mut Context<Self>) {
         let id = self.draft.agent.clone();
-        if self.workspace.is_empty()
+        if self.purpose != Purpose::Launch
+            || self.workspace.is_empty()
             || self.machine.is_empty()
             || self.reports.contains_key(&id)
             || self.fetching.contains(&id)
@@ -716,6 +800,32 @@ impl Picker {
         })
         .detach()
     }
+    pub fn set_terminal(&mut self, agent: Option<Agent>) {
+        let agent = agent.filter(|_| {
+            self.attached
+                .iter()
+                .filter(|a| a.id == TERMINAL)
+                .all(|a| a.models.is_empty() && a.efforts.is_empty())
+        });
+        // A session can arrive while the picker is open. Never replace a
+        // saved form pick or an edit already made in this visit.
+        if self.terminal.is_none()
+            && let Some(a) = &agent
+            && self.draft.agent == TERMINAL
+            && self.draft == self.opened
+            && self.draft.model.is_empty()
+            && self.draft.effort.is_empty()
+            && self.live.agent == TERMINAL
+        {
+            self.live = reported(a);
+            self.opened = self.live.clone();
+            self.draft = self.live.clone();
+        }
+        self.terminal = agent;
+    }
+    pub fn via_terminal(&self) -> bool {
+        self.terminal.is_some() && self.live.agent == TERMINAL
+    }
     pub fn agent(&self) -> Agent {
         let id = &self.draft.agent;
         let mut a = self
@@ -729,56 +839,38 @@ impl Picker {
                 ..Default::default()
             });
         if id == TERMINAL {
+            if let Some(terminal) = &self.terminal {
+                return terminal.clone();
+            }
             a.name = "Claude Code".into()
         }
-        if self.waits(id) {
-            a.models = names(&[("", "Default")]);
+        if self.purpose != Purpose::Launch {
+            if waits(self.purpose, &self.attached, &self.live.agent, id)
+                || a.models.is_empty() && self.purpose == Purpose::Task
+            {
+                a.models = names(&[("", "Default")]);
+            }
             return a;
         }
-        if a.models.is_empty() {
-            let r = self.reports.get(id).unwrap_or(&Value::Null);
+        let r = self.reports.get(id).unwrap_or(&Value::Null);
+        if id == TERMINAL {
+            a.models = terminal_models(&r["models"], true);
+        } else if a.models.is_empty() {
             let mut list = options(&r["models"]);
             list.retain(|v| v.0 != "default");
             a.groups = properties(&r["models"], "group");
-            if id == TERMINAL && list.is_empty() {
-                list = names(&[
-                    ("haiku", "Haiku"),
-                    ("sonnet", "Sonnet"),
-                    ("opus", "Opus"),
-                    ("fable", "Fable"),
-                ])
-            }
-            let default = if id == TERMINAL && self.purpose != Purpose::Launch {
-                "default"
-            } else {
-                ""
-            };
-            let label = r["models"]
-                .as_array()
-                .and_then(|items| items.iter().find(|v| v["id"] == "default"))
-                .and_then(|v| v["description"].as_str())
-                .filter(|s| !s.is_empty())
-                .map_or("Default".into(), |s| format!("Default ({s})"));
-            list.insert(0, (default.into(), label));
+            list.insert(0, (String::new(), default_name(&r["models"])));
             a.models = list;
-            if id != TERMINAL && a.modes.is_empty() {
+            if a.modes.is_empty() {
                 a.modes = options(&r["modes"]);
                 a.mode_notes = properties(&r["modes"], "description");
                 a.mode = r["currentMode"].as_str().unwrap_or_default().into()
             }
         }
-        if a.efforts.is_empty() && (id == TERMINAL || self.purpose == Purpose::Launch) {
+        if a.efforts.is_empty() {
             a.efforts = effort_choices();
-            if self.purpose != Purpose::Launch {
-                a.efforts.remove(0);
-            }
         }
         a
-    }
-    /// A task chosen for an agent that is not running here waits for it, and
-    /// has only its default to start on: a running one alone says its models.
-    fn waits(&self, id: &str) -> bool {
-        waits(self.purpose, &self.attached, &self.live.agent, id)
     }
     fn changed(&self, cx: &mut Context<Self>) {
         cx.emit(Event::Change(self.draft.clone()));
@@ -797,6 +889,7 @@ impl Picker {
                 .remembered
                 .get(&id)
                 .cloned()
+                .or_else(|| self.terminal.as_ref().filter(|a| a.id == id).map(reported))
                 .or_else(|| self.attached.iter().find(|a| a.id == id).map(reported))
                 .unwrap_or_else(|| Pick {
                     agent: id.clone(),
@@ -1244,8 +1337,7 @@ impl Render for Picker {
         if self.adding {
             main = main.child(self.add(&agents, cx))
         } else {
-            let wide =
-                (self.machine_form || self.workspace_form) && w.viewport_size().width >= px(1100.);
+            let wide = self.wide;
             main = main.child(self.model_column(&a, wide, cx));
             if !a.efforts.is_empty() {
                 let mut items = scroll("efforts-list")
@@ -1385,7 +1477,11 @@ impl Render for Picker {
                     }),
             )
         }
-        if self.purpose == Purpose::Reply && self.live.agent == TERMINAL && a.id == TERMINAL {
+        if self.purpose == Purpose::Reply
+            && self.live.agent == TERMINAL
+            && a.id == TERMINAL
+            && self.terminal.is_some()
+        {
             panel=panel.child(col().border_t_1().border_color(rgb(p.line)).px(px(14.)).py(px(10.))
                 .child(text("Typed into Claude Code's terminal as /model or /effort, which it also saves as its default. Mid-turn it may ask you to confirm there:",10.,16.,p.quiet).whitespace_normal())
                 .child(button("agent-terminal".into(),"open its terminal".into(),p).child(small("open its terminal",p.button).underline()).on_click(cx.listener(|_,_,_,cx|cx.emit(Event::Terminal)))))
@@ -1396,6 +1492,82 @@ impl Render for Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[std::prelude::v1::test]
+    fn terminal_labels_use_session_defaults_and_keep_the_form_distinct() {
+        for (model, effort, reply, form) in [
+            ("opus", "high", "Opus · High", "Opus · High"),
+            ("sonnet", "", "Sonnet · Default", "Sonnet · Effort"),
+            ("", "xhigh", "Default · Extra high", "Default · Extra high"),
+            ("", "", "Default · Default", "Default · Effort"),
+            ("other", "future", "other · future", "other · future"),
+        ] {
+            let session = serde_json::from_value(
+                json!({"kind":TERMINAL,"status":"running","model":model,"effort":effort}),
+            )
+            .unwrap();
+            let a = terminal_agent(&session).unwrap();
+            assert_eq!(title(&a, &reported(&a), false), reply);
+            assert_eq!(title(&a, &reported(&a), true), form);
+            assert!(!a.efforts.iter().any(|e| e.0.is_empty()));
+        }
+    }
+    #[std::prelude::v1::test]
+    fn launch_and_terminal_offer_only_aliases_in_family_order() {
+        let models = json!([{"id":"other"},{"id":"opus","name":"Opus 4"},{"id":"claude-opus-4"},{"id":"default","description":"Sonnet"},{"id":"haiku"},{"id":"second"}]);
+        let mut expected = names(&[
+            ("default", "Default (Sonnet)"),
+            ("haiku", "haiku"),
+            ("opus", "Opus 4"),
+            ("other", "other"),
+            ("second", "second"),
+        ]);
+        assert_eq!(terminal_models(&models, false), expected);
+        expected[0].0.clear();
+        assert_eq!(terminal_models(&models, true), expected);
+        assert_eq!(
+            terminal_models(&json!([{"id":"claude-versioned"}]), false),
+            names(&[("default", "Default")])
+        );
+        assert_eq!(terminal_models(&json!([]), true)[3].1, "Opus");
+    }
+    #[std::prelude::v1::test]
+    fn only_the_tasks_agent_supplies_its_choices() {
+        let agent = crate::records::agent(&json!({"agent":TERMINAL,"name":TERMINAL})).unwrap();
+        assert_eq!(display_name(&agent, false), TERMINAL);
+        assert_eq!(display_name(&agent, true), "Claude Code");
+        let session =
+            serde_json::from_value(json!({"kind":TERMINAL,"status":"running","model":"opus"}))
+                .unwrap();
+        let terminal = terminal_agent(&session);
+        let other =
+            crate::records::agent(&json!({"agent":"review","name":"alias","title":"Reviewer"}))
+                .unwrap();
+        let space = crate::model::Space {
+            agents: vec![other, agent],
+            ..Default::default()
+        };
+        for (id, name) in [
+            ("alias", "Reviewer"),
+            ("review", "Reviewer"),
+            (TERMINAL, "Claude Code"),
+        ] {
+            assert_eq!(
+                resolve(space.current(id), id, terminal.as_ref())
+                    .unwrap()
+                    .name,
+                name
+            );
+        }
+        assert!(resolve(None, "stopped", terminal.as_ref()).is_none());
+        for field in ["models", "effort"] {
+            let live = crate::records::agent(&json!({"agent":TERMINAL,"models":{"canSet":field=="models","models":[{"id":"a","name":"A"}],"currentModel":"a"},"effort":{"canSet":field=="effort","efforts":[{"id":"b","name":"B"}],"currentEffort":"b"}})).unwrap();
+            let selected = resolve(Some(&live), TERMINAL, terminal.as_ref()).unwrap();
+            assert_eq!(
+                title(selected, &reported(selected), false),
+                if field == "models" { "A" } else { "B" }
+            );
+        }
+    }
     #[std::prelude::v1::test]
     fn picks_have_separate_commit_paths() {
         let live = Pick {

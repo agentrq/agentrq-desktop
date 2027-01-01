@@ -16,6 +16,7 @@ enum State {
     Normal,
     Choices,
     Closed { news_to_all: bool },
+    TerminalAgent,
     Empty,
     Large,
     Changed,
@@ -194,6 +195,9 @@ impl Data {
                     .unwrap()
                     .extend(body["task"].as_object().unwrap().clone());
                 row.clone()
+            }
+            "workspaces/w1/tasks/t1" if state == TerminalAgent => {
+                json!({"task":{"id":"t1","workspaceId":"w1","title":"First task","assignee":"agent","status":"ongoing","chosenAgent":"claude-code","chosenModel":"sonnet","chosenEffort":"medium","messages":[{"id":"m","sender":"agent","text":"Hello"}]}})
             }
             "workspaces/w1/tasks/t1" if state == Choices && req.method == "DELETE" => {
                 self.detail.lock().unwrap()["deleted"] = json!(true);
@@ -748,6 +752,12 @@ impl Data {
             "sessions/w1/restart" | "sessions/replacement" => {
                 json!({"session":{"id":"replacement","machineId":"w1","workspaceId":"w1","status":"running","kind":"agent"}})
             }
+            "workspaces/w1/session" if state == TerminalAgent => {
+                json!({"session":{"id":"s","machineId":"station","status":"running","kind":"claude-code","model":"opus","effort":"high"}})
+            }
+            "workspaces/w1/acp-models" if state == TerminalAgent => {
+                json!({"models":[{"id":"opus","name":"Opus"},{"id":"sonnet","name":"Sonnet"}]})
+            }
             "workspaces/w1/session" if state == Choices => {
                 json!({"session":{"id":"w1","status":"running"}})
             }
@@ -795,7 +805,7 @@ impl Harness {
                     return data.respond(req, Normal);
                 }
                 let (code, message) = match state {
-                    Normal | Empty | Changed | Choices | Closed { .. } => {
+                    Normal | Empty | Changed | Choices | Closed { .. } | TerminalAgent => {
                         return data.respond(req, state);
                     }
                     Large => return large.respond(req, Large),

@@ -1069,3 +1069,177 @@ fn list_rows_leave_eight_pixels_inside_both_hover_edges(cx: &mut TestAppContext)
         win.update(|w, _| w.remove_window());
     }
 }
+
+#[gpui::test]
+fn terminal_chip_uses_the_running_session(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(TerminalAgent);
+    let mut board = h.board().unwrap();
+    board.tasks[0].human = false;
+    board.tasks[0].chosen = "claude-code".into();
+    board.spaces[0].connected = true;
+    board.spaces[0].agents =
+        vec![crate::records::agent(&json!({"agent":"claude-code","name":"claude-code"})).unwrap()];
+    let (app, win, rx) = h.open(cx, "/tasks/active/w1/t1", board);
+    let tree = h.settle(&app, win, &rx);
+    let label = nodes(&tree)
+        .filter_map(|n| n["label"].as_str())
+        .find(|s| s.starts_with("Agent: "));
+    assert_eq!(label, Some("Agent: Claude Code · Opus · High"));
+    let from = h.count();
+    open_menu(win, "agent-chip", false);
+    for name in ["Opus", "High"] {
+        assert!(nodes(&opener_tree(win)).any(|n| n["label"] == name && n["selected"] == true));
+    }
+    pick_button(win, "Sonnet", false);
+    pick_button(win, "Low", false);
+    // Inspect the instant after dismissal, before either HTTP response
+    // can be delivered. The terminal still shows its last accepted pair.
+    win.update(|w, cx| {
+        app.update(cx, |d, cx| {
+            d.close_menu(&(), w, cx);
+            assert!(d.work.terminal_sending());
+            let agent = d
+                .picker_agent("w1", "claude-code", crate::agent_picker::Purpose::Reply)
+                .unwrap();
+            assert_eq!((&*agent.model, &*agent.effort), ("opus", "high"));
+        })
+    });
+    let tree = h.settle(&app, win, &rx);
+    assert!(!win.update(|_, cx| app.read(cx).work.terminal_sending()));
+    assert!(nodes(&tree).any(|n| n["label"] == "Agent: Claude Code · Sonnet · Low"));
+    assert!(!nodes(&tree).any(|n| n["label"] == "waiting for the agent"));
+    let calls = writes(&h, from);
+    assert_eq!(calls.len(), 2);
+    for (path, expected) in [
+        ("/agent/model", json!({"modelId":"sonnet"})),
+        ("/agent/effort", json!({"effort":"low"})),
+    ] {
+        let call = calls.iter().find(|r| r.target.ends_with(path)).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&call.body).unwrap(),
+            expected
+        );
+    }
+    open_menu(win, "agent-chip", true);
+    pick_button(win, "Opus", true);
+    *h.state.lock().unwrap() = (Forbidden, true);
+    open_menu(win, "agent-chip", true);
+    let tree = h.settle(&app, win, &rx);
+    assert!(nodes(&tree).any(|n| n["label"] == "Agent: Claude Code · Sonnet · Low"));
+    let calls = h.server.seen.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|r| r.target.ends_with("/w1/session"))
+            .count(),
+        1
+    );
+    let models: Vec<_> = calls
+        .iter()
+        .filter(|r| r.target.contains("/acp-models"))
+        .collect();
+    assert_eq!(models.len(), 1);
+    assert!(
+        models[0].target.contains("machineId=station")
+            && models[0].target.contains("agent=claude-acp")
+    );
+}
+
+#[gpui::test]
+fn terminal_chip_forms_keep_their_own_pick(cx: &mut TestAppContext) {
+    for (path, expected) in [
+        ("/workspaces/w1/tasks/new", "Opus · High"),
+        ("/workspaces/w1/tasks/new?fork=new", "Opus · High"),
+        ("/workspaces/w2/tasks/new?fork=w1", "Opus · High"),
+        ("/workspaces/w1/tasks/t1/edit", "Sonnet · Medium"),
+        ("/pano", "Opus · High"),
+    ] {
+        let h = Harness::new();
+        h.mode(TerminalAgent);
+        let mut board = h.board().unwrap();
+        let space = &mut board.spaces[0];
+        space.name = "supervisor".into();
+        if path.contains("fork=w1") {
+            space.parent = "w2".into();
+        }
+        space.connected = true;
+        space.agents = vec![
+            crate::records::agent(&json!({"agent":"claude-code","name":"claude-code"})).unwrap(),
+        ];
+        let (app, win, rx) = h.open(cx, path, board);
+        win.simulate_resize(gpui::size(px(1280.), px(940.)));
+        let tree = h.settle(&app, win, &rx);
+        let label = nodes(&tree)
+            .filter_map(|n| n["label"].as_str())
+            .find(|s| s.starts_with("Agent: "));
+        assert_eq!(
+            label,
+            Some(format!("Agent: Claude Code · {expected}").as_str()),
+            "{path}"
+        );
+        let from = h.count();
+        // The first model is also called Default. Click the original trigger.
+        let trigger = win.debug_bounds("Default").unwrap();
+        let center = trigger.center();
+        win.simulate_click(center, Default::default());
+        pick_button(win, "Low", false);
+        win.simulate_click(center, Default::default());
+        let tree = h.settle(&app, win, &rx);
+        assert!(
+            nodes(&tree).any(|n| n["label"].as_str().is_some_and(|s| s.ends_with(" · Low"))),
+            "{path} {:?}",
+            names(&tree, path)
+        );
+        let updated = win.debug_bounds("Default").unwrap();
+        assert_eq!(trigger.origin, updated.origin);
+        assert_eq!(trigger.size.height, updated.size.height);
+        assert!(writes(&h, from).is_empty());
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn terminal_chip_fetches_aliases_only_while_visible(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(TerminalAgent);
+    let mut board = h.board().unwrap();
+    board.spaces[0].connected = true;
+    board.tasks[0].human = true;
+    let (app, win, rx) = h.open(cx, "/tasks/active/w1/t1", board);
+    let tree = h.settle(&app, win, &rx);
+    assert!(!nodes(&tree).any(|n| {
+        n["label"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("Agent: "))
+    }));
+    assert!(
+        !h.server
+            .requests()
+            .iter()
+            .any(|r| r.target.contains("/acp-models"))
+    );
+    win.update(|_, cx| {
+        app.update(cx, |d, cx| {
+            d.board.tasks[0].human = false;
+            cx.notify();
+        })
+    });
+    let tree = h.settle(&app, win, &rx);
+    assert!(nodes(&tree).any(|n| n["label"] == "Agent: Claude Code · Opus · High"));
+    let calls = h.server.requests();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|r| r.target.contains("/acp-models"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|r| r.target.ends_with("/w1/session"))
+            .count(),
+        1
+    );
+}
