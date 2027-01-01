@@ -47,7 +47,7 @@ fn main() {
                         .map(|v| v.0)
                 })
                 .unwrap_or_else(|| panic!("missing SVG path {name} in {file}"));
-            check_path(path);
+            check_path(name, path);
             fs::write(
                 out.join(name),
                 format!(r#"<path stroke-width="{width}" d="{path}"/>"#),
@@ -65,8 +65,8 @@ fn main() {
         .and_then(|line| line.split_once(r#"<path d=""#))
         .and_then(|(_, path)| path.split_once('"'))
         .map(|(path, _)| path)
-        .expect("settings logo path");
-    check_path(path);
+        .unwrap_or_else(|| panic!("missing SVG path slack in {view}"));
+    check_path("slack", path);
     fs::write(
         out.join("slack"),
         format!(r#"<path transform="scale(.18897638)" fill="black" stroke="none" d="{path}"/>"#),
@@ -74,11 +74,12 @@ fn main() {
     .unwrap();
 }
 
-fn check_path(path: &str) {
+fn check_path(name: &str, path: &str) {
     assert!(
         path.starts_with('M')
             && path
                 .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b" ,.-".contains(&c))
+                .all(|c| c.is_ascii_alphanumeric() || b" ,.-".contains(&c)),
+        "invalid SVG path {name}"
     );
 }

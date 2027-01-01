@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect, vi } from 'vitest'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { relative, resolve as resolvePath } from 'node:path'
 import { SHORTCUTS } from '../agentrq/frontend/src/composables/useKeyboardShortcuts.js'
 import { createToolCatalogue } from '../agentrq/frontend/src/webmcp/tools.js'
@@ -143,9 +145,64 @@ test('desktop and Teams-first registration expose the same WebMCP tool schemas',
   }
 })
 
-test('the sidebar and toolbar use the pinned Analytics geometry', async () => {
+test('the UI build emits the pinned icons and names a missing path', async () => {
   const { TOOLBAR_ICONS } = await import('../agentrq/frontend/src/utils/toolbarIcons.js')
-  for (const file of ['ui/src/icons.rs', 'app/src/sidebar.rs']) {
-    expect(readFileSync(import.meta.dirname + '/crates/' + file, 'utf8')).toContain('d="' + TOOLBAR_ICONS.analytics + '"')
+  const { MACHINE_ICON, WORKSPACE_ICON, WAITING_ICON } = await import('../agentrq/frontend/src/utils/icons.js')
+  const ui = resolvePath(import.meta.dirname, 'crates/ui')
+  const pin = resolvePath(import.meta.dirname, '../agentrq/frontend/src')
+  const toolbar = 'utils/toolbarIcons.js'
+  const shared = 'utils/icons.js'
+  const settings = 'views/WorkspaceSettingsView.vue'
+  const tabs = readFileSync(resolvePath(pin, settings), 'utf8')
+  const slack = tabs.match(/id: 'slack'.*?<path d="([^"]+)"/)?.[1]
+  const expected = { ...TOOLBAR_ICONS, MACHINE_ICON, WORKSPACE_ICON, WAITING_ICON, slack }
+
+  // The sidebar still draws the same bars with a thinner stroke.
+  const sidebar = readFileSync(resolvePath(ui, '../app/src/sidebar.rs'), 'utf8')
+  expect(sidebar).toContain('d="' + TOOLBAR_ICONS.analytics + '"')
+
+  const temp = mkdtempSync(resolvePath(tmpdir(), 'native-icons-'))
+  try {
+    const build = resolvePath(temp, process.platform === 'win32' ? 'icons.exe' : 'icons')
+    const out = resolvePath(temp, 'out')
+    const env = { ...process.env, OUT_DIR: out }
+    mkdirSync(out)
+    execFileSync('rustc', ['--edition=2024', 'build.rs', '-o', build], { cwd: ui })
+    execFileSync(build, [], { cwd: ui, env })
+    expect(readdirSync(out).sort()).toEqual(Object.keys(expected).sort())
+    for (const [name, path] of Object.entries(expected)) {
+      expect(path, name).toBeTruthy()
+      expect(readFileSync(resolvePath(out, name), 'utf8'), name).toContain('d="' + path + '"')
+    }
+
+    // Mirror just the three inputs. Never rename an export in the checkout.
+    const cwd = resolvePath(temp, 'native/crates/ui')
+    mkdirSync(cwd, { recursive: true })
+    const copies = new Map()
+    for (const file of [toolbar, shared, settings]) {
+      const src = readFileSync(resolvePath(pin, file), 'utf8')
+      const dest = resolvePath(temp, 'agentrq/frontend/src', file)
+      mkdirSync(resolvePath(dest, '..'), { recursive: true })
+      writeFileSync(dest, src)
+      copies.set(file, { dest, src })
+    }
+    execFileSync(build, [], { cwd, env })
+    for (const name of Object.keys(expected)) {
+      const file = name === 'slack' ? settings : name in TOOLBAR_ICONS ? toolbar : shared
+      const { dest, src } = copies.get(file)
+      const key = file === settings ? "id: 'slack'" : file === toolbar ? name + ':' : 'export const ' + name + ' ='
+      writeFileSync(dest, src.replace(key, 'renamed'))
+      const result = spawnSync(build, [], { cwd, env, encoding: 'utf8' })
+      writeFileSync(dest, src)
+      expect(result.status, name).not.toBe(0)
+      expect(result.stderr, name).toContain('missing SVG path ' + name)
+    }
+    const { dest, src } = copies.get(toolbar)
+    writeFileSync(dest, src.replace(TOOLBAR_ICONS.analytics, 'M1 2!'))
+    const invalid = spawnSync(build, [], { cwd, env, encoding: 'utf8' })
+    expect(invalid.status).not.toBe(0)
+    expect(invalid.stderr).toContain('invalid SVG path analytics')
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
   }
-})
+}, 30_000)
