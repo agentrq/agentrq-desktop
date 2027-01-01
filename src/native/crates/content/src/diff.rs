@@ -4,6 +4,7 @@
 
 //! A streamed unified patch. Both layouts refer to the same lines.
 use gpui::{prelude::*, *};
+use std::{cell::OnceCell, rc::Rc};
 use ui::{scale::px, theme::Palette};
 
 #[derive(Default)]
@@ -11,16 +12,27 @@ pub struct Patch(Vec<File>);
 struct File {
     path: String,
     hunks: Vec<Hunk>,
+    layouts: [OnceCell<Layout>; 2],
+}
+struct Layout {
+    state: ListState,
+    rows: Rc<Vec<DiffRow>>,
+}
+enum DiffRow {
+    Header(String),
+    Unified(Line),
+    Pair(Option<Line>, Option<Line>),
 }
 struct Hunk {
     header: String,
     lines: Vec<Line>,
 }
+#[derive(Clone)]
 struct Line {
     sign: char,
     old: Option<u64>,
     new: Option<u64>,
-    text: String,
+    text: SharedString,
 }
 
 pub fn short_path(s: &str) -> &str {
@@ -56,6 +68,7 @@ impl Patch {
                 files.push(File {
                     path: path.into(),
                     hunks: vec![],
+                    layouts: Default::default(),
                 });
                 input.next();
                 continue;
@@ -107,12 +120,9 @@ impl Patch {
             .line_height(px(15.))
             .font_family(ui::fonts::system_mono())
             .children(self.0.iter().enumerate().map(|(i, file)| {
-                let mut body = div()
-                    .id(format!("patch-{id}-{i}"))
-                    .overflow_scroll()
-                    .max_h(px(420.));
-                for h in &file.hunks {
-                    body = body.child(header(h.header.clone()));
+                let layout = file.layout(split);
+                let rows = layout.rows.clone();
+                let render = move |index: usize| {
                     let row = || div().flex().w_full();
                     let number = |n: Option<u64>| {
                         div()
@@ -129,64 +139,85 @@ impl Patch {
                         None => rgb(p.hover),
                         _ => rgba(0),
                     };
-                    if split {
-                        let half = |l: Option<&Line>, left: bool| {
-                            div()
-                                .flex()
-                                .w_1_2()
-                                .min_w_0()
-                                .bg(shade(l))
-                                .when(!left, |d| d.border_l_1().border_color(rgb(p.line)))
-                                .when_some(l, |d, l| {
-                                    d.child(number(if left { l.old } else { l.new })).child(
-                                        div().flex_1().min_w_0().pr(px(8.)).child(l.text.clone()),
-                                    )
-                                })
-                        };
-                        body = body.children(
-                            h.split()
-                                .into_iter()
-                                .map(|(a, b)| row().child(half(a, true)).child(half(b, false))),
-                        );
-                    } else {
-                        body = body.children(h.lines.iter().map(|l| {
+                    match &rows[index] {
+                        DiffRow::Header(h) => div()
+                            .px(px(8.))
+                            .py(px(2.))
+                            .bg(rgb(p.hover))
+                            .text_color(rgb(p.muted))
+                            .child(h.clone()),
+                        DiffRow::Pair(a, b) => {
+                            let half = |l: Option<&Line>, left: bool| {
+                                div()
+                                    .flex()
+                                    .w_1_2()
+                                    .min_w_0()
+                                    .bg(shade(l))
+                                    .when(!left, |d| d.border_l_1().border_color(rgb(p.line)))
+                                    .when_some(l, |d, l| {
+                                        d.child(number(if left { l.old } else { l.new })).child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .pr(px(8.))
+                                                .child(l.text.clone()),
+                                        )
+                                    })
+                            };
                             row()
-                                .bg(shade(Some(l)))
-                                .child(number(l.old))
-                                .child(number(l.new))
-                                .child(
-                                    div()
-                                        .w(px(12.))
-                                        .flex_none()
-                                        .text_color(rgb(match l.sign {
-                                            '+' => {
-                                                if dark {
-                                                    0x34d399
-                                                } else {
-                                                    0x047857
-                                                }
+                                .child(half(a.as_ref(), true))
+                                .child(half(b.as_ref(), false))
+                        }
+                        DiffRow::Unified(l) => row()
+                            .bg(shade(Some(l)))
+                            .child(number(l.old))
+                            .child(number(l.new))
+                            .child(
+                                div()
+                                    .w(px(12.))
+                                    .flex_none()
+                                    .text_color(rgb(match l.sign {
+                                        '+' => {
+                                            if dark {
+                                                0x34d399
+                                            } else {
+                                                0x047857
                                             }
-                                            '-' => {
-                                                if dark {
-                                                    0xf87171
-                                                } else {
-                                                    0xb91c1c
-                                                }
+                                        }
+                                        '-' => {
+                                            if dark {
+                                                0xf87171
+                                            } else {
+                                                0xb91c1c
                                             }
-                                            _ => p.muted,
-                                        }))
-                                        .child(l.sign.to_string()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .whitespace_nowrap()
-                                        .pr(px(8.))
-                                        .child(l.text.clone()),
-                                )
-                        }));
+                                        }
+                                        _ => p.muted,
+                                    }))
+                                    .child(l.sign.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .whitespace_nowrap()
+                                    .pr(px(8.))
+                                    .child(l.text.clone()),
+                            ),
                     }
-                }
+                };
+                let body = div().id(format!("patch-{id}-{i}")).overflow_x_scroll();
+                let body = if layout.rows.len() > 100 {
+                    body.child(
+                        gpui::list(layout.state.clone(), move |i, _, _| {
+                            render(i).into_any_element()
+                        })
+                        .w_full()
+                        .h(px(420.)),
+                    )
+                } else {
+                    body.max_h(px(420.))
+                        .overflow_y_scroll()
+                        .children((0..layout.rows.len()).map(render))
+                };
                 div()
                     .border_1()
                     .border_color(rgb(p.line))
@@ -201,6 +232,29 @@ impl Patch {
                     )
                     .child(body)
             }))
+    }
+}
+impl File {
+    fn layout(&self, split: bool) -> &Layout {
+        self.layouts[usize::from(split)].get_or_init(|| {
+            let mut rows = vec![];
+            for h in &self.hunks {
+                rows.push(DiffRow::Header(h.header.clone()));
+                if split {
+                    rows.extend(
+                        h.split()
+                            .into_iter()
+                            .map(|(a, b)| DiffRow::Pair(a.cloned(), b.cloned())),
+                    );
+                } else {
+                    rows.extend(h.lines.iter().cloned().map(DiffRow::Unified));
+                }
+            }
+            Layout {
+                state: ListState::new(rows.len(), ListAlignment::Top, px(90.)),
+                rows: Rc::new(rows),
+            }
+        })
     }
 }
 impl Hunk {
@@ -231,7 +285,11 @@ fn hunks_and_unbalanced_replacements() {
     assert_eq!(p.0.len(), 2);
     assert_eq!(short_path(&p.0[0].path), "lib/a");
     assert_eq!(short_path("a/b/c"), "a/b/c");
-    let h = &p.0[0].hunks;
+    let file = &p.0[0];
+    assert_eq!(file.layout(false).rows.len(), 7);
+    assert_eq!(file.layout(true).rows.len(), 6);
+    assert!(std::ptr::eq(file.layout(true), file.layout(true)));
+    let h = &file.hunks;
     let r = h[0].split();
     assert_eq!(r.len(), 3);
     assert_eq!(r[1].0.unwrap().text, "-- x");

@@ -13,6 +13,7 @@ use std::sync::LazyLock;
 #[derive(Default)]
 pub struct Group {
     calls: Vec<usize>,
+    patch: std::cell::RefCell<Option<(String, Patch)>>,
     start: i64,
     end: i64,
     answered: bool,
@@ -353,7 +354,7 @@ impl ContextRow<'_, '_> {
             }
         })
     }
-    fn inspector(&self, c: &Call, split: bool) -> Div {
+    fn inspector(&self, c: &Call, split: bool, group: &Group) -> Div {
         let p = self.p;
         let id = &c.e.id;
         let mut d = column()
@@ -362,10 +363,13 @@ impl ContextRow<'_, '_> {
             .px(px(8.))
             .pt(px(4.))
             .pb(px(8.));
-        let label = |s: &'static str| text(s, 9., 13.5, p.quiet).font_weight(FontWeight::SEMIBOLD);
+        let label = |s: &'static str| {
+            text(s, 9., 24., if self.dark { p.muted } else { p.quiet })
+                .font_weight(FontWeight::SEMIBOLD)
+        };
         let block = |key: &'static str, s: String| {
             column().gap(px(2.)).child(label(key)).child(
-                text(s, 10., 15., p.ink)
+                text(s, 10., 15., if self.dark { 0xd4d4d8 } else { p.button })
                     .font_family(ui::fonts::system_mono())
                     .bg(rgb(if self.dark { 0x09090b } else { 0xf9fafb }))
                     .rounded(px(4.))
@@ -418,25 +422,41 @@ impl ContextRow<'_, '_> {
                 .gap(px(8.))
                 .child(counts(c, self.dark))
                 .child(div().flex_1());
-            for (name, value) in [("Unified", false), ("Split", true)] {
-                let key = id.clone();
-                modes = modes.child(
-                    self.action(format!("{id}-{name}"), name.into(), move |t| {
-                        if value {
-                            t.split.insert(key.clone());
-                        } else {
-                            t.split.remove(&key);
+            let desktop = self.cx.weak_entity();
+            let k = self.key.clone();
+            let i = self.index;
+            let key = id.clone();
+            modes = modes.child(ui::forms::segmented(
+                format!("diff-{id}"),
+                "Diff layout",
+                vec!["Unified".into(), "Split".into()],
+                usize::from(split),
+                ui::forms::SegmentStyle::Chat,
+                p,
+                move |index, _, cx| {
+                    let _ = desktop.update(cx, |d, cx| {
+                        if let Some(thread) = d.threads.get_mut(&k) {
+                            if index == 1 {
+                                thread.trace.split.insert(key.clone());
+                            } else {
+                                thread.trace.split.remove(&key);
+                            }
+                            thread.list.remeasure_items(i..i + 1);
+                            cx.notify();
                         }
-                    })
-                    .px(px(6.))
-                    .py(px(2.))
-                    .when(split == value, |d| d.bg(rgb(p.hover)))
-                    .child(text(name, 10., 15., p.button)),
-                );
+                    });
+                },
+            ));
+            // Only one inspector per turn can be open. Retain the parsed rows and scroll position.
+            let mut cached = group.patch.borrow_mut();
+            if cached.as_ref().is_some_and(|(old, _)| old != source) {
+                *cached = None;
             }
+            let (_, patch) =
+                cached.get_or_insert_with(|| (source.to_owned(), Patch::parse(source)));
             d = d
                 .child(column().gap(px(2.)).child(label("Changes")).child(modes))
-                .child(Patch::parse(source).view(id, split, p, self.dark));
+                .child(patch.view(id, split, p, self.dark));
         } else if finished && streamed && c.kind == EDIT && c.change == "Edit" {
             d = d.child(note(
                 "The diff is shown only while the page is open, and is not kept.",
@@ -526,11 +546,12 @@ pub fn view(
         .my(px(8.))
         .min_w_0()
         .border_l(px(2.))
-        .border_color(rgb(p.line))
+        .border_color(rgb(if dark { 0x3f3f46 } else { p.line }))
         .child(
             host.action(format!("group-{i}"), title.clone(), move |t| {
                 t.folds.insert(k.clone(), !open);
             })
+            .aria_expanded(open)
             .gap(px(6.))
             .child(icon(
                 if open {
@@ -567,7 +588,7 @@ pub fn view(
         let label = c.label(false);
         let svg = [
             FILE,
-            r#"<path stroke-width="2" d="M4 16l12-12 4 4-12 12H4zM14 6l4 4"/>"#,
+            r#"<path stroke-width="2" d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/>"#,
             r#"<path stroke-width="2" d="M4 17l6-6-6-6M12 19h8"/>"#,
             ui::icons::SEARCH,
             WRENCH,
@@ -580,6 +601,7 @@ pub fn view(
                     t.inspected.insert(k.clone(), id.clone());
                 }
             })
+            .aria_expanded(inspected)
             .gap(px(8.))
             .px(px(4.))
             .py(px(2.))
@@ -589,7 +611,7 @@ pub fn view(
                 d.tooltip(ui::tooltip::title(f.clone()))
             })
             .child(
-                text(label, 11., 16.5, p.button)
+                text(label, 11., 16.5, if dark { 0xd4d4d8 } else { 0x4a5565 })
                     .truncate()
                     .min_w_0()
                     .flex_1()
@@ -623,7 +645,7 @@ pub fn view(
             }),
         );
         if inspected {
-            list = list.child(host.inspector(&c, trace.split.contains(&c.e.id)))
+            list = list.child(host.inspector(&c, trace.split.contains(&c.e.id), g))
         }
     }
     Some(d.child(list))
