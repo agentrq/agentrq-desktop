@@ -214,6 +214,9 @@ impl Render for Page {
             && self.error.is_empty()
             && self.mode.is_empty()
             && self.data["detailConflict"] != true
+            && !self.choices.contains_key("skill-delete")
+            && !(self.choices.contains_key("skill")
+                && (self.edited("content", cx) || self.edited("path", cx)))
         {
             self.reload_team();
         }
@@ -504,7 +507,13 @@ impl Render for Page {
                                     "Team data changed. Reload to review it with your edits.",
                                 ),
                             )
-                            .child(self.button("Reload", cx, |p, _, _| p.reload_team())),
+                            .child(self.button("Reload", cx, |p, _, cx| {
+                                if p.choices.contains_key("skill") {
+                                    super::team_workspace_settings::reload_file(p, cx)
+                                } else {
+                                    p.reload_team()
+                                }
+                            })),
                     )
                 },
             )
@@ -783,7 +792,7 @@ impl Page {
             .child(self.help("Changed by someone else: reload to see it"))
             .child(self.button("Reload", cx, |p, _, _| p.reload_team()))
     }
-    fn reload_team(&mut self) {
+    pub(super) fn reload_team(&mut self) {
         self.team_changed = false;
         self.error.clear();
         if matches!(self.mode.as_str(), "delete" | "leave")
@@ -1535,21 +1544,6 @@ impl Page {
                 "Unlink the task",
                 "The task itself stays and stops working on this issue.".into(),
             ),
-            "Stop sync" => (
-                "Stop syncing",
-                "Changes are no longer pushed. The branch keeps what it has.".into(),
-            ),
-            "Delete skill" => (
-                "Delete Skill",
-                "Delete this skill and all its files?".into(),
-            ),
-            "Delete file" => (
-                "Delete file",
-                format!(
-                    "Delete '{}' from the skill?",
-                    id.trim_start_matches("delete-")
-                ),
-            ),
             "Remove" => (
                 "Remove dependency",
                 "Remove this dependency between the two issues?".into(),
@@ -1581,7 +1575,11 @@ impl Page {
             let prompt = Confirmation::new(variant, title, self.p, self.tight);
             let content = prompt.prompt(
                 message,
-                label,
+                match label {
+                    "Stop syncing" => "Stop",
+                    "Unlink task" => "Unlink",
+                    _ => label,
+                },
                 self.busy,
                 cx,
                 super::account_delete::dismiss,
@@ -1694,4 +1692,24 @@ fn team_path_excludes_unscoped_routes() {
     assert_eq!(team_path("/teams//tasks"), "");
     assert_eq!(team_path("/invitations"), "");
     assert_eq!(team_path("/teams/t"), "");
+}
+
+pub(crate) fn team_skill_delete_prompt(name: &str, path: &str) -> (&'static str, String) {
+    if path.is_empty() {
+        (
+            "Delete team skill",
+            format!(
+                "Deletes {} for every workspace in the team.",
+                if name.is_empty() { "it" } else { name }
+            ),
+        )
+    } else {
+        (
+            "Delete file",
+            format!(
+                "Deletes {path} from {}.",
+                if name.is_empty() { "the skill" } else { name }
+            ),
+        )
+    }
 }

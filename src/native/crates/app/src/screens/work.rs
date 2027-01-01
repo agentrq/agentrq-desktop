@@ -989,6 +989,8 @@ fn warning(
         "skip" => ("Some Files Could Not Be Copied", label),
         "stop-sync" => ("Stop syncing", "Stop"),
         "delete-skill" => ("Delete Skill", label),
+        "confirm-remove-skill" => ("Delete team skill", "Delete"),
+        "confirm-remove-file" => ("Delete file", "Delete"),
         "disconnect-gitlab" => ("Disconnect GitLab", label),
         _ if key.starts_with("disconnect-github-") => ("Disconnect GitHub", label),
         _ if key.starts_with("hooks-") => ("Give the address a new secret?", label),
@@ -1044,21 +1046,6 @@ impl Desktop {
     pub(super) fn cancel_work_confirmation(&mut self) {
         self.work.set("confirm", "")
     }
-}
-fn confirm(
-    t: &Desktop,
-    id: &str,
-    label: &'static str,
-    p: Palette,
-    cx: &Cx,
-    run: impl Fn(&mut Desktop, &mut Cx) + 'static,
-) -> Div {
-    let message = match id {
-        "remove-skill" => "Delete this skill and all its files?".to_owned(),
-        "remove-file" => "Delete this file from the skill?".to_owned(),
-        _ => format!("Remove the preset '{id}'?"),
-    };
-    warning(t, format!("confirm-{id}"), label, message, p, cx, run)
 }
 fn saved(t: &mut Desktop, _: Value, _: &mut Cx) {
     t.toast = Some("Saved".into())

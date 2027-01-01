@@ -65,11 +65,14 @@ fn fallback_skips_the_removed_membership() {
 }
 
 pub(super) fn dismiss(p: &mut Page, cx: &mut Ctx<Page>) {
-    if !p.busy && p.choices.remove("discard").is_none() {
+    if p.busy {
+        return;
+    }
+    if p.choices.remove("discard").is_none() && p.choices.remove("skill-delete").is_none() {
         p.data["cancelErrors"] = Value::Null;
         p.set_mode("");
-        cx.notify();
     }
+    cx.notify();
 }
 
 fn retention(founder: bool) -> String {

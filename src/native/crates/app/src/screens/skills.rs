@@ -933,16 +933,20 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
     if !matches!(file, "+" | "SKILL.md") {
         let scope = s.clone();
         let sid = id.clone();
-        tools=tools.child(confirm(t,"remove-file","Delete file",p,cx,move|t,cx|{
+        let (_, message) =
+            crate::screens::account::team_skill_delete_prompt(string(skill, "name"), file);
+        tools=tools.child(warning(t,"confirm-remove-file","Delete file",message,p,cx,move|t,cx|{
             let dest=scope.route(&scope.name,"");
             t.save(call!(r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&scope.team,&scope.ws,&sid,&scope.file)),move|t,_,_|t.visit(dest),cx)
         }))
     }
     let scope = s.clone();
-    d.child(tools.child(confirm(
+    let (_, message) = crate::screens::account::team_skill_delete_prompt(string(skill, "name"), "");
+    d.child(tools.child(warning(
         t,
-        "remove-skill",
+        "confirm-remove-skill",
         "Delete skill",
+        message,
         p,
         cx,
         move |t, cx| {

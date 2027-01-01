@@ -137,18 +137,28 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id_git_sync(&p.segment(2),&p.segment(4),&Default::default()).json(&patch)),Page::saved,cx)
             }));
             if git["enabled"] == true {
-                body = body.child(p.confirm("Stop sync", "stop", cx, move |p, cx| {
-                    p.run(
-                        request!(
-                            r::delete_teams_team_id_team_workspaces_team_workspace_id_git_sync(
-                                &team, &ws
-                            )
-                            .query("version", v)
-                        ),
-                        Page::saved,
-                        cx,
-                    )
-                }))
+                body = body.child(p.confirm_with(
+                    "Stop syncing",
+                    "stop",
+                    "Stop syncing",
+                    format!(
+                        "Changes are no longer pushed to {}. The branch keeps what it has.",
+                        s(&git["repo"])
+                    ),
+                    cx,
+                    move |p, cx| {
+                        p.run(
+                            request!(
+                                r::delete_teams_team_id_team_workspaces_team_workspace_id_git_sync(
+                                    &team, &ws
+                                )
+                                .query("version", v)
+                            ),
+                            Page::saved,
+                            cx,
+                        )
+                    },
+                ))
             }
         }
         _ => {
@@ -212,6 +222,90 @@ fn open_file(p: &mut Page, path: Option<String>, cx: &mut Ctx<Page>) {
         }
     }
 }
+// A reload must not replace the version behind a dirty editor until the
+// user has actually confirmed discarding it.
+pub(super) fn reload_file(p: &mut Page, cx: &mut Ctx<Page>) {
+    if p.edited("content", cx) || p.edited("path", cx) {
+        p.choices.insert("discard".into(), "reload".into());
+        return;
+    }
+    p.fields.clear();
+    p.reload_team();
+}
+
+fn discard(p: &mut Page, target: &str, cx: &mut Ctx<Page>) {
+    p.choices.remove("discard");
+    p.fields.clear();
+    if target == "reload" {
+        reload_file(p, cx);
+    } else {
+        open_file(p, target.strip_prefix("file:").map(str::to_string), cx)
+    }
+}
+
+// A confirmation overlays the current editor. Changing Page mode would reset
+// all fields, even when the user cancels or the server refuses the delete.
+fn delete_button(p: &Page, path: &str, cx: &Ctx<Page>) -> View {
+    let label = if path.is_empty() {
+        "Delete skill"
+    } else {
+        "Delete file"
+    };
+    let path = path.to_owned();
+    p.action(
+        ui::forms::Action::QuietDanger,
+        false,
+        label,
+        cx,
+        move |p, _, _| {
+            p.choices.insert("skill-delete".into(), path.clone());
+        },
+    )
+}
+
+fn file_deleted(p: &mut Page, skill: &str, path: &str, reply: Value) {
+    p.choices.remove("skill-delete");
+    if p.choices.get("path").is_some_and(|current| current == path) {
+        p.choices.remove("path");
+        p.fields.clear();
+    }
+    let data = p.data.as_object_mut().unwrap();
+    data.remove(&format!("file-{skill}-{path}"));
+    let key = format!("skill-{skill}");
+    if reply["skill"].is_object() {
+        data.insert(key, reply);
+    } else {
+        data.remove(&key);
+    }
+    p.message = format!("Deleted {path}");
+}
+
+fn deletion(p: &Page, skill: &str, name: &str, cx: &Ctx<Page>) {
+    use ui::confirmation::{Confirmation, Variant};
+    let Some(path) = p.choices.get("skill-delete").cloned() else {
+        return;
+    };
+    let (title, message) = team_skill_delete_prompt(name, &path);
+    let skill = skill.to_owned();
+    let prompt = Confirmation::new(Variant::Danger, title, p.p, p.tight);
+    let body = prompt.prompt(message, "Delete", p.busy, cx, super::account_delete::dismiss, move |p, cx| {
+        if p.busy || p.choices.get("skill-delete") != Some(&path) || p.choices.get("skill") != Some(&skill) {
+            return;
+        }
+        if path.is_empty() {
+            p.run(request!(r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id(
+                &p.segment(2), &p.segment(4), &skill
+            )), done, cx);
+        } else {
+            let (skill,path) = (skill.clone(),path.clone());
+            p.run(request!(r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(
+                &p.segment(2), &p.segment(4), &skill, &path
+            )), move |p, reply, _| file_deleted(p, &skill, &path, reply), cx);
+        }
+    });
+    p.question.set(Some((title, body)));
+}
+
 fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(12.));
     if let Some(target) = p.choices.get("discard").cloned() {
@@ -232,11 +326,7 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
                 false,
                 "Discard changes",
                 cx,
-                move |p, _, cx| {
-                    p.choices.remove("discard");
-                    p.fields.clear();
-                    open_file(p, target.strip_prefix("file:").map(str::to_string), cx)
-                },
+                move |p, _, cx| discard(p, &target, cx),
             ));
         p.question.set(Some((
             "Discard changes?",
@@ -266,12 +356,19 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
         b = b
             .child(p.button("Back", cx, |p, _, cx| open_file(p, None, cx)))
             .child(p.heading(s(&data["skill"]["name"]).to_owned()));
+        deletion(p, &skill, s(&data["skill"]["name"]), cx);
         for f in list(&data["skill"]["files"]) {
-            let path = s(&f["path"]).to_owned();
-            let skill = skill.clone();
-            let del = path.clone();
-            b=b.child(row().child(p.button(&path.clone(),cx,move|p,_,cx|open_file(p,Some(path.clone()),cx)))
-       .when(del!="SKILL.md",|d|d.child(p.confirm("Delete file",&format!("delete-{del}"),cx,move|p,cx|p.run(request!(r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&p.segment(2),&p.segment(4),&skill,&del)),done,cx)))));
+            let path = s(&f["path"]);
+            let open = path.to_owned();
+            b = b.child(
+                row()
+                    .child(p.button(path, cx, move |p, _, cx| {
+                        open_file(p, Some(open.clone()), cx)
+                    }))
+                    .when(!path.is_empty() && path != "SKILL.md", |d| {
+                        d.child(delete_button(p, path, cx))
+                    }),
+            );
         }
         b = b.child(p.button("Add file", cx, |p, _, cx| {
             open_file(p, Some(String::new()), cx)
@@ -304,12 +401,7 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
                 row()
                     .child(p.button("Cancel", cx, |p, _, cx| open_file(p, None, cx)))
                     .child(p.button("Reload", cx, |p, _, cx| {
-                        let path = p.choices.get("path").cloned();
-                        p.data
-                            .as_object_mut()
-                            .unwrap()
-                            .retain(|key, _| !key.starts_with("file-"));
-                        open_file(p, path, cx)
+                        reload_file(p,cx)
                     }))
                     .child(p.action(
                         ui::forms::Action::Primary,
@@ -334,19 +426,7 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
                     )),
             );
         }
-        return b.child(p.confirm("Delete skill", "delete", cx, move |p, cx| {
-            p.run(
-                request!(
-                    r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id(
-                        &p.segment(2),
-                        &p.segment(4),
-                        &skill
-                    )
-                ),
-                done,
-                cx,
-            )
-        }));
+        return b.child(delete_button(p, "", cx));
     }
     let Some(data) = p.read(
         "skills",
@@ -582,4 +662,91 @@ fn distinguish_instructions_with_the_same_shared_name() {
         "Copy from Design · Ada"
     );
     assert_eq!(copy_label(&json!({"name":"Design"})), "Copy from Design");
+}
+
+#[gpui::test]
+fn skill_delete_only_closes_the_deleted_file(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let page = cx.new(|_| {
+        Page::new(
+            gpui::WeakEntity::new_invalid(),
+            render,
+            "/teams/t/team-workspaces/w/settings?tab=skills",
+            "test",
+            false,
+            false,
+        )
+    });
+    page.update(cx, |p, cx| {
+        p.data = json!({"file-s-notes":{"file":{"content":"old"}}});
+        p.choices.insert("skill".into(), "s".into());
+        p.choices.insert("path".into(), "notes".into());
+        p.area("content", "Contents", "old", cx);
+        p.fields["content"].update(cx, |e, cx| e.set_value("draft", cx));
+        reload_file(p, cx);
+        assert_eq!(p.choices["discard"], "reload");
+        super::account_delete::dismiss(p, cx);
+        assert_eq!(p.data["file-s-notes"]["file"]["content"], "old");
+        assert_eq!(p.value("content", cx), "draft");
+        for path in ["", "notes", "other"] {
+            p.choices.insert("skill-delete".into(), path.into());
+            deletion(p, "s", "review", cx);
+            let title = p.question.take().unwrap().0;
+            assert_eq!(
+                title,
+                if path.is_empty() {
+                    "Delete team skill"
+                } else {
+                    "Delete file"
+                }
+            );
+            super::account_delete::dismiss(p, cx);
+            assert!(!p.choices.contains_key("skill-delete"));
+            assert_eq!(p.value("content", cx), "draft");
+        }
+        file_deleted(p, "s", "other", json!({"skill":{"name":"review"}}));
+        assert_eq!(p.data["skill-s"]["skill"]["name"], "review");
+        assert!(p.edited("content", cx));
+        assert_eq!(p.value("content", cx), "draft");
+        file_deleted(p, "s", "notes", Value::Null);
+        assert!(!p.choices.contains_key("path"));
+        assert_eq!(p.choices["skill"], "s");
+        assert!(p.fields.is_empty());
+        assert!(p.data.get("file-s-notes").is_none());
+        assert!(p.data.get("skill-s").is_none());
+        p.choices.insert("path".into(), "SKILL.md".into());
+        p.area("content", "Contents", "old", cx);
+        p.fields["content"].update(cx, |e, cx| e.set_value("draft", cx));
+        open_file(p, Some("next".into()), cx);
+        assert_eq!(p.choices["discard"], "file:next");
+        discard(p, "file:next", cx);
+        assert_eq!(p.choices["path"], "next");
+        p.data["file-s-next"] = json!({"file":{"version":2}});
+        discard(p, "reload", cx);
+        assert_eq!(p.choices["path"], "next");
+        assert!(p.data.get("file-s-next").is_none());
+    });
+}
+
+#[test]
+fn deletion_identifies_the_file_or_the_whole_team() {
+    assert_eq!(
+        team_skill_delete_prompt("review", "notes.md"),
+        ("Delete file", "Deletes notes.md from review.".into())
+    );
+    assert_eq!(
+        team_skill_delete_prompt("review", ""),
+        (
+            "Delete team skill",
+            "Deletes review for every workspace in the team.".into()
+        )
+    );
+    assert_eq!(
+        team_skill_delete_prompt("", "a").1,
+        "Deletes a from the skill."
+    );
+    assert_eq!(
+        team_skill_delete_prompt("", "").1,
+        "Deletes it for every workspace in the team."
+    );
 }
