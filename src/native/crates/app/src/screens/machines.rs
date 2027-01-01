@@ -49,9 +49,14 @@ fn guide(o: &Ops, cx: &Cx) -> Div {
     );
     let dark = o.p.stage == ui::theme::DARK.stage;
     let amber = if dark { 0xffb900 } else { 0xbb4d00 };
-    let warning=wrap().px(px(12.)).py(px(8.)).rounded(px(8.)).border_1()
+    let warning = if o.narrow {
+        col().items_start().gap(px(4.))
+    } else {
+        wrap()
+    };
+    let warning=warning.px(px(12.)).py(px(8.)).rounded(px(8.)).border_1()
         .border_color(rgb(if dark{0x5a411b}else{0xfee685})).bg(rgb(if dark{0x302618}else{0xfffbeb}))
-        .child(text("Enrolling this machine lets this account start agents, open terminals and run commands as the user who starts the daemon.",11.,16.5,amber))
+        .child(text("Enrolling this machine lets this account start agents, open terminals and run commands as the user who starts the daemon.",11.,16.5,amber).min_w_0().max_w_full())
         .child(o.action("docs","What this means",cx,|_,cx|cx.open_url("https://agentrq.com/docs/daemon")).text_color(rgb(amber)).underline().text_size(px(11.)).h(px(18.)).px_0());
     let mut panel=o.card().p(px(20.)).gap(px(16.)).child(line().items_start().gap(px(16.)).child(col().flex_1().gap(px(4.))
         .child(text("Add a machine",14.,20.,o.p.button).font_weight(FontWeight::BOLD))
