@@ -478,6 +478,9 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
             .child(
                 row()
                     .id("fork-directory")
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(ui::rows::focus_ring)
                     .role(Role::TextInput)
                     .aria_label("Working Directory")
                     .aria_description("Read only")
