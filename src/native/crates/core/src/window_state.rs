@@ -188,11 +188,13 @@ pub trait WindowStateFile {
     fn write_file(&self, contents: &str) -> io::Result<()>;
 }
 
+/// Persistent window placement normalized on both load and save.
 pub struct WindowStateStore<F: WindowStateFile> {
     file: F,
 }
 
 impl<F: WindowStateFile> WindowStateStore<F> {
+    /// Use the supplied file for subsequent reads and writes.
     pub fn new(file: F) -> Self {
         Self { file }
     }
@@ -266,10 +268,17 @@ impl Timers for StdTimers {
     fn set_timer(&self, ms: u64, callback: Box<dyn FnOnce() + Send>) -> u64 {
         let handle = self.next.fetch_add(1, Ordering::Relaxed);
         let pending = Arc::clone(&self.pending);
-        pending.lock().unwrap().insert(handle);
+        pending
+            .lock()
+            .expect("timer set mutation panicked")
+            .insert(handle);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(ms));
-            if pending.lock().unwrap().remove(&handle) {
+            if pending
+                .lock()
+                .expect("timer set mutation panicked")
+                .remove(&handle)
+            {
                 callback();
             }
         });
@@ -277,7 +286,10 @@ impl Timers for StdTimers {
     }
 
     fn clear_timer(&self, handle: u64) {
-        self.pending.lock().unwrap().remove(&handle);
+        self.pending
+            .lock()
+            .expect("timer set mutation panicked")
+            .remove(&handle);
     }
 }
 
@@ -293,6 +305,7 @@ pub struct Debounced<A: Send + 'static> {
     handle: Arc<Mutex<Option<u64>>>,
 }
 
+/// Schedule only the last argument in each burst after `ms` of quiet.
 pub fn debounce<A: Send + 'static>(
     run: impl Fn(A) + Send + Sync + 'static,
     ms: u64,
@@ -307,10 +320,11 @@ pub fn debounce<A: Send + 'static>(
 }
 
 impl<A: Send + 'static> Debounced<A> {
+    /// Replace any pending call and restart its delay.
     pub fn call(&self, arg: A) {
         // Held until the new timer's handle is stored, so a timer that fires at
         // once cannot clear a handle that is not there yet.
-        let mut handle = self.handle.lock().unwrap();
+        let mut handle = self.handle.lock().expect("debounce scheduling panicked");
         if let Some(previous) = handle.take() {
             self.timers.clear_timer(previous);
         }
@@ -319,7 +333,7 @@ impl<A: Send + 'static> Debounced<A> {
         *handle = Some(self.timers.set_timer(
             self.ms,
             Box::new(move || {
-                *slot.lock().unwrap() = None;
+                *slot.lock().expect("debounce scheduling panicked") = None;
                 run(arg);
             }),
         ));
