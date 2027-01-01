@@ -854,8 +854,8 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                             if t.draft_revision <= rev {
                                 t.draft = detail.agent_draft;
                             }
-                            t.blocked_by=detail.blocked_by.unwrap_or_default();
-                            t.blocks=detail.blocks.unwrap_or_default();
+                            t.blocked_by = detail.blocked_by.unwrap_or_default();
+                            t.blocks = detail.blocks.unwrap_or_default();
                             t.pano_docs = detail.pano_docs.unwrap_or_default();
                             t.transitions = detail.state_transitions.unwrap_or_default();
                         }
