@@ -370,6 +370,7 @@ impl Desktop {
             }
             #[cfg(feature = "voice")]
             Update::VoiceLanguages(languages) => self.voice_languages = languages,
+            Update::ShowTools(shown) => self.hide_tools = !shown,
             Update::Clock(format) => {
                 // A save made while the initial read was pending wins.
                 if !cx.has_global::<AccountClock>() {

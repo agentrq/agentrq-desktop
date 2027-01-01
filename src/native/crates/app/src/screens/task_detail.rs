@@ -60,6 +60,22 @@ fn reading_history_skips_per_message_reply_checks(cx: &mut gpui::TestAppContext)
     });
 }
 
+#[gpui::test]
+fn the_view_choice_follows_the_device(cx: &mut gpui::TestAppContext) {
+    let (app, cx) =
+        cx.add_window_view(|_, _| Desktop::new("/tasks/active/w3/t3".into(), true, false));
+    app.update(cx, |desktop, cx| {
+        assert!(!desktop.hide_tools);
+        desktop.show_tools(false, cx);
+        assert!(desktop.hide_tools);
+        desktop.show_tools(true, cx);
+        assert!(!desktop.hide_tools);
+        desktop.show_trajectory(cx);
+        desktop.show_trajectory(cx);
+        assert!(desktop.trajectory);
+    });
+}
+
 fn waiting_for_terminal(board: &Board, key: &Key, thread: &Thread) -> bool {
     board.space(&key.space).is_some_and(|s| {
         s.asking && s.connected && (!s.supports_stop || thread.turn_active(true, s.ends_turns))
@@ -468,6 +484,9 @@ impl Desktop {
                         t.add_files(&key, files, cx);
                     }
                     EditorEvent::Submit(_) => t.send(&key, cx),
+                    EditorEvent::Suggest(item) if item.starts_with('#') => {
+                        t.finder_event("ui_preset_insert", cx)
+                    }
                     EditorEvent::RemoveAttachment(i) => {
                         if let Some(thread) = t.threads.get_mut(&key)
                             && *i < thread.uploads.len()
@@ -601,23 +620,25 @@ impl Desktop {
         }
         let current = if self.trajectory {
             "Trajectory"
-        } else if total > 0 && !thread.trace.hide_tools {
+        } else if total > 0 && !self.hide_tools {
             "Chat with tool calls"
         } else {
             "Chat"
         };
         for (idx, (id, svg, tip)) in choices.iter().copied().enumerate() {
-            let target = key.clone();
             let active = id == current;
             let color = if active { p.accent } else { p.quiet };
             tabs = tabs.child(
-                button(id, id, p, cx, move |d, _, _| {
-                    d.trajectory = id == "Trajectory";
-                    if d.trajectory {
-                        d.cancel_voice()
-                    } else if let Some(t) = d.threads.get_mut(&target) {
-                        t.trace.hide_tools = id != "Chat with tool calls";
-                        t.list.remeasure_items(0..t.messages.len() + 1);
+                button(id, id, p, cx, move |d, _, cx| {
+                    if id == "Trajectory" {
+                        d.show_trajectory(cx)
+                    } else {
+                        d.trajectory = false;
+                        // With no tool calls there is only Chat, and the
+                        // choice made on another task is kept.
+                        if total > 0 {
+                            d.show_tools(id == "Chat with tool calls", cx)
+                        }
                     }
                 })
                 .role(Role::Tab)
@@ -1059,6 +1080,25 @@ impl Desktop {
             .child(queued)
             .child(composer)
     }
+    pub(crate) fn show_trajectory(&mut self, cx: &mut Context<Self>) {
+        if self.trajectory {
+            return;
+        }
+        self.trajectory = true;
+        self.cancel_voice();
+        self.finder_event("ui_trajectory_view", cx);
+    }
+    fn show_tools(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.hide_tools != shown {
+            return;
+        }
+        self.hide_tools = !shown;
+        for thread in self.threads.values() {
+            thread.list.remeasure_items(0..thread.messages.len() + 1);
+        }
+        self.dispatch(Command::ShowTools(shown));
+        self.finder_event("ui_tool_activity_visibility", cx);
+    }
     fn message(
         &mut self,
         key: &Key,
@@ -1102,7 +1142,7 @@ impl Desktop {
             }))
             .when(narrow && has_map, |d| d.pr(px(4.)))
             .w_full();
-        let activity = if !thread.trace.hide_tools && !thread.trace.calls.is_empty() {
+        let activity = if !self.hide_tools && !thread.trace.calls.is_empty() {
             thread
                 .trace
                 .refresh(&thread.messages, &thread.trace.query.clone());

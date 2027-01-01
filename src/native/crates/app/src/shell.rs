@@ -104,6 +104,8 @@ pub use connection::smoke;
 pub struct Desktop {
     #[cfg(feature = "voice")]
     voice: Option<dictation::State>,
+    /// Whether the chat leaves out tool calls, as last chosen on this device.
+    pub(crate) hide_tools: bool,
     #[cfg(feature = "voice")]
     voice_languages: HashMap<String, String>,
     path: String,
@@ -530,6 +532,7 @@ impl Desktop {
             voice: None,
             #[cfg(feature = "voice")]
             voice_languages: Default::default(),
+            hide_tools: false,
             history: History::default(),
             client: if demo {
                 client::Client::demo()
@@ -960,7 +963,12 @@ impl Desktop {
                 if router::resolve(&self.path).main == "V026"
                     || router::resolve(&self.path).chat == Some("V026") =>
             {
-                self.trajectory = k.key == "t"
+                self.finder_event("ui_shortcut_use", cx);
+                if k.key == "t" {
+                    self.show_trajectory(cx)
+                } else {
+                    self.trajectory = false
+                }
             }
             "/" if !k.modifiers.shift => self.popup = Some(Popup::Find),
             "w" => self.popup = Some(Popup::Workspaces),

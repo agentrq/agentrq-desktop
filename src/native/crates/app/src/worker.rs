@@ -28,6 +28,8 @@ pub enum Command {
     Workspace(u64, String, WorkspaceRequest),
     Change(Key, crate::shell::actions::Change),
     Device(serde_json::Value),
+    /// Keep the chat's tool calls choice on this device, without a notice.
+    ShowTools(bool),
     FindCached(Sender<Option<Vec<r::Task>>>),
     Login(String, String),
     Browser(String, String),
@@ -56,6 +58,8 @@ pub enum Command {
     Terminal(Key, String, u64),
 }
 pub enum Update {
+    /// Whether the chat shows tool calls on this device.
+    ShowTools(bool),
     RetryProbe,
     Maintenance(Option<r::MaintenanceNotice>),
     Banners(crate::shell::Banners),
@@ -817,6 +821,16 @@ fn voice_languages(local: &client::local::Local) -> Update {
     )
 }
 
+const TOOLS_SHOWN: &str = "toolsShown";
+/// Shown until this device chose otherwise.
+fn tools_shown(local: &client::local::Local) -> bool {
+    local
+        .settings
+        .preferences
+        .get(TOOLS_SHOWN)
+        .is_none_or(|v| v != "off")
+}
+
 fn add_team_skills(commands: &mut Vec<String>, skills: Vec<r::TeamWorkspaceSkill>) {
     for skill in skills {
         if skill.on == Some(true)
@@ -1109,6 +1123,8 @@ async fn online(
     if let Some(store) = &local {
         let _ = out.send(voice_languages(store)).await;
     }
+    let shown = local.as_ref().is_none_or(tools_shown);
+    let _ = out.send(Update::ShowTools(shown)).await;
     let mut muted = local
         .as_mut()
         .and_then(|l| device::update(l, serde_json::Value::Null).ok())
@@ -1527,6 +1543,18 @@ async fn online(
                                 .collect()
                         });
                     let _ = reply.try_send(tasks);
+                }
+                Command::ShowTools(shown) => {
+                    if let Some(local) = &mut local {
+                        let choice = if shown { "on" } else { "off" };
+                        local
+                            .settings
+                            .preferences
+                            .insert(TOOLS_SHOWN.into(), choice.into());
+                        if let Err(e) = local.save() {
+                            let _ = out.send(Update::Notice(e.to_string())).await;
+                        }
+                    }
                 }
                 Command::Device(prefs) => {
                     if let Some(local) = &mut local {
