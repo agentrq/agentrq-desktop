@@ -51,26 +51,6 @@ fn permission_question(origin: &str, keys: &[String]) -> String {
     format!("{} wants to {ask}", site_label(origin))
 }
 
-#[cfg(test)]
-mod browser_tests {
-    use super::{permission, permission_question, site_label};
-    #[test]
-    fn site_and_permission_display() {
-        assert_eq!(site_label("http://host:443"), "host:443");
-        assert_eq!(site_label("unknown"), "unknown");
-        assert_eq!(permission("geolocation").0, "Location");
-        assert_eq!(permission("new").0, "new");
-        assert_eq!(
-            permission_question("https://host", &["microphone".into(), "camera".into()]),
-            "host wants to use your camera and microphone"
-        );
-        assert_eq!(
-            permission_question("https://host", &["clipboard-read".into()]),
-            "host wants to read your clipboard"
-        );
-    }
-}
-
 fn row() -> Div {
     div().flex().items_center().gap(px(4.))
 }
@@ -776,3 +756,23 @@ const COLLAPSE: &str = r#"<path stroke-width="2" d="M9 4v5H4m11-5v5h5M9 20v-5H4m
 const CLOSE: &str = r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#;
 const FIND_NEXT: &str = r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#;
 const FIND_PREVIOUS: &str = r#"<path stroke-width="2" d="M5 15l7-7 7 7"/>"#;
+
+#[cfg(test)]
+mod browser_tests {
+    use super::{permission, permission_question, site_label};
+    #[test]
+    fn site_and_permission_display() {
+        assert_eq!(site_label("http://host:443"), "host:443");
+        assert_eq!(site_label("unknown"), "unknown");
+        assert_eq!(permission("geolocation").0, "Location");
+        assert_eq!(permission("new").0, "new");
+        assert_eq!(
+            permission_question("https://host", &["microphone".into(), "camera".into()]),
+            "host wants to use your camera and microphone"
+        );
+        assert_eq!(
+            permission_question("https://host", &["clipboard-read".into()]),
+            "host wants to read your clipboard"
+        );
+    }
+}
