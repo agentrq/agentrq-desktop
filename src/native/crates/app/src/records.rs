@@ -371,7 +371,7 @@ fn metadata(v: Option<Value>) -> Value {
 }
 // Keep the exact preview, including JSON numbers and duplicate keys. Show
 // otherwise invisible characters before offering a decision.
-fn visible(raw: &str) -> String {
+pub(crate) fn visible(raw: &str) -> String {
     let mut result = String::new();
     for c in raw.chars() {
         if !matches!(c, '\n' | '\t' | '\'' | '"' | '\\')

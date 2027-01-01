@@ -6,6 +6,8 @@
 //! list anchor when the user moves to another route.
 use super::*;
 use ui::tooltip::{Hint, Side};
+#[path = "task_detail/approval.rs"]
+mod approval;
 #[path = "task_detail/links.rs"]
 mod links;
 #[path = "task_detail/minimap.rs"]
@@ -1458,16 +1460,21 @@ impl Desktop {
                 block = block.child(notice)
             }
         }
-        let excerpt = match &m.activity {
-            Some(content::activity::Activity::Permission { input, .. })
-                if !raw && m.metadata["status"] == "pending" =>
-            {
-                approval_excerpt(input)
-            }
-            _ => None,
-        };
-        let expanded = thread.chat.reviewed.get(&m.id) == Some(&true);
-        if raw {
+        if matches!(
+            m.activity,
+            Some(content::activity::Activity::Permission { .. })
+        ) {
+            block = block.child(approval::card(
+                m,
+                key,
+                i,
+                thread.chat.reviewed.get(&m.id).copied(),
+                readonly,
+                narrow,
+                p,
+                cx,
+            ));
+        } else if raw {
             block = block.child(view.plain("body", &m.text, p.ink))
         } else if crate::questions::expired(m) {
             block = block.child(text(
@@ -1478,11 +1485,7 @@ impl Desktop {
             ));
         } else if m.document.is_some() || m.activity.is_some() || m.card.is_some() {
             block = if let Some(activity) = &m.activity {
-                block.child(activity.view_with_preview(
-                    view,
-                    if expanded { None } else { excerpt.as_deref() },
-                    readonly,
-                ))
+                block.child(activity.view_with_preview(view, None, readonly))
             } else if let Some(card) = &m.card {
                 view.media = media_names(m);
                 block.child(
@@ -1499,26 +1502,6 @@ impl Desktop {
             };
         } else {
             block = block.child(view.plain("body", &m.text, p.ink))
-        }
-        if excerpt.is_some() {
-            let k = key.clone();
-            let id = m.id.clone();
-            let label = if expanded { "Fold" } else { "Show all of it" };
-            block = block.child(
-                button(
-                    format!("approval-fold-{i}"),
-                    label,
-                    p,
-                    cx,
-                    move |d, _, _| {
-                        if let Some(t) = d.threads.get_mut(&k) {
-                            t.chat.reviewed.insert(id.clone(), !expanded);
-                            t.list.remeasure_items(i..i + 1);
-                        }
-                    },
-                )
-                .child(text(label, 10., 15., p.quiet).underline()),
-            );
         }
         if !raw && let Some(outcome) = crate::questions::outcome(&m.metadata) {
             block = block.child(text(outcome, 11., 16.5, p.quiet));
@@ -1595,43 +1578,6 @@ impl Desktop {
                     )
                 }
                 block = block.child(buttons)
-            }
-            if let Some(content::activity::Activity::Permission {
-                complete: true,
-                input,
-                ..
-            }) = &m.activity
-                && !input.is_empty()
-            {
-                let k = key.clone();
-                let mid = m.id.clone();
-                let req = m.request.clone();
-                if excerpt.is_some() && !thread.chat.reviewed.contains_key(&m.id) {
-                    block = block.child(
-                        row()
-                            .gap(px(8.))
-                            .child(text("Always Allow", 10., 15., p.quiet).opacity(0.5))
-                            .child(text("Show all of it to always allow.", 10., 15., p.quiet)),
-                    );
-                } else {
-                    block = block.child(
-                        answer(
-                            format!("always-{i}"),
-                            "Always Allow",
-                            p,
-                            cx,
-                            move |t, _, _| {
-                                t.dispatch(Command::AlwaysAllow(
-                                    k.clone(),
-                                    mid.clone(),
-                                    req.clone(),
-                                ))
-                            },
-                        )
-                        .p(px(6.))
-                        .child("Always Allow"),
-                    )
-                }
             }
         }
         if let Some(details) = task_box {
