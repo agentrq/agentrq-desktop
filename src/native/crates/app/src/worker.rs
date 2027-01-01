@@ -721,11 +721,13 @@ mod tests {
             )
             .unwrap()
         };
-        let mut state = Stream::default();
-        state.overview = Some(HashMap::from([item(
-            json!([{"status":"blocked","id":"b"},{"status":"ongoing","id":"a"},{"status":"ongoing","id":"z"}]),
-            json!({"blocked":1,"ongoing":2,"queued":3}),
-        )]));
+        let mut state = Stream {
+            overview: Some(HashMap::from([item(
+                json!([{"status":"blocked","id":"b"},{"status":"ongoing","id":"a"},{"status":"ongoing","id":"z"}]),
+                json!({"blocked":1,"ongoing":2,"queued":3}),
+            )])),
+            ..Default::default()
+        };
         let mut board = state.board(&frame());
         assert_eq!(board.spaces[0].queued, 3);
         assert_eq!(

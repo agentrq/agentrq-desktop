@@ -189,7 +189,7 @@ fn pinned_pro_screens() -> client::api::Result<()> {
                     assert!(p.data["team"]["version"].is_number());
                 }
                 if key == "possible-projects" {
-                    assert!(p.data.get(&format!("parents-{project}")).is_some());
+                    assert!(p.data.get(format!("parents-{project}")).is_some());
                 }
                 if key == "incoming" {
                     assert_eq!(p.member(), role == "member");

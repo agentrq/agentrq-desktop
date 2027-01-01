@@ -930,7 +930,7 @@ impl Page {
         }
         if crate::router::resolve(&self.path).main == "AV009"
             && let Error::Http(status, body) = &error
-            && let Some(title) = super::invitation_accept::refusal(*status as u16, body)
+            && let Some(title) = super::invitation_accept::refusal(*status, body)
         {
             self.data["refusal"] = json!({"title":title,"status":*status,"message":explain(error)});
             return;
