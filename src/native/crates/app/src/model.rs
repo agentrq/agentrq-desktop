@@ -278,6 +278,7 @@ type Member<'a> = (&'a Space, Option<&'a Task>, Tone);
 #[derive(Default)]
 pub struct Board {
     pub pages: std::collections::HashMap<String, Option<usize>>,
+    pub archived: std::collections::HashSet<String>,
     pub has_archived: bool,
     pub spaces: Vec<Space>,
     pub tasks: Vec<Task>,
@@ -363,6 +364,7 @@ impl Board {
             spaces,
             tasks,
             pages: Default::default(),
+            archived: Default::default(),
             has_archived: true,
         }
     }

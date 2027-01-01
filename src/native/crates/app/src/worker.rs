@@ -656,6 +656,13 @@ impl Stream {
             pages: f.state.pages.iter().map(|(k, v)| (k.clone(), *v)).collect(),
             spaces,
             tasks,
+            archived: f
+                .state
+                .workspaces
+                .iter()
+                .filter(|(_, w)| w.archived_at.is_some())
+                .map(|(id, _)| id.clone())
+                .collect(),
             has_archived: f.state.has_archived,
         }
     }

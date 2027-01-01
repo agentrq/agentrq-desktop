@@ -180,9 +180,9 @@ impl Decision {
 }
 impl Activity {
     pub fn view(&self, v: &View) -> Div {
-        self.view_with_preview(v, None)
+        self.view_with_preview(v, None, false)
     }
-    pub fn view_with_preview(&self, v: &View, excerpt: Option<&str>) -> Div {
+    pub fn view_with_preview(&self, v: &View, excerpt: Option<&str>, readonly: bool) -> Div {
         let p = v.palette;
         let mut d = div()
             .flex()
@@ -236,6 +236,9 @@ impl Activity {
                 (id, state, decisions(true, true))
             }
         };
+        if readonly && *state == State::Waiting {
+            return d;
+        }
         let mut row = div().flex().gap(px(8.)).justify_end();
         match state {
             State::Waiting => {

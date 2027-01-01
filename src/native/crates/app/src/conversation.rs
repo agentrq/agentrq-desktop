@@ -20,6 +20,13 @@ pub(crate) struct ReplyState {
 
 impl Board {
     pub(crate) fn replies(&self, key: &Key, handoff: bool) -> ReplyState {
+        if self.archived.contains(&key.space) {
+            return ReplyState {
+                offline: false,
+                can_send: false,
+                read_only: true,
+            };
+        }
         let task = self.task(key);
         let status = task.map_or("", |t| t.status.as_str());
         let agent = !handoff && !task.is_some_and(|t| t.human);
@@ -73,6 +80,14 @@ fn offline_replies_respect_assignment_and_handoff() {
     b.tasks[0].status = "ongoing".into();
     assert_eq!(b.replies(&k, false), allowed);
     assert!(Board::default().replies(&k, false).read_only);
+    b.archived.insert(k.space.clone());
+    for human in [true, false] {
+        b.tasks[0].human = human;
+        for handoff in [true, false] {
+            let state = b.replies(&k, handoff);
+            assert!(state.read_only && !state.can_send);
+        }
+    }
 }
 
 #[derive(Default)]

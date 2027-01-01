@@ -273,7 +273,9 @@ impl Desktop {
                     )
                 });
         }
-        let asking = self.connection.team_id.is_empty()
+        let archived = self.board.archived.contains(&key.space);
+        let asking = !archived
+            && self.connection.team_id.is_empty()
             && !self.connection.resuming.contains(&key.id)
             && waiting_for_terminal(&self.board, &key, thread);
         self.watch_terminal(&key.space, true, asking, false, cx);
@@ -520,7 +522,7 @@ impl Desktop {
                     .role(Role::Heading)
                     .aria_level(1)
                     .aria_label(title.clone())
-                    .when(self.team().is_empty(), |d| {
+                    .when(!archived && self.team().is_empty(), |d| {
                         d.role(Role::Button)
                             .aria_label(format!("Rename task, {title}"))
                             .tooltip(move |_, cx| {
@@ -622,7 +624,7 @@ impl Desktop {
             .child(
                 bar(p)
                     .id("status")
-                    .when(self.team().is_empty(), |d| {
+                    .when(!archived && self.team().is_empty(), |d| {
                         d.cursor_pointer()
                             .role(Role::Button)
                             .aria_label("Change Task Status")
@@ -661,6 +663,10 @@ impl Desktop {
             width < 640. || (width >= 1024. && router::resolve(&self.path).chat.is_some());
         let composer = if self.trajectory {
             div()
+        } else if archived {
+            text("Archived Workspace • Read Only", 11., 16.5, p.quiet)
+                .text_center()
+                .p(px(16.))
         } else if self.team().is_empty() {
             self.composer(field, p, compact_composer, split, cx)
         } else {
@@ -688,7 +694,11 @@ impl Desktop {
         let map = self
             .minimap(&key, pos, small, p, w, cx)
             .map(|d| d.mr(px(inset)));
-        let blockers = self.task_blockers(&key, p, cx);
+        let blockers = if archived {
+            None
+        } else {
+            self.task_blockers(&key, p, cx)
+        };
         let links = self.links_panel(&key, p, wide, pos.shown, w, cx);
         let (inline, overlay) = if wide { (None, links) } else { (links, None) };
         let plan = self.plan_panel(&key, p, w, cx).map(|d| {
@@ -860,6 +870,8 @@ impl Desktop {
             .try_global::<AccountClock>()
             .copied()
             .unwrap_or_else(|| AccountClock::new("browser"));
+        let readonly =
+            !self.connection.team_id.is_empty() || self.board.archived.contains(&key.space);
         let replies = self.board.replies(key, false);
         let thread = self.threads.get_mut(key).unwrap();
         if thread.chat.hidden.contains(&i) {
@@ -1334,7 +1346,7 @@ impl Desktop {
                         })
                         .child(icon(ui::icons::COPY,12.,p.quiet)),
                     )
-                    .when(self.connection.team_id.is_empty(), |d| {
+                    .when(!readonly, |d| {
                         d.child(
                             button(
                                 format!("quote-{i}"),
@@ -1474,10 +1486,11 @@ impl Desktop {
             view.palette = p;
             view.conversation = true;
             block = if let Some(activity) = &m.activity {
-                block.child(
-                    activity
-                        .view_with_preview(view, if expanded { None } else { excerpt.as_deref() }),
-                )
+                block.child(activity.view_with_preview(
+                    view,
+                    if expanded { None } else { excerpt.as_deref() },
+                    readonly,
+                ))
             } else if let Some(card) = &m.card {
                 view.media = media_names(m);
                 block.child(
@@ -1518,7 +1531,7 @@ impl Desktop {
         if !raw && let Some(outcome) = crate::questions::outcome(&m.metadata) {
             block = block.child(text(outcome, 11., 16.5, p.quiet));
         }
-        if !raw && m.metadata["status"] == "pending" && self.connection.team_id.is_empty() {
+        if !raw && m.metadata["status"] == "pending" && !readonly {
             if crate::questions::expired(m) {
                 let k = key.clone();
                 let req = m.request.clone();
@@ -2285,6 +2298,9 @@ impl Desktop {
     }
     /// Send the next queued message, whether or not the agent can take it now.
     pub(super) fn send_head(&mut self, key: &Key) {
+        if self.board.archived.contains(&key.space) {
+            return;
+        }
         if let Some((text, files, id)) = self.threads.get_mut(key).and_then(|t| t.chat.queue.next())
         {
             self.dispatch(Command::Queued(key.clone(), text, files, id));
@@ -2579,7 +2595,7 @@ impl Desktop {
         let Some(m) = thread.messages.iter_mut().find(|m| m.id == id) else {
             return;
         };
-        if !self.connection.team_id.is_empty()
+        if (!self.connection.team_id.is_empty() || self.board.archived.contains(&key.space))
             && matches!(action, Action::Decide { .. } | Action::Card(_))
         {
             return;

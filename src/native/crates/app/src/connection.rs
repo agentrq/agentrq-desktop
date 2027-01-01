@@ -546,6 +546,12 @@ impl Desktop {
                                 self.announcements = updates;
                             }
                         }
+                        // A changed permission is a new decision, even if its message id survives.
+                        for (old, new) in t.messages[start..].iter().zip(&changes) {
+                            if old.id != new.id || old.metadata != new.metadata {
+                                t.chat.reviewed.remove(&old.id);
+                            }
+                        }
                         t.messages.truncate(start);
                         t.messages.extend(changes);
                         let old = std::mem::take(&mut t.chat.badges);
