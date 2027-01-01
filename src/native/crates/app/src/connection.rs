@@ -298,6 +298,7 @@ impl Desktop {
                 self.scrolls.clear();
                 self.lists.clear();
                 self.list_rows.clear();
+                self.workspace_writes.clear();
                 self.history = History::default();
                 self.path = "/tasks/active".into();
                 self.client = client::Client::default();

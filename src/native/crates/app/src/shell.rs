@@ -100,6 +100,8 @@ pub struct Desktop {
     scrolls: HashMap<String, ScrollHandle>,
     lists: HashMap<String, gpui::ListState>,
     list_rows: HashMap<String, Vec<String>>,
+    /// Fork and merge requests not yet answered, with the name to tell of.
+    workspace_writes: HashMap<u64, String>,
     sections: ui::virtual_list::Sections,
     dark: bool,
     theme_mode: preferences::ThemeMode,
@@ -431,6 +433,7 @@ impl Desktop {
             scrolls: HashMap::new(),
             lists: HashMap::new(),
             list_rows: HashMap::new(),
+            workspace_writes: HashMap::new(),
             sections: Default::default(),
             dark,
             theme_mode: Default::default(),

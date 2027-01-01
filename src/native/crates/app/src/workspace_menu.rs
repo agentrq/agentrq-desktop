@@ -107,6 +107,8 @@ impl Item {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) id: String,
+    /// The last request this menu made.
+    serial: u64,
     name: String,
     parent: String,
     parent_name: String,
@@ -220,7 +222,18 @@ fn reason(error: Error) -> String {
 
 impl Desktop {
     fn request_workspace(&mut self, request: Request) {
+        // Not the page's `request`, which every route change moves on.
         self.request += 1;
+        self.workspace_menu.serial = self.request;
+        // A write's result is told wherever the person has gone since.
+        let subject = match request {
+            Request::Fork(_) => Some(&self.workspace_menu.name),
+            Request::Merge(_) => Some(&self.workspace_menu.parent_name),
+            _ => None,
+        };
+        if let Some(subject) = subject {
+            self.workspace_writes.insert(self.request, subject.clone());
+        }
         self.dispatch(Command::Workspace(
             self.request,
             self.workspace_menu.id.clone(),
@@ -350,39 +363,43 @@ impl Desktop {
     }
 
     pub(super) fn workspace_reply(&mut self, serial: u64, reply: Result<Reply>) {
-        if serial != self.request {
+        let write = self.workspace_writes.remove(&serial);
+        // Whether the menu that asked is still the one open.
+        let shown = serial == self.workspace_menu.serial;
+        if !shown && write.is_none() {
             return;
         }
         let m = &mut self.workspace_menu;
-        m.busy = false;
-        m.loading = false;
+        if shown {
+            m.busy = false;
+            m.loading = false;
+        }
+        let subject = write.unwrap_or_default();
         match reply {
             Ok(Reply::Session(id)) => m.session = id,
             Ok(Reply::Count(n)) => m.count = n,
             Ok(Reply::Forked(id)) => {
-                let msg = format!("Forked {}", m.name);
-                if self.popup == Some(Popup::Fork) {
+                if shown && self.popup == Some(Popup::Fork) {
                     self.popup = None;
                     if let Some(id) = id {
                         self.visit(format!("/workspaces/{id}"))
                     }
                 }
-                self.toast = Some(msg);
+                self.toast = Some(format!("Forked {subject}"));
             }
             Ok(Reply::Merged(id, n)) => {
                 let msg = format!(
-                    "Merged into {}: {n} {} moved back",
-                    m.parent_name,
+                    "Merged into {subject}: {n} {} moved back",
                     if n == 1 { "task" } else { "tasks" }
                 );
-                if self.popup == Some(Popup::Merge) {
+                if shown && self.popup == Some(Popup::Merge) {
                     let id = id.unwrap_or_else(|| m.parent.clone());
                     self.visit(format!("/workspaces/{id}"));
                 }
                 self.toast = Some(msg);
             }
             Err(e) => {
-                if self.popup == Some(Popup::Merge) {
+                if shown && self.popup == Some(Popup::Merge) {
                     self.popup = None;
                 }
                 self.toast = Some(reason(e));
@@ -870,7 +887,7 @@ mod tests {
         let app = cx.new(|_| Desktop::new("/".into(), true, false));
         app.update(cx, |d, cx| {
             d.open_workspace_menu("w1", Point::default(), false);
-            let serial = d.request;
+            let serial = d.workspace_menu.serial;
             d.open_workspace_menu("w2", Point::default(), true);
             d.workspace_reply(serial, Ok(Reply::Session(Some("wrong".into()))));
             assert!(d.workspace_menu.session.is_none());
@@ -879,7 +896,10 @@ mod tests {
             d.choose_workspace(Action::Start, cx);
             assert_eq!(d.path, "/workspaces/w2");
             d.open_workspace_menu("w1", Point::default(), true);
-            d.workspace_reply(d.request, Ok(Reply::Session(Some("right".into()))));
+            d.workspace_reply(
+                d.workspace_menu.serial,
+                Ok(Reply::Session(Some("right".into()))),
+            );
             d.choose_workspace(Action::Terminal, cx);
             assert_eq!(d.path, "/sessions/right");
             d.open_workspace_menu("w2", Point::default(), true);
@@ -898,13 +918,16 @@ mod tests {
             let field = d.workspace_menu.field.clone().unwrap();
             assert_eq!(field.read(cx).value(), "observatory-fork001");
             d.confirm_workspace(cx);
-            let serial = d.request;
+            let serial = d.workspace_menu.serial;
             d.confirm_workspace(cx);
-            assert_eq!(serial, d.request);
+            assert_eq!(serial, d.workspace_menu.serial);
             d.workspace_reply(serial, Err(Error::Timeout));
             assert!(d.popup == Some(Popup::Fork));
             d.confirm_workspace(cx);
-            d.workspace_reply(d.request, Ok(Reply::Forked(Some("w3".into()))));
+            d.workspace_reply(
+                d.workspace_menu.serial,
+                Ok(Reply::Forked(Some("w3".into()))),
+            );
             assert_eq!(d.path, "/workspaces/w3");
             assert_eq!(d.toast.as_deref(), Some("Forked Observatory"));
             d.board.spaces[3].directory = "/work".into();
@@ -912,12 +935,12 @@ mod tests {
                 d.open_workspace_menu("w3", Point::default(), true);
                 d.choose_workspace(Action::Merge, cx);
                 assert!(!d.workspace_menu.delete);
-                d.workspace_reply(d.request, Ok(Reply::Count(Some(3))));
+                d.workspace_reply(d.workspace_menu.serial, Ok(Reply::Count(Some(3))));
                 d.workspace_menu.delete = true;
                 d.confirm_workspace(cx);
                 if refused {
                     d.workspace_reply(
-                        d.request,
+                        d.workspace_menu.serial,
                         Err(Error::Http(
                             409,
                             json!({"error":{"message":"Still running"}}),
@@ -926,7 +949,7 @@ mod tests {
                     assert_eq!(d.toast.as_deref(), Some("Still running"));
                     assert_eq!(d.path, "/workspaces/w3");
                 } else {
-                    d.workspace_reply(d.request, Ok(Reply::Merged(None, 1)));
+                    d.workspace_reply(d.workspace_menu.serial, Ok(Reply::Merged(None, 1)));
                     assert_eq!(d.path, "/workspaces/w0");
                     assert_eq!(
                         d.toast.as_deref(),
@@ -935,6 +958,33 @@ mod tests {
                 }
                 assert!(d.popup.is_none());
             }
+
+            // Told even after another page and another menu, which stays.
+            for refused in [true, false] {
+                d.open_workspace_menu("w3", Point::default(), true);
+                d.choose_workspace(Action::Merge, cx);
+                d.workspace_reply(d.workspace_menu.serial, Ok(Reply::Count(Some(1))));
+                d.confirm_workspace(cx);
+                let serial = d.workspace_menu.serial;
+                d.popup = None;
+                d.visit("/tasks/active".into());
+                d.open_workspace_menu("w0", Point::default(), true);
+                d.choose_workspace(Action::Fork, cx);
+                d.toast = None;
+                let reply = if refused {
+                    Err(Error::Timeout)
+                } else {
+                    Ok(Reply::Merged(None, 2))
+                };
+                d.workspace_reply(serial, reply);
+                assert!(d.toast.is_some());
+                assert!(d.popup == Some(Popup::Fork));
+                assert_eq!(d.path, "/tasks/active");
+            }
+            assert_eq!(
+                d.toast.as_deref(),
+                Some("Merged into Observatory: 2 tasks moved back")
+            );
         });
     }
 }
