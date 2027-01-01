@@ -2886,6 +2886,23 @@ fn status_steps_never_overlap_and_show_the_newest(cx: &mut gpui::TestAppContext)
         let last = bounds(cx, format!("step-{}", count - 1)).unwrap();
         assert!(last.left() >= strip.left(), "{count} {width}");
         assert!(last.right() <= strip.right() + px(1.), "{count} {width}");
+        if count < 40 {
+            continue;
+        }
+        // Scrolled back, the row stays there when the page is drawn again.
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: strip.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(300.), px(0.))),
+            ..Default::default()
+        });
+        for _ in 0..3 {
+            cx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx)
+            });
+        }
+        let moved = bounds(cx, format!("step-{}", count - 1)).unwrap();
+        assert_eq!(moved.left() - last.left(), px(300.));
     }
 }
 
