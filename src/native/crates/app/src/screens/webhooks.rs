@@ -235,7 +235,42 @@ fn hook_list(p: &Page, ws: &str, hooks: &[Value], parent: &str, cx: &Ctx<Page>) 
         );
     }
     if hooks.is_empty() {
-        return b.child(frame(p).items_center().text_center().py(px(48.)).bg(rgb(p.p.hover)).child(icon(ICON,32.,p.p.muted)).child(line("No webhooks yet",14.,20.,p.p.ink).font_weight(Weight::BOLD)).child(line("A webhook sends an HTTP POST to your URL each time something happens here: a task is created or completed, a message arrives, a Pano doc changes. Use it to post to chat, start a build or keep another system in step.",12.,19.,p.p.quiet).max_w(px(448.))).when(parent.is_empty(),|d|d.child(add("empty-add"))));
+        let explanation = concat!(
+            "A webhook sends an HTTP POST to your URL each time something happens here: ",
+            "a task is created or completed, a message arrives, a Pano doc changes. ",
+            "Use it to post to chat, start a build or keep another system in step."
+        );
+        return b.child(
+            frame(p)
+                .border_2()
+                .border_dashed()
+                .gap_0()
+                .items_center()
+                .text_center()
+                .px(px(if p.tight { 24. } else { 40. }))
+                .py(px(48.))
+                .bg(rgba(if p.dark { 0x18181b4d } else { 0xf9fafb4d }))
+                .child(
+                    row()
+                        .size(px(48.))
+                        .rounded_full()
+                        .justify_center()
+                        .border_1()
+                        .border_color(rgb(if p.dark { 0x3f3f46 } else { 0xf3f4f6 }))
+                        .bg(rgb(if p.dark { 0x27272a } else { 0xffffff }))
+                        .shadow_sm()
+                        .mb(px(16.))
+                        .child(icon(ICON, 24., p.p.muted)),
+                )
+                .child(tracked("NO WEBHOOKS YET", 10., 1., p.p.quiet, Weight::BOLD))
+                .child(
+                    line(explanation, 11., 17.875, p.p.quiet)
+                        .mt(px(8.))
+                        .font_weight(Weight::MEDIUM)
+                        .max_w(px(448.)),
+                )
+                .when(parent.is_empty(), |d| d.child(add("empty-add").mt(px(20.)))),
+        );
     }
     let mut rows = col().gap(px(12.));
     for (i, h) in hooks.iter().enumerate() {
@@ -443,6 +478,8 @@ fn deliveries(p: &mut Page, ro: bool, cx: &mut Ctx<Page>) -> View {
         };
         b = b.child(
             frame(p)
+                .border_dashed()
+                .border_color(rgb(p.p.line))
                 .text_center()
                 .py(px(32.))
                 .child(line(msg, 12., 16., p.p.quiet)),
@@ -585,7 +622,7 @@ fn compact(
     })
     .when(id == "webhook-test", |d| {
         d.gap(px(8.)).child(icon(
-            r#"<path stroke-width="2" d="M12 3L3 20l9-3 9 3-9-17zm0 14v-5"/>"#,
+            r#"<path stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>"#,
             14.,
             p.p.ink,
         ))
@@ -678,7 +715,9 @@ fn secret_card(p: &Page, h: &Value, ro: bool, cx: &Ctx<Page>) -> View {
                 .child(compact(p, "hide", "Hide", false, cx, |p, _| hide(p)))
         }
     }
-    let mut help = "Check each delivery's webhook-signature with it.".to_string();
+    let before = "Check each delivery's ";
+    let header = "webhook-signature";
+    let mut help = " with it.".to_owned();
     if chrono::DateTime::parse_from_rfc3339(s(&h["previousSecretExpiresAt"]))
         .is_ok_and(|dt| dt > chrono::Utc::now())
     {
@@ -690,7 +729,21 @@ fn secret_card(p: &Page, h: &Value, ro: bool, cx: &Ctx<Page>) -> View {
     if ro {
         help += " Reveal it on the parent workspace's settings."
     }
-    card.child(field).child(line(help, 11., 17., p.p.quiet))
+    let run = |value: &str, family| gpui::TextRun {
+        len: value.len(),
+        font: gpui::font(family),
+        color: rgb(p.p.quiet).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let words = gpui::StyledText::new(format!("{before}{header}{help}")).with_runs(vec![
+        run(before, ui::fonts::SANS),
+        run(header, MONO),
+        run(&help, ui::fonts::SANS),
+    ]);
+    card.child(field)
+        .child(div().text_size(px(11.)).line_height(px(17.)).child(words))
 }
 fn details(p: &mut Page, h: &Value, ro: bool, cx: &mut Ctx<Page>) -> View {
     let enabled = h["enabled"] == true;
@@ -1349,7 +1402,7 @@ fn field(
                     line("Optional", 11., 16., p.p.muted).ml_auto()
                 }),
         )
-        .child(editor)
+        .child(div().when(url, |d| d.font_family(MONO)).child(editor))
         .child(line(help, 11., 16.5, p.p.quiet))
         .when_some(error, |d, e| {
             d.child(line(e.to_owned(), 12., 16., 0xe7000b))
