@@ -1370,6 +1370,17 @@ impl Desktop {
             px(0.)
         }
     }
+    fn choose_task_status(&mut self, key: &Key, status: &str) {
+        self.dismiss();
+        if self.demo {
+            if let Some(task) = self.board.tasks.iter_mut().find(|task| task.key == *key) {
+                task.status = status.into();
+                self.families.invalidate();
+            }
+        } else {
+            self.dispatch(Command::Status(key.clone(), status.into()));
+        }
+    }
     fn overlay(
         &self,
         popup: Popup,
@@ -1635,21 +1646,20 @@ impl Desktop {
                     });
                 if let Some(key) = task_key {
                     for (i, (status, tone)) in choices.into_iter().enumerate() {
-                        let key = key.clone();
+                        let pointer = key.clone();
+                        let keyboard = key.clone();
                         panel = panel.child(
                             button(status, status, p, cx, move |t, _, _| {
-                                t.dismiss();
-                                if t.demo {
-                                    if let Some(task) =
-                                        t.board.tasks.iter_mut().find(|task| task.key == key)
-                                    {
-                                        task.status = status.to_owned();
-                                        t.families.invalidate();
-                                    }
-                                } else {
-                                    t.dispatch(Command::Status(key.clone(), status.into()));
-                                }
+                                t.choose_task_status(&pointer, status)
                             })
+                            .on_key_down(cx.listener(move |t, e: &KeyDownEvent, w, cx| {
+                                if matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                                    w.prevent_default();
+                                    cx.stop_propagation();
+                                    t.choose_task_status(&keyboard, status);
+                                    cx.notify();
+                                }
+                            }))
                             .role(Role::MenuItem)
                             .track_focus(&handles.read(cx)[i])
                             .tab_stop(i == selected)

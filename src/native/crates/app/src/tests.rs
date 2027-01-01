@@ -1693,13 +1693,16 @@ fn status_menu_anchors_to_the_trigger_and_applies_the_choice(cx: &mut TestAppCon
 fn status_menu_keyboard_starts_at_current_and_wraps(cx: &mut TestAppContext) {
     let (app, cx) = cx.add_window_view(|_, _| Desktop::new(ROUTE.into(), true, false));
     cx.simulate_resize(size(px(1280.), px(860.)));
+    cx.simulate_accessibility_activation();
+    tree(cx);
     click_task_button(cx, "Change Task Status");
     click_task_button(cx, "rejected");
+    let mut current = "rejected";
     for (keys, expected) in [
         ("down enter", "notstarted"),
         ("up enter", "rejected"),
         ("home enter", "notstarted"),
-        ("end enter", "rejected"),
+        ("end space", "rejected"),
         ("tab", "rejected"),
     ] {
         click_task_button(cx, "Change Task Status");
@@ -1707,7 +1710,15 @@ fn status_menu_keyboard_starts_at_current_and_wraps(cx: &mut TestAppContext) {
             w.simulate_next_frame(cx);
             w.draw(cx).clear(cx);
         });
-        cx.simulate_keystrokes(keys);
+        assert_eq!(focused_label(cx), current, "opened before {keys}");
+        if let Some((arrow, accept)) = keys.split_once(' ') {
+            cx.simulate_keystrokes(arrow);
+            assert_eq!(focused_label(cx), expected, "{arrow}");
+            cx.simulate_keystrokes(accept);
+        } else {
+            cx.simulate_keystrokes(keys);
+        }
+        current = expected;
         cx.update(|_, cx| {
             let t = app.read(cx);
             assert!(t.popup.is_none(), "{keys}");
