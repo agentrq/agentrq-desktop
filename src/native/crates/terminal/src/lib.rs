@@ -139,7 +139,7 @@ type Pos = (usize, usize);
 fn selected(s: &Snapshot, (a, b): (Pos, Pos)) -> String {
     let ((r, c), (y, x)) = (a.min(b), a.max(b));
     let mut text = String::new();
-    for (i, line) in s.cells.iter().enumerate().take(y + 1).skip(r) {
+    for (i, line) in s.cells.iter().enumerate().take(y.saturating_add(1)).skip(r) {
         let start = text.len();
         for (j, cell) in line.iter().enumerate() {
             if (i, j) < (r, c) || (i, j) > (y, x) {
@@ -159,6 +159,14 @@ fn selected(s: &Snapshot, (a, b): (Pos, Pos)) -> String {
         }
     }
     text
+}
+
+#[gpui::test]
+fn login_prompt_includes_the_whole_screen(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Terminal::offline(false, true, cx));
+    view.read_with(cx, |term, _| {
+        assert_eq!(term.login_prompt().trim_end(), "✓ Observatory\n$")
+    });
 }
 
 fn thumb(height: f32, rows: usize, history: usize, offset: usize) -> (f32, f32) {
