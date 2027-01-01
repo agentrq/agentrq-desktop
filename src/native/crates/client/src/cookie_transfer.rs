@@ -12,7 +12,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use agentrq_desktop_core::auth::{cookie_domain_matches, find_auth_cookie, Cookie, AUTH_COOKIE};
+use agentrq_desktop_core::auth::{AUTH_COOKIE, Cookie, cookie_domain_matches, find_auth_cookie};
 use cookie_store::RawCookie;
 use url::Url;
 
@@ -177,7 +177,7 @@ pub async fn clear(webview: Arc<dyn CookieWebview>, deadline: Duration) -> bool 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::vault::{random_key, Vault};
+    use crate::vault::{Vault, random_key};
     use std::sync::Mutex;
 
     /// A webview's store as libsoup, WKWebView and WebView2 keep one: by the
@@ -334,7 +334,9 @@ pub(crate) mod tests {
         let jar = jar(&dir);
         let (signed_in, taken) = take_session(
             vec![
-                cookie("at=a1; Domain=127.0.0.1; Path=/; HttpOnly; SameSite=Lax; Expires=Wed, 21 Oct 2037 07:28:00 GMT"),
+                cookie(
+                    "at=a1; Domain=127.0.0.1; Path=/; HttpOnly; SameSite=Lax; Expires=Wed, 21 Oct 2037 07:28:00 GMT",
+                ),
                 cookie("rt=r1; Domain=127.0.0.1; Path=/api/v1/auth/refresh; HttpOnly; Max-Age=600"),
                 cookie("_ga=x; Domain=github.com; Path=/"),
                 cookie("nodomain=x; Path=/"),

@@ -88,19 +88,15 @@ impl Desktop {
             page = page.child(text("Loading the note…", 11., 16., p.quiet))
         }
         let handle = self.scrolls.entry(key.clone()).or_default();
-        column()
-            .h_full()
-            .flex_1()
-            .min_w_0()
-            .child(
-                column()
-                    .id(key)
-                    .flex_1()
-                    .min_h_0()
-                    .track_scroll(handle)
-                    .overflow_y_scroll()
-                    .child(page),
-            )
+        column().h_full().flex_1().min_w_0().child(
+            column()
+                .id(key)
+                .flex_1()
+                .min_h_0()
+                .track_scroll(handle)
+                .overflow_y_scroll()
+                .child(page),
+        )
     }
 }
 

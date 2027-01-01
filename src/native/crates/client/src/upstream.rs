@@ -18,7 +18,7 @@
 use std::time::Duration;
 
 use agentrq_desktop_core::protocol::{
-    HeaderList, ProxyError, MAX_PROXIED_BODY_BYTES, PROXY_IDLE_TIMEOUT_MS,
+    HeaderList, MAX_PROXIED_BODY_BYTES, PROXY_IDLE_TIMEOUT_MS, ProxyError,
 };
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -146,7 +146,7 @@ async fn read_body(response: reqwest::Response, limits: BodyLimits) -> Result<Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_server::{closed_port, reply, send as step, silent_port, Step, TestServer};
+    use crate::test_server::{Step, TestServer, closed_port, reply, send as step, silent_port};
 
     /// How long a server stays silent: a deadline must cut in before it ends,
     /// however slow the runner is.

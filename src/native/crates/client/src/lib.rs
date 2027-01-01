@@ -31,8 +31,8 @@
 //! }
 //! # Ok(()) }
 //! ```
-pub use url::form_urlencoded;
 pub use agentrq_desktop_core::{auth, profiles, sse};
+pub use url::form_urlencoded;
 
 /// A workspace visible to the signed-in profile.
 #[derive(Debug, PartialEq)]

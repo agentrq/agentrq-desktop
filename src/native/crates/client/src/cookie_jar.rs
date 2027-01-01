@@ -24,7 +24,7 @@ use cookie_store::{CookieStore, RawCookie};
 use reqwest::header::HeaderValue;
 use url::Url;
 
-use crate::vault::{write_private, Vault};
+use crate::vault::{Vault, write_private};
 
 pub struct ProfileJar {
     store: Mutex<CookieStore>,

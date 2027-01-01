@@ -50,7 +50,10 @@ fn every_source_is_mapped_or_explicitly_excluded() {
     }
     for row in include_str!("../exclusions.tsv").lines() {
         let (reason, source) = row.split_once('\t').unwrap();
-        assert!(matches!(reason, "web-admin" | "unreferenced" | "extensions"));
+        assert!(matches!(
+            reason,
+            "web-admin" | "unreferenced" | "extensions"
+        ));
         assert!(
             expected.insert(source),
             "duplicate exclusion or mapped component {source}"

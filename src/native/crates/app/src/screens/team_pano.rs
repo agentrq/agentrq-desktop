@@ -139,24 +139,20 @@ impl Desktop {
             }));
         }
         let handle = self.scrolls.entry(route.clone()).or_default();
-        column()
-            .flex_1()
-            .h_full()
-            .min_w_0()
-            .child(
-                column()
-                    .id(route)
-                    .py(px(8.))
-                    .track_scroll(handle)
-                    .overflow_y_scroll()
-                    .size_full()
-                    .child(heading(
-                        size,
-                        "Docs your teammates shared with the team, to read.",
-                        p,
-                    ))
-                    .child(body),
-            )
+        column().flex_1().h_full().min_w_0().child(
+            column()
+                .id(route)
+                .py(px(8.))
+                .track_scroll(handle)
+                .overflow_y_scroll()
+                .size_full()
+                .child(heading(
+                    size,
+                    "Docs your teammates shared with the team, to read.",
+                    p,
+                ))
+                .child(body),
+        )
     }
 }
 #[test]
