@@ -2006,12 +2006,12 @@ impl Render for Desktop {
                 Some(self.server_form(p, cx))
             } else {
                 inline_error = true;
-                Some(self.sign_in(p, !compact, cx))
+                Some(self.sign_in(p, !compact, w, cx))
             }
         } else if self.demo && route.main == "V002" {
             Some(self.server_form(p, cx))
         } else if self.demo && route.main == "V016" {
-            Some(self.sign_in(p, !compact, cx))
+            Some(self.sign_in(p, !compact, w, cx))
         } else if public && let Outlet::Account(draw) = screens::renderer(route.main) {
             Some(div().size_full().child(screens::account::mount(
                 draw,

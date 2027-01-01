@@ -193,7 +193,13 @@ fn changing_region_requires_a_choice_and_an_unlocked_server(cx: &mut gpui::TestA
 }
 
 impl Desktop {
-    pub(crate) fn sign_in(&mut self, p: Palette, wide: bool, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn sign_in(
+        &mut self,
+        p: Palette,
+        wide: bool,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let secret = self
             .connection
             .secret
@@ -237,8 +243,7 @@ impl Desktop {
             } else {
                 0xf3f4f6
             }))
-            .track_focus(&focus)
-            .in_focus(move |s| {
+            .when(focus.is_focused(w), |s| {
                 s.border_color(rgb(p.accent))
                     .shadow(theme::ring(if dark { 0xffffff1a } else { 0x0000000d }, 4.))
             })
