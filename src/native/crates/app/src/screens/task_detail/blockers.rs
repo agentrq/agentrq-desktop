@@ -25,16 +25,90 @@ fn dependency_label(status: &str, meta: &Value) -> String {
     }
 }
 
+use ui::overlay::{Kind, Options, Outcome, Overlay};
+#[derive(Default)]
+struct Picker {
+    rows: Vec<Task>,
+    selected: Vec<String>,
+    shown: Vec<Task>,
+    loading: bool,
+    looking: String,
+}
+fn matches(task: &Task, q: &str) -> bool {
+    q.is_empty()
+        || task.key.id.eq_ignore_ascii_case(q)
+        || q.len() >= 3 && task.key.id.to_lowercase().starts_with(q)
+        || task.title.to_lowercase().contains(q)
+}
+impl Picker {
+    fn draw(&mut self, menu: &Entity<Overlay>, p: Palette, cx: &mut Cx) {
+        let query = menu
+            .read(cx)
+            .search_field()
+            .unwrap()
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        self.shown = self
+            .rows
+            .iter()
+            .filter(|t| !self.selected.contains(&t.key.id) && matches(t, &query))
+            .take(8)
+            .cloned()
+            .collect();
+        let mut labels = vec![];
+        let mut dots = vec![];
+        for task in &self.shown {
+            let name = task.owner.as_str();
+            labels.push(format!("{}  ·  {name}", task.title));
+            let status = match task.status.as_str() {
+                "paused" => "paused",
+                "blocked" => "blocked",
+                "ongoing" => "ongoing",
+                "cron" => "cron",
+                _ => "notstarted",
+            };
+            dots.push((
+                if status == "cron" {
+                    0x22d3ee
+                } else {
+                    task.tone().color(p)
+                },
+                status,
+            ));
+        }
+        let text = if self.loading || !self.looking.is_empty() {
+            "Searching…"
+        } else {
+            "No open task found"
+        };
+        menu.update(cx, |m, cx| {
+            m.grouped_results(labels, text.into(), 0, dots, vec![], cx)
+        });
+    }
+    fn include(&mut self, mut task: Task, board: &Board) {
+        if self.rows.iter().any(|t| t.key.id == task.key.id) {
+            return;
+        }
+        task.owner = board
+            .space(&task.key.space)
+            .map_or_else(|| task.key.space.clone(), |s| s.name.clone());
+        self.rows.push(task);
+    }
+}
 impl Desktop {
-    fn pick_blocker(
+    pub(super) fn pick_blocker(
         &mut self,
-        key: Key,
-        exclude: Vec<String>,
+        key: Option<Key>,
+        mut exclude: Vec<String>,
         p: Palette,
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        use ui::overlay::{Kind, Options, Outcome, Overlay};
+        if let Some(k) = &key {
+            exclude.push(k.id.clone())
+        }
         let menu = cx.new(|cx| {
             Overlay::open(
                 Options {
@@ -42,27 +116,128 @@ impl Desktop {
                     kind: Kind::Palette,
                     actions: vec![],
                     content: None,
-                    description: "Loading tasks…".into(),
+                    description: "Searching…".into(),
                 },
                 p,
                 w,
                 cx,
             )
         });
-        let picker = menu.downgrade();
-        let ids = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
-        let selection = ids.clone();
-        let source = key.clone();
-        cx.subscribe_in(&menu, w, move |t, _, action, _, cx| {
-            t.commands = None;
-            if let Outcome::Chosen(index) = action
-                && let Some(id) = selection.borrow().get(*index)
-            {
-                t.change_blocker(source.clone(), id.clone(), true, cx)
+        let field = menu.read(cx).search_field().unwrap().clone();
+        field.update(cx, |e, cx| {
+            e.placeholder = Some("Search tasks by title or ID");
+            cx.notify()
+        });
+        let state = Rc::new(std::cell::RefCell::new(Picker {
+            selected: exclude,
+            loading: true,
+            ..Default::default()
+        }));
+        let selection = state.clone();
+        cx.subscribe_in(&menu, w, move |t, menu, event, w, cx| {
+            let Outcome::Chosen(index) = event else {
+                t.commands = None;
+                cx.notify();
+                return;
+            };
+            let mut state = selection.borrow_mut();
+            let Some(task) = state.shown.get(*index).cloned() else {
+                return;
+            };
+            let id = task.key.id;
+            if let Some(k) = &key {
+                if t.threads.get(k).is_none_or(|t| t.saving_blockers) {
+                    w.focus(&field.focus_handle(cx), cx);
+                    return;
+                }
+                t.change_blocker(k.clone(), id.clone(), true, cx);
+            } else {
+                t.work.set(&format!("blocker-title-{id}"), task.title);
+                t.work.set(
+                    "blockers",
+                    format!("{} {id}", t.work.get("blockers")).trim().to_owned(),
+                );
             }
-            cx.notify();
+            state.selected.push(id);
+            if state.selected.len() >= 20 + usize::from(key.is_some()) {
+                t.commands = None;
+            } else {
+                field.update(cx, |e, cx| e.set_value("", cx));
+                w.focus(&field.focus_handle(cx), cx);
+                state.looking.clear();
+                state.draw(&menu, p, cx);
+            }
+            cx.notify()
         })
         .detach();
+        let weak = menu.downgrade();
+        let typing = state.clone();
+        cx.subscribe(
+            &menu.read(cx).search_field().unwrap().clone(),
+            move |t, field, event, cx| {
+                if !matches!(event, EditorEvent::Changed) {
+                    return;
+                }
+                let Some(menu) = weak.upgrade() else { return };
+                let id = field.read(cx).value().trim().to_owned();
+                let mut state = typing.borrow_mut();
+                state.looking.clear();
+                if id.len() == 11
+                    && id.bytes().all(|c| c.is_ascii_alphanumeric())
+                    && !state.rows.iter().any(|v| matches(v, &id.to_lowercase()))
+                {
+                    state.looking = id.clone();
+                    let spaces: Vec<_> = t.board.spaces.iter().map(|s| s.id.clone()).collect();
+                    let picker = weak.clone();
+                    let reply = typing.clone();
+                    let query = id.clone();
+                    boards::run(
+                        t.profile.clone(),
+                        cx,
+                        move |api| async move {
+                            let mut jobs = tokio::task::JoinSet::new();
+                            for space in spaces {
+                                let api = api.clone();
+                                let id = query.clone();
+                                jobs.spawn(async move {
+                                    let mut task = r::get_workspaces_id_tasks_task_id(&space, &id)
+                                        .send(&api)
+                                        .await
+                                        .ok()?
+                                        .task?;
+                                    if task.id.as_ref() != Some(&id) {
+                                        return None;
+                                    }
+                                    task.workspace_id.get_or_insert(space);
+                                    Some(task)
+                                });
+                            }
+                            while let Some(Ok(hit)) = jobs.join_next().await {
+                                if let Some(task) = hit {
+                                    return Ok(json!({"open":[task]}));
+                                }
+                            }
+                            Ok(Value::Null)
+                        },
+                        move |t, result, cx| {
+                            let Some(menu) = picker.upgrade() else { return };
+                            let mut state = reply.borrow_mut();
+                            if state.looking != id {
+                                return;
+                            }
+                            state.looking.clear();
+                            for task in task_form::waitable(&[], &result.unwrap_or_default()) {
+                                state.include(task, &t.board)
+                            }
+                            state.draw(&menu, p, cx);
+                        },
+                    );
+                }
+                state.draw(&menu, p, cx);
+            },
+        )
+        .detach();
+        let picker = menu.downgrade();
         self.commands = Some(menu);
         boards::run(
             self.profile.clone(),
@@ -70,33 +245,25 @@ impl Desktop {
             move |api| async move {
                 let mut open = vec![];
                 for status in ["ongoing,blocked", "notstarted,paused", "cron"] {
-                    let tasks = r::get_tasks()
+                    if let Ok(tasks) = r::get_tasks()
                         .query("status", status)
                         .query("limit", 50)
                         .send(&api)
-                        .await?;
-                    open.extend(tasks.tasks.unwrap_or_default());
+                        .await
+                    {
+                        open.extend(tasks.tasks.unwrap_or_default())
+                    }
                 }
                 Ok(json!({"open":open}))
             },
             move |t, result, cx| {
                 let Some(menu) = picker.upgrade() else { return };
-                let data = result.unwrap_or_else(|err| {
-                    t.toast = Some(failure(err));
-                    Value::Null
-                });
-                let mut labels = vec![];
-                for task in task_form::waitable(&t.board.tasks, &data) {
-                    if task.key.id == key.id || exclude.contains(&task.key.id) {
-                        continue;
-                    }
-                    labels.push(format!("{} · {}", task.title, task.key.id));
-                    ids.borrow_mut().push(task.key.id);
+                let mut state = state.borrow_mut();
+                state.loading = false;
+                for task in task_form::waitable(&t.board.tasks, &result.unwrap_or_default()) {
+                    state.include(task, &t.board)
                 }
-                menu.update(cx, |m, cx| {
-                    m.results(vec![], "No open tasks".into(), cx);
-                    m.append(labels, cx)
-                });
+                state.draw(&menu, p, cx)
             },
         );
     }
@@ -216,7 +383,7 @@ impl Desktop {
                 let exclude: Vec<_> = deps.iter().map(|v| string(v, "id").to_owned()).collect();
                 line = line.child(
                     button("wait-task", label, p, cx, move |t, w, cx| {
-                        t.pick_blocker(key.clone(), exclude.clone(), p, w, cx);
+                        t.pick_blocker(Some(key.clone()), exclude.clone(), p, w, cx);
                     })
                     .child(text(label, 11., 16.5, p.quiet)),
                 );
@@ -240,4 +407,22 @@ fn waiting_and_completed_links_are_different() {
     assert!(!editable("paused", &meta));
     meta["cronSchedule"] = json!("0 8 2 1 *");
     assert!(editable("cron", &meta));
+}
+
+#[test]
+fn blocker_match_and_duplicate() {
+    let task = Task {
+        title: "Review the clock".into(),
+        key: Key {
+            id: "abc12".into(),
+            space: "s".into(),
+        },
+        ..Default::default()
+    };
+    assert!(matches(&task, "clock") && matches(&task, "abc") && !matches(&task, "ab"));
+    let mut picker = Picker::default();
+    for _ in 0..2 {
+        picker.include(task.clone(), &Board::default());
+    }
+    assert_eq!(picker.rows.len(), 1);
 }

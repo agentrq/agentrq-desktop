@@ -497,6 +497,7 @@ fn options(
                     })
                 })
                 .clone();
+            panel = panel.child(caps("Execution Strategy", p.quiet));
             for (v, name) in [
                 ("none", "None"),
                 ("picker", "Launch Date/Time"),
@@ -510,6 +511,8 @@ fn options(
                 ("Hourly", "0 * * * *"),
                 ("Bi-hourly", "0 */2 * * *"),
                 ("Twice a day", "0 */12 * * *"),
+                ("Daily", "0 9 * * *"),
+                ("Weekly", "0 9 * * 0"),
                 ("Monthly", "0 9 1 * *"),
             ] {
                 row = row.child(chip(label, false, p, cx, move |t, _, cx| {
@@ -533,38 +536,105 @@ fn options(
             };
         }
         "Wait for" => {
-            let current = t.work.get("blockers");
-            for task in &waitable(&t.board.tasks, data) {
-                let id = task.key.id.clone();
-                let checked = current.split_whitespace().any(|k| k == id);
-                row = row.child(chip(
-                    task.title.chars().take(45).collect::<String>(),
-                    checked,
-                    p,
-                    cx,
-                    move |t, _, _| {
-                        let mut ids = t
-                            .work
-                            .get("blockers")
-                            .split_whitespace()
-                            .filter(|v| *v != id)
-                            .collect::<Vec<_>>();
-                        if !checked {
-                            ids.push(&id)
-                        }
-                        t.work.set("blockers", ids.join(" "))
-                    },
-                ))
+            panel = panel.child(caps("Wait for", p.quiet));
+            let ids = t
+                .work
+                .get("blockers")
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let tasks = waitable(&t.board.tasks, data);
+            for id in &ids {
+                let title = tasks
+                    .iter()
+                    .find(|task| &task.key.id == id)
+                    .map(|task| task.title.clone())
+                    .unwrap_or_else(|| t.work.or(&format!("blocker-title-{id}"), id).to_owned());
+                let omit = id.clone();
+                panel = panel.child(
+                    super::row()
+                        .gap(px(8.))
+                        .child(text(title.clone(), 12., 18., p.ink).flex_1().truncate())
+                        .child(
+                            button(
+                                format!("remove-{id}"),
+                                format!("Do not wait for {title}"),
+                                p,
+                                cx,
+                                move |t, _, _| {
+                                    let next = t
+                                        .work
+                                        .get("blockers")
+                                        .split_whitespace()
+                                        .filter(|k| *k != omit)
+                                        .collect::<Vec<_>>()
+                                        .join(" ");
+                                    t.work.set("blockers", next);
+                                },
+                            )
+                            .child("×"),
+                        ),
+                );
             }
-            panel = panel.child(hint("Wait until these tasks finish.", p))
+            if ids.len() < 20 {
+                row = row.child(
+                    button(
+                        "add-blocker",
+                        "Search tasks by title or ID",
+                        p,
+                        cx,
+                        move |t, w, cx| t.pick_blocker(None, ids.clone(), p, w, cx),
+                    )
+                    .p(px(8.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .child(text(
+                        "Search tasks by title or ID",
+                        12.,
+                        18.,
+                        p.quiet,
+                    )),
+                );
+            }
         }
         "On completion" => {
-            if t.work.get("trigger").starts_with("workflowId:") {
+            panel = panel.child(caps("On completion", p.quiet));
+            let kind = t.work.or(
+                "completion-kind",
+                if list(data, "events").is_empty() {
+                    "workflowId"
+                } else {
+                    "eventId"
+                },
+            );
+            if !list(data, "events").is_empty() && !list(data, "workflows").is_empty() {
+                let mut tabs = actions();
+                for (k, name) in [("eventId", "Event"), ("workflowId", "Workflow")] {
+                    tabs = tabs.child(chip(name, k == kind, p, cx, move |t, _, _| {
+                        t.work.set("completion-kind", k);
+                        t.work.set("trigger", "none")
+                    }));
+                }
+                panel = panel.child(tabs);
+            }
+            if kind == "workflowId" {
                 panel = panel.child(hint("Runs the whole pipeline, not just one event", p));
             }
             row = row.child(choice(t, "trigger", "None", "none", "none", p, cx));
             for (list_key, key) in [("events", "eventId"), ("workflows", "workflowId")] {
+                if key != kind {
+                    continue;
+                }
                 for v in list(data, list_key) {
+                    if key == "workflowId" && string(v, "startEventId").is_empty() {
+                        row = row.child(text(
+                            format!("{} (no start event)", string(v, "name")),
+                            12.,
+                            18.,
+                            p.muted,
+                        ));
+                        continue;
+                    }
                     row = row.child(choice(
                         t,
                         "trigger",
