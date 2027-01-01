@@ -122,6 +122,11 @@ impl Panel {
         if let Guest::Attachment(file) = &self.guest {
             return bar
                 .child(div().flex_1().truncate().child(file.name.clone()))
+                .when_some(file.public_link.clone(), |bar, url| {
+                    bar.child(text_action("Copy link", p).on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()))
+                    }))
+                })
                 .child(
                     text_action(
                         if self.downloading {

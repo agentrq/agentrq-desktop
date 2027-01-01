@@ -29,6 +29,8 @@ mod composer;
 mod dictation;
 #[path = "keyboard.rs"]
 pub(crate) mod keyboard;
+#[path = "notices.rs"]
+mod notices;
 #[path = "preferences.rs"]
 mod preferences;
 #[path = "report_issue.rs"]
@@ -123,6 +125,7 @@ pub struct Desktop {
     folding: HashMap<String, ui::motion::Tween>,
     panel_width: f32,
     last_toast: Option<String>,
+    saved: Option<(std::path::PathBuf, gpui::Task<()>)>,
     focus: Option<FocusHandle>,
     navigation: keyboard::Navigation,
     popup: Option<Popup>,
@@ -512,6 +515,7 @@ impl Desktop {
             folding: HashMap::new(),
             panel_width: 0.,
             last_toast: None,
+            saved: None,
             focus: None,
             navigation: Default::default(),
             popup: None,
@@ -569,6 +573,7 @@ impl Desktop {
         self.report = None;
         self.machines = None;
         self.toast = None;
+        self.saved = None;
     }
     fn back(&mut self, forward: bool) {
         self.remember_mode();
@@ -1354,16 +1359,14 @@ impl Desktop {
             let notice = match pick.await {
                 Ok(Ok(Some(dest))) => {
                     let data = bytes.clone();
+                    let path = dest.clone();
                     let result = cx
                         .background_executor()
                         .spawn(async move { crate::attachment::save(&dest, &data) })
                         .await;
-                    Some(match result {
-                        Ok(()) => "File saved".into(),
-                        Err(e) => e.to_string(),
-                    })
+                    Some(result.map(|_| path).map_err(|e| e.to_string()))
                 }
-                Ok(Err(e)) => Some(e.to_string()),
+                Ok(Err(e)) => Some(Err(e.to_string())),
                 _ => None,
             };
             let _ = this.update(cx, |t, cx| {
@@ -1377,8 +1380,10 @@ impl Desktop {
                 {
                     doc.downloading = false;
                 }
-                if notice.is_some() {
-                    t.toast = notice;
+                match notice {
+                    Some(Ok(path)) => t.show_download(path, cx),
+                    Some(Err(reason)) => t.toast = Some(format!("Download failed. {reason}")),
+                    None => {}
                 }
                 cx.notify()
             });
@@ -1823,6 +1828,9 @@ impl Render for Desktop {
             }
         }
         let mut frame = root.pt(height).child(frame).children(bar).children(menus);
+        if let Some(notice) = cx.try_global::<system::updates::Notice>().cloned() {
+            frame = frame.child(Self::update_banner(notice, height, p, cx));
+        }
         if let Some(popup) = self.popup {
             self.picker(popup, p, w, cx)
         }
@@ -1834,6 +1842,7 @@ impl Render for Desktop {
             preview,
             raw,
             downloading,
+            public_link,
             ..
         }) = &self.preview
         {
@@ -1872,6 +1881,24 @@ impl Render for Desktop {
                     .child(
                         row()
                             .child(div().flex_1().truncate().child(name.clone()))
+                            .when_some(public_link.clone(), |d, url| {
+                                d.child(
+                                    button(
+                                        "copy-attachment",
+                                        "Copy link",
+                                        p,
+                                        cx,
+                                        move |t, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                url.clone(),
+                                            ));
+                                            t.toast = Some("Copied".into());
+                                        },
+                                    )
+                                    .p(px(8.))
+                                    .child("Copy link"),
+                                )
+                            })
                             .child(
                                 button("download-file", label, p, cx, |t, _, cx| {
                                     if let Some(doc) = &mut t.preview
@@ -1912,6 +1939,9 @@ impl Render for Desktop {
             } else {
                 frame.child(layer)
             }
+        }
+        if let Some((path, _)) = &self.saved {
+            frame = frame.child(Self::download_notice(path, height, p, cx));
         }
         let showing = self.toast.is_some();
         let amount = ui::motion::transition(

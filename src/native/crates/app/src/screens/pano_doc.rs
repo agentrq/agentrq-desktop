@@ -644,7 +644,7 @@ impl Desktop {
                 Ok(if download {
                     Err(bytes)
                 } else {
-                    Ok(crate::attachment::open(name.clone(), &mime, bytes))
+                    Ok(crate::attachment::open(name.clone(), &mime, bytes).with_link(file.url))
                 })
             },
             move |t, res, cx| {

@@ -1,0 +1,175 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Desktop notices stay inside the window even when the OS title is hidden.
+use super::*;
+use system::updates::Notice;
+
+const CLOSE: &str = r#"<path stroke-linecap="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/>"#;
+const UPDATE: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>"#;
+
+impl Desktop {
+    pub(super) fn update_banner(
+        notice: Notice,
+        top: gpui::Pixels,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let bar = row()
+            .absolute()
+            .top(top)
+            .left_0()
+            .w_full()
+            .h(px(44.))
+            .px(px(16.))
+            .gap(px(8.))
+            .bg(rgb(0))
+            .text_color(rgb(0xffffff))
+            .font_weight(FontWeight::MEDIUM)
+            .occlude()
+            .shadow(theme::shadow_lg())
+            .child(icon(UPDATE, 14., 0x4ade80));
+        match notice {
+            Notice::Offer(sender) => {
+                let decline = sender.clone();
+                bar.child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .child("A new version of AgentRQ is available."),
+                )
+                .child(
+                    answer("accept-update", "Update now", p, cx, move |_, _, _| {
+                        let _ = sender.try_send(true);
+                    })
+                    .px(px(12.))
+                    .h(px(24.))
+                    .bg(rgb(0xffffff))
+                    .rounded(px(8.))
+                    .child(text("UPDATE NOW", 10., 16., 0).font_weight(FontWeight::BLACK)),
+                )
+                .child(
+                    answer("dismiss-update", "Dismiss", p, cx, move |_, _, _| {
+                        let _ = decline.try_send(false);
+                    })
+                    .p(px(2.))
+                    .child(icon(CLOSE, 14., 0x9ca3af)),
+                )
+            }
+            Notice::Progress { label, percent } => bar
+                .child(div().flex_1().truncate().child(label))
+                .when_some(percent, |d, percent| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .h(px(2.))
+                            .w(gpui::relative(percent as f32 / 100.))
+                            .bg(rgb(0x4ade80)),
+                    )
+                }),
+        }
+    }
+
+    pub(super) fn show_download(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        // Dropping the old task cancels its timer when another download finishes.
+        let timeout = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(10))
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                t.saved = None;
+                cx.notify();
+            });
+        });
+        self.saved = Some((path, timeout));
+        cx.notify();
+    }
+
+    pub(super) fn download_notice(
+        path: &std::path::Path,
+        top: gpui::Pixels,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let label = format!("Downloaded {name}");
+        column()
+            .absolute()
+            .top(top + px(16.))
+            .right(px(16.))
+            .w(px(336.))
+            .max_w(gpui::relative(0.9))
+            .p(px(12.))
+            .gap(px(4.))
+            .rounded(px(8.))
+            .occlude()
+            .bg(rgb(p.stage))
+            .shadow(theme::shadow_lg())
+            .child(
+                row()
+                    .child(
+                        text(label, 12., 16., p.ink)
+                            .flex_1()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(
+                        button("dismiss-download", "Dismiss", p, cx, |t, _, _| {
+                            t.saved = None
+                        })
+                        .p(px(4.))
+                        .child(icon(CLOSE, 14., p.quiet)),
+                    ),
+            )
+            .child(text(path.display().to_string(), 12., 16., p.quiet).truncate())
+            .child(
+                button("show-download", "Show in folder", p, cx, move |t, _, cx| {
+                    if let Some((path, _)) = t.saved.take() {
+                        if path.is_file() {
+                            cx.reveal_path(&path);
+                        } else {
+                            t.toast = Some(format!("{name} has been moved or deleted."));
+                        }
+                    }
+                })
+                .py(px(4.))
+                .child("Show in folder"),
+            )
+    }
+}
+
+#[gpui::test]
+fn update_decision_and_download_timeout(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    cx.simulate_resize(gpui::size(px(1050.), px(720.)));
+    for (x, accept) in [(1025., false), (967., true)] {
+        let (tx, rx) = async_channel::bounded(1);
+        cx.update(|w, cx| {
+            cx.set_global(Notice::Offer(tx));
+            w.draw(cx).clear(cx);
+        });
+        cx.simulate_click(gpui::point(px(x), px(22.)), Default::default());
+        assert_eq!(rx.try_recv(), Ok(accept));
+    }
+    cx.update(|w, cx| {
+        cx.remove_global::<Notice>();
+        app.update(cx, |t, cx| t.show_download("old.txt".into(), cx));
+        w.draw(cx).clear(cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    cx.update(|_, cx| app.update(cx, |t, cx| t.show_download("new.txt".into(), cx)));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    cx.update(|_, cx| assert!(app.read(cx).saved.is_some()));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    cx.update(|_, cx| assert!(app.read(cx).saved.is_none()));
+}

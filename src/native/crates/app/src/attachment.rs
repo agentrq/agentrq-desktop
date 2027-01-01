@@ -39,6 +39,7 @@ pub fn save_name(name: &str) -> String {
     }
 }
 pub struct Document {
+    pub public_link: Option<String>,
     pub name: String,
     pub preview: Preview,
     pub raw: bool,
@@ -50,6 +51,36 @@ pub enum Display {
     Native(Document),
     Panel(guest::Attachment),
 }
+impl Display {
+    /// Keep a public link supplied by the server separate from the private
+    /// route used to fetch bytes. It is only copied from a native button.
+    pub fn with_link(mut self, link: Option<String>) -> Self {
+        let link = link.filter(|s| !s.is_empty());
+        match &mut self {
+            Self::Native(doc) => doc.public_link = link,
+            Self::Panel(file) => file.public_link = link,
+            Self::Unavailable => {}
+        }
+        self
+    }
+}
+#[test]
+fn copy_link_uses_only_the_supplied_public_url() {
+    let link = Some("https://example.invalid/shared".to_owned());
+    let Display::Native(doc) =
+        open("notes.txt".into(), "", b"one".to_vec()).with_link(link.clone())
+    else {
+        panic!()
+    };
+    assert_eq!(doc.public_link, link);
+    let Display::Panel(file) =
+        open("notes.html".into(), "", b"one".to_vec()).with_link(Some(String::new()))
+    else {
+        panic!()
+    };
+    assert!(file.public_link.is_none());
+}
+
 pub fn local(path: &std::path::Path) -> std::io::Result<Display> {
     let mut bytes = vec![];
     let file = std::fs::File::open(path)?;
@@ -118,6 +149,7 @@ pub fn open(name: String, mime: &str, bytes: Vec<u8>) -> Display {
             }
             None => {
                 return Display::Native(Document {
+                    public_link: None,
                     preview: crate::worker::preview(&name, &bytes),
                     name,
                     raw: false,
@@ -176,6 +208,7 @@ pub fn diagram(language: &str, source: &str) -> Display {
 fn diagram_file(name: String, bytes: Vec<u8>) -> Display {
     if bytes.len() > content::preview::LIMIT {
         return Display::Native(Document {
+            public_link: None,
             name,
             preview: Preview::TooLarge,
             raw: false,

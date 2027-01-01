@@ -34,6 +34,7 @@ const MEDIA_CSP: &str = "sandbox allow-scripts; default-src 'none'; base-uri 'no
 
 #[derive(Clone)]
 pub struct Attachment {
+    pub public_link: Option<String>,
     pub name: String,
     mime: &'static str,
     body: Arc<[u8]>,
@@ -64,6 +65,7 @@ impl Attachment {
             name,
             mime,
             body: body.into(),
+            public_link: None,
             original: None,
             media: false,
         }

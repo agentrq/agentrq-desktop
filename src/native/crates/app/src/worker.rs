@@ -1301,7 +1301,13 @@ async fn online(
                         Ok(bytes) => Update::Preview(
                             key,
                             request,
-                            crate::attachment::open(file.filename, &file.mime, bytes),
+                            crate::attachment::open(file.filename, &file.mime, bytes).with_link(
+                                if state.team.is_empty() {
+                                    file.url
+                                } else {
+                                    None
+                                },
+                            ),
                         ),
                         Err(Error::Http(404, _)) => {
                             Update::Preview(key, request, crate::attachment::Display::Unavailable)

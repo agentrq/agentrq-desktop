@@ -283,18 +283,39 @@ fn bundle_error(error: std::io::Error) -> String {
     }
 }
 
-fn progress_title(event: UpdaterEvent) -> String {
-    let status = match event {
+/// Only this process can offer a verified download. Keep the package and
+/// installer on the updater task while the user decides in the window.
+#[derive(Clone)]
+pub enum Notice {
+    Offer(async_channel::Sender<bool>),
+    Progress { label: String, percent: Option<u8> },
+}
+impl gpui::Global for Notice {}
+
+fn progress(event: UpdaterEvent) -> Notice {
+    let percent = match &event {
+        UpdaterEvent::DownloadProgress { percent, .. } => percent.map(|n| n.clamp(0., 100.) as u8),
+        _ => None,
+    };
+    let label = match event {
         UpdaterEvent::DownloadProgress {
             percent: Some(p), ..
-        } => format!("Downloading update {:.0}%", p.clamp(0., 100.)),
+        } => format!("Downloading update {}%", p.clamp(0., 100.) as u8),
         UpdaterEvent::DownloadProgress { bytes, .. } => {
             format!("Downloading update {:.1} MiB", bytes as f64 / 1048576.)
         }
         UpdaterEvent::Downloaded { .. } => "Installing update…".into(),
         _ => "Downloading update…".into(),
     };
-    format!("{} — {status}", crate::PRODUCT)
+    Notice::Progress { label, percent }
+}
+
+#[cfg(test)]
+fn progress_title(event: UpdaterEvent) -> String {
+    let Notice::Progress { label, .. } = progress(event) else {
+        unreachable!()
+    };
+    label
 }
 
 #[test]
@@ -406,28 +427,25 @@ fn check(window: &mut gpui::Window, cx: &mut gpui::App, automatic: bool) {
                     return Ok("");
                 }
                 quiet = false;
-                let question = format!(
-                    "A new version of AgentRQ is available. Download and install AgentRQ {}?",
-                    package.version
-                );
-                let answer = cx
-                    .update(|w, cx| {
-                        w.prompt(
-                            gpui::PromptLevel::Info,
-                            &question,
-                            None,
-                            &["Install", "Cancel"],
-                            cx,
-                        )
-                    })
-                    .map_err(err)?;
-                if answer.await.map_err(err)? != 0 {
+                let (decision, answer) = async_channel::bounded(1);
+                cx.update(|w, cx| {
+                    cx.set_global(Notice::Offer(decision));
+                    w.refresh();
+                })
+                .map_err(err)?;
+                if !answer.recv().await.unwrap_or(false) {
+                    let _ = cx.update(|w, cx| {
+                        cx.remove_global::<Notice>();
+                        w.refresh();
+                    });
                     return Ok("");
                 }
                 // Retain only the latest sample if painting falls behind the download.
                 let (tx, rx) = async_channel::bounded(1);
-                let mut title = progress_title(UpdaterEvent::Checking);
-                let _ = cx.update(|w, _| w.set_window_title(&title));
+                let _ = cx.update(|w, cx| {
+                    cx.set_global(progress(UpdaterEvent::Checking));
+                    w.refresh();
+                });
                 let install = cx.background_executor().spawn(async move {
                     let verified = package.download(|event| {
                         let _ = tx.force_send(event);
@@ -436,14 +454,16 @@ fn check(window: &mut gpui::Window, cx: &mut gpui::App, automatic: bool) {
                     verified.install()
                 });
                 while let Ok(event) = rx.recv().await {
-                    let next = progress_title(event);
-                    if next != title {
-                        title = next;
-                        let _ = cx.update(|w, _| w.set_window_title(&title));
-                    }
+                    let _ = cx.update(|w, cx| {
+                        cx.set_global(progress(event));
+                        w.refresh();
+                    });
                 }
                 let result = install.await;
-                let _ = cx.update(|w, _| w.set_window_title(crate::PRODUCT));
+                let _ = cx.update(|w, cx| {
+                    cx.remove_global::<Notice>();
+                    w.refresh();
+                });
                 result?;
                 let _ = cx.update(|_, cx| cx.quit());
                 Ok("")
