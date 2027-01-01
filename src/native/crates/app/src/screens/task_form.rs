@@ -375,9 +375,58 @@ async fn read(api: Api, ws: String, edit: String) -> ApiResult<Value> {
         r::get_workflows().send(&api),
         r::get_workspaces_id_skills(&ws).send(&api)
     );
+    // A task can wait for any open one, not only those the lists have loaded.
+    let mut open = Vec::new();
+    for status in ["ongoing,blocked", "notstarted,paused"] {
+        let reply = r::get_tasks()
+            .query("status", status)
+            .query("limit", 50)
+            .send(&api)
+            .await;
+        open.extend(reply.ok().and_then(|x| x.tasks).unwrap_or_default());
+    }
     Ok(
-        json!({"workspace":workspace,"task":task,"skills":skills.ok().and_then(|x|x.skills),"presets":presets.ok().and_then(|x|x.presets),"account":account.ok().and_then(|x|x.presets),"events":events.ok().and_then(|x|x.events),"workflows":flows.ok().and_then(|x|x.workflows)}),
+        json!({"open":open,"workspace":workspace,"task":task,"skills":skills.ok().and_then(|x|x.skills),"presets":presets.ok().and_then(|x|x.presets),"account":account.ok().and_then(|x|x.presets),"events":events.ok().and_then(|x|x.events),"workflows":flows.ok().and_then(|x|x.workflows)}),
     )
+}
+// The tasks offered to wait for: the open ones just read, and any the board
+// holds beyond them.
+fn waitable(loaded: &[Task], data: &Value) -> Vec<Task> {
+    let mut tasks = loaded.to_vec();
+    let read = data["open"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| serde_json::from_value(v.clone()).ok())
+        .filter_map(crate::records::summary);
+    for task in read {
+        if !tasks.iter().any(|t| t.key.id == task.key.id) {
+            tasks.push(task)
+        }
+    }
+    tasks.retain(|t| !matches!(t.status.as_str(), "completed" | "rejected" | "cron"));
+    tasks
+}
+#[test]
+fn waiting_offers_open_tasks_beyond_the_loaded_ones() {
+    let task = |id: &str, status: &str| Task {
+        status: status.into(),
+        key: crate::model::Key {
+            space: "w".into(),
+            id: id.into(),
+        },
+        ..Default::default()
+    };
+    let data = json!({"open":[
+        {"id":"a","workspaceId":"w","status":"ongoing"},
+        {"id":"c","workspaceId":"w","status":"notstarted"},
+        7
+    ]});
+    let ids: Vec<_> = waitable(&[task("a", "ongoing"), task("b", "completed")], &data)
+        .into_iter()
+        .map(|t| t.key.id)
+        .collect();
+    assert_eq!(ids, ["a", "c"]);
 }
 fn options(
     t: &mut Desktop,
@@ -456,10 +505,7 @@ fn options(
         }
         "Wait for" => {
             let current = t.work.get("blockers");
-            for task in &t.board.tasks {
-                if matches!(task.status.as_str(), "completed" | "rejected" | "cron") {
-                    continue;
-                }
+            for task in &waitable(&t.board.tasks, data) {
                 let id = task.key.id.clone();
                 let checked = current.split_whitespace().any(|k| k == id);
                 row = row.child(chip(

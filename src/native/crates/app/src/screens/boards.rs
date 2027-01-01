@@ -34,6 +34,8 @@ pub(super) struct Pages {
     notes: pano::Notes,
     shared: HashMap<String, pano::Notes>,
     articles: HashMap<String, pano_doc::Article>,
+    // Titles of tasks a document links that no loaded page holds.
+    titles: HashMap<Key, Option<String>>,
     revision: u64,
     board_revision: u64,
     narrow_board: bool,

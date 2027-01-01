@@ -151,9 +151,15 @@ impl Desktop {
         self.dispatch(Command::Terminal(key.clone(), agent.into(), self.request))
     }
 
+    fn record(&self, key: &Key) -> Option<&Task> {
+        self.board
+            .task(key)
+            .or_else(|| self.picked.as_ref().filter(|t| t.key == *key))
+    }
+
     pub(super) fn task_menu(&self, p: Palette, cx: &Context<Self>) -> Div {
         let key = &self.selected;
-        let Some(task) = self.board.task(key) else {
+        let Some(task) = self.record(key) else {
             return div().child("Task unavailable");
         };
         let mut menu = column().gap(px(4.)).child(
@@ -307,7 +313,7 @@ impl Desktop {
         _w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(task) = self.board.task(&k) else {
+        let Some(task) = self.record(&k) else {
             return;
         };
         let field = cx.new(|cx| {

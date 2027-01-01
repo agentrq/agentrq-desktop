@@ -232,14 +232,13 @@ fn menu(t: &Desktop, task: &Task, p: Palette, cx: &Cx) -> Div {
             )))
         },
     ));
-    if t.board.task(key).is_some() {
-        let selected = key.clone();
-        d = d.child(chip("More actions", false, p, cx, move |t, _, _| {
-            t.selected = selected.clone();
-            t.popup = Some(Popup::Task);
-            t.work.set("row", "");
-        }))
-    }
+    let picked = task.clone();
+    d = d.child(chip("More actions", false, p, cx, move |t, _, _| {
+        t.selected = picked.key.clone();
+        t.picked = Some(picked.clone());
+        t.popup = Some(Popup::Task);
+        t.work.set("row", "");
+    }));
     let path = format!("/workspaces/{}/tasks/{}", key.space, key.id);
     if task.status == "cron" {
         d = d
@@ -607,7 +606,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             let path = task_path(&prefix, &key, &task.status, &t.path);
             let open = t.work.get("row") == key.id;
             let more = key.id.clone();
-            let selected = key.clone();
+            let picked = (*task).clone();
             let fork_label = fork.map(|w| {
                 row()
                     .gap(px(4.))
@@ -636,12 +635,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                             d.on_mouse_down(
                                 gpui::MouseButton::Right,
                                 cx.listener(move |t, _, _, cx| {
-                                    if t.board.task(&selected).is_some() {
-                                        t.selected = selected.clone();
-                                        t.popup = Some(Popup::Task)
-                                    } else {
-                                        t.work.set("row", &selected.id)
-                                    }
+                                    t.selected = picked.key.clone();
+                                    t.picked = Some(picked.clone());
+                                    t.popup = Some(Popup::Task);
                                     cx.notify()
                                 }),
                             )

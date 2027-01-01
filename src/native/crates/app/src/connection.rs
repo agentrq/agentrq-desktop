@@ -202,6 +202,7 @@ impl Desktop {
                 self.registry.clear();
                 self.pages = Default::default();
                 self.board = Board::default();
+                self.picked = None;
                 self.scrolls.clear();
                 self.lists.clear();
                 self.history = History::default();

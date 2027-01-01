@@ -2018,6 +2018,24 @@ impl Desktop {
         }
         side
     }
+    // Asked once; one that cannot be read keeps its id.
+    fn read_title(&mut self, key: Key, cx: &mut Cx) {
+        self.pages.titles.insert(key.clone(), None);
+        let target = key.clone();
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move {
+                r::get_workspaces_id_tasks_task_id(&target.space, &target.id)
+                    .send(&api)
+                    .await
+            },
+            move |t, result, _| {
+                let title = result.ok().and_then(|v| v.task).and_then(|v| v.title);
+                t.pages.titles.insert(key, title);
+            },
+        )
+    }
     fn personal_side(&mut self, d: Doc, p: Palette, cx: &mut Cx) -> Div {
         let id = d.id.clone().unwrap_or_default();
         let mut side = column().gap(px(10.));
@@ -2035,8 +2053,17 @@ impl Desktop {
                 };
                 let path = key.path(&format!("/pano/{id}/chat"));
                 let name = self.board.space(&ws).map_or(ws.clone(), |s| s.name.clone());
+                if self.board.task(&key).is_none() && !self.pages.titles.contains_key(&key) {
+                    self.read_title(key.clone(), cx);
+                }
                 let found = self.board.task(&key);
-                let title = found.map_or_else(|| key.id.clone(), |task| task.title.clone());
+                let title = found.map_or_else(
+                    || {
+                        let read = self.pages.titles.get(&key).cloned().flatten();
+                        read.unwrap_or_else(|| key.id.clone())
+                    },
+                    |task| task.title.clone(),
+                );
                 let tone = found.map_or_else(
                     || {
                         Task {

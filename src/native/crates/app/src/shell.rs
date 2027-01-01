@@ -97,6 +97,9 @@ pub struct Desktop {
     popup: Option<Popup>,
     team_filter: task_list::Selection,
     selected: Key,
+    // The record a menu was opened on. A task list reads its own tasks, and
+    // some of them are on none of the board's loaded pages.
+    picked: Option<Task>,
     rename: Option<Entity<ui::editor::Editor>>,
     pick: Pick,
     registry: Vec<(String, String)>,
@@ -330,6 +333,7 @@ impl Desktop {
             popup: None,
             team_filter: Default::default(),
             selected: Default::default(),
+            picked: None,
             rename: None,
             pick: Default::default(),
             registry: vec![],
