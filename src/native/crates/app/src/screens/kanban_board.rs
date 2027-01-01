@@ -1065,15 +1065,26 @@ impl Desktop {
                 column()
                     .gap(px(2.))
                     .child(text("Spin up", 14., 20., p.button).font_weight(FontWeight::BOLD))
-                    .child(text(
-                        format!(
-                            "Forks {} as {}, moves this task into it and starts an agent there.",
-                            space.name, spin.name
-                        ),
-                        11.,
-                        16.5,
-                        p.quiet,
-                    )),
+                    .child({
+                        let prefix = format!("Forks {} as ", space.name);
+                        let message = format!(
+                            "{prefix}{}, moves this task into it and starts an agent there.",
+                            spin.name
+                        );
+                        div()
+                            .text_size(px(11.))
+                            .line_height(px(16.5))
+                            .text_color(rgb(p.quiet))
+                            .whitespace_normal()
+                            .child(gpui::StyledText::new(message).with_highlights([(
+                                prefix.len()..prefix.len() + spin.name.len(),
+                                gpui::HighlightStyle {
+                                    font_weight: Some(FontWeight::SEMIBOLD),
+                                    color: Some(rgb(p.ink).into()),
+                                    ..Default::default()
+                                },
+                            )]))
+                    }),
             );
         if let Some(select) = &spin.select {
             card = card.child(

@@ -236,7 +236,7 @@ fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
                 string(skill, "description").to_owned(),
                 12.,
                 18.,
-                p.button,
+                p.quiet,
             ))
         })
         .child(
@@ -350,8 +350,10 @@ fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
                 ),
         );
     }
-    body.when(any, |d| d.child(label("WORKSPACES")).child(choices))
-        .when(t.work.saving, |d| d.opacity(0.5))
+    body.when(any, |d| {
+        d.child(label("WORKSPACES")).child(choices.mt(px(-4.)))
+    })
+    .when(t.work.saving, |d| d.opacity(0.5))
 }
 
 #[derive(Default)]
@@ -662,7 +664,7 @@ fn viewer(
             .rounded(px(2.))
             .gap(px(8.))
             .pl(px(8.
-                + depth as f32 * 12.
+                + depth as f32 * 13.
                 + if depth > 0 && !dir { 16. } else { 0. }))
             .pr(px(8.))
             .tooltip(ui::tooltip::title(path))
@@ -857,7 +859,7 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
                 )),
             )
             .child(access(t, s, skill, p, cx))
-            .child(viewer(t, s, skill, data, p, cx));
+            .child(viewer(t, s, skill, data, p, cx).mt(px(-3.)));
     }
     let mut files = actions();
     for f in list(skill, "files") {

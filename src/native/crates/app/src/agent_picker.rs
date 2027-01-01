@@ -1214,6 +1214,9 @@ impl Render for Picker {
             main = main.child(self.model_column(&a, wide, cx));
             if !a.efforts.is_empty() {
                 let mut items = scroll("efforts-list")
+                    .when(compact, |items| {
+                        items.max_h(px(11. + 29. * a.efforts.len() as f32))
+                    })
                     .role(Role::RadioGroup)
                     .aria_label("Effort");
                 for (k, name) in &a.efforts {
@@ -1228,13 +1231,17 @@ impl Render for Picker {
                 }
                 let mut side = col()
                     .w(px(if wide {
-                        144.
+                        148.
                     } else if w.viewport_size().width < px(420.) {
                         108.
                     } else {
                         128.
                     }))
-                    .max_w(relative(0.37))
+                    .max_w(relative(if self.purpose == Purpose::Launch {
+                        0.45
+                    } else {
+                        0.37
+                    }))
                     .flex_none()
                     .bg(rgb(if p.stage == DARK.stage {
                         0x131316
@@ -1291,7 +1298,17 @@ impl Render for Picker {
                             .border_color(rgb(p.line))
                             .p(px(6.))
                             .flex_none()
-                            .child(small("AUTO-COMPACT", p.muted).px(px(8.)))
+                            .child(
+                                ui::rows::tracked(
+                                    "AUTO-COMPACT",
+                                    9.,
+                                    0.45,
+                                    p.muted,
+                                    FontWeight::BOLD,
+                                )
+                                .px(px(8.))
+                                .py(px(4.)),
+                            )
                             .child(selector.clone()),
                     );
                 }

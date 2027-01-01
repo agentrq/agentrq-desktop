@@ -1408,7 +1408,7 @@ impl Render for Ops {
             page = page.child(match self.key {
                 // Draw page
                 "V024" => session_terminal::render(self, cx),
-                "V017" => machine_detail::render(self, cx),
+                "V017" => machine_detail::render(self, window, cx),
                 "V018" => machines::render(self, cx),
                 "V029" => workflow_detail::render(self, cx),
                 "V030" => workflows::render(self, cx),

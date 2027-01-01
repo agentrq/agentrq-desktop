@@ -2273,7 +2273,7 @@ fn stale_and_missing_readings() {
     assert_eq!(disk_fill(&json!({"total":10,"free":12})), Some(0.));
     assert_eq!(disk_fill(&json!({"total":10})), Some(100.));
 }
-fn resources(o: &Ops, m: &Value) -> Div {
+fn resources(o: &Ops, m: &Value, window: &Window) -> Div {
     let p = o.p;
     let dark = p.stage == ui::theme::DARK.stage;
     let mut header = line()
@@ -2331,7 +2331,7 @@ fn resources(o: &Ops, m: &Value) -> Div {
         extra = extra.child(
             metric("LOAD")
                 .child(
-                    text(value, if o.narrow { 12. } else { 14. }, 20., p.ink)
+                    text(value, 14., 20., p.ink)
                         .font_family(ui::fonts::system_mono())
                         .font_weight(FontWeight::BOLD),
                 )
@@ -2351,14 +2351,46 @@ fn resources(o: &Ops, m: &Value) -> Div {
         ))
     };
     let disks = list(&m["disks"]);
+    let figures = disks
+        .iter()
+        .map(|d| {
+            format!(
+                "{} free of {}",
+                machines::bytes(&d["free"]),
+                machines::bytes(&d["total"])
+            )
+        })
+        .collect::<Vec<_>>();
+    // Size both shared columns from the text that is actually shown.
+    let width = |value: &str, mono: bool| {
+        let mut font = ui::theme::face(false, 400);
+        if mono {
+            font.family = ui::fonts::system_mono().into();
+        }
+        let run = gpui::TextRun {
+            len: value.len(),
+            font,
+            color: rgb(p.muted).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(value.to_owned().into(), px(11.), &[run], None)
+            .width
+            .ceil()
+    };
+    let figure_width = figures
+        .iter()
+        .map(|value| width(value, false))
+        .fold(px(0.), |a, b| a.max(b));
     let mount_width = disks
         .iter()
-        .map(|d| s(&d["mount"]).chars().count())
-        .max()
-        .unwrap_or_default()
-        .min(if o.narrow { 9 } else { 24 }) as f32
-        * 7.;
-    for d in disks {
+        .map(|d| width(s(&d["mount"]), true))
+        .fold(px(0.), |a, b| a.max(b))
+        .min(px(if o.narrow { 63. } else { 168. }));
+    for (d, figure) in disks.iter().zip(figures) {
         let bar = grow().h(px(6.)).rounded_full().overflow_hidden().when_some(
             disk_fill(d),
             |bar, percent| {
@@ -2382,30 +2414,21 @@ fn resources(o: &Ops, m: &Value) -> Div {
             tile(line().gap(px(12.)))
                 .child(
                     text(s(&d["mount"]).to_owned(), 11., 16.5, p.ink)
-                        .w(px(mount_width))
+                        .w(mount_width)
                         .truncate()
                         .font_family(ui::fonts::system_mono()),
                 )
                 .child(bar)
                 .child(
-                    text(
-                        format!(
-                            "{} free of {}",
-                            machines::bytes(&d["free"]),
-                            machines::bytes(&d["total"])
-                        ),
-                        11.,
-                        16.5,
-                        p.quiet,
-                    )
-                    .w(px(133.))
-                    .text_right(),
+                    text(figure, 11., 16.5, p.muted)
+                        .w(figure_width)
+                        .text_right(),
                 ),
         );
     }
     info
 }
-pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
+pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
     if o.item["spin"] == true || o.item["workspaceLaunch"] == true {
         if o.item["openSignIn"] == true && !o.busy {
             o.item["openSignIn"] = json!(false);
@@ -2567,7 +2590,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let content = match o.tab.as_str() {
         "New Session" => launch(o, cx),
         "Custom Agents" => custom(o, cx),
-        "Machine Info" => resources(o, &machine["metrics"]),
+        "Machine Info" => resources(o, &machine["metrics"], window),
         "Settings" => settings(o, cx),
         _ => sessions(o, cx),
     };
