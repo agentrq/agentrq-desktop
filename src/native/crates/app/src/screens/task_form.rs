@@ -441,55 +441,9 @@ fn submit(t: &mut Desktop, cx: &mut Cx) {
         .map_or(&id, |w| &w.parent)
         .to_owned();
     let target = if editing { id } else { selected(t, &root) };
-    let assignee = t
-        .work
-        .or("assignee", data["assignee"].as_str().unwrap_or("agent"));
-    let agent = assignee == "agent";
-    let Some(schedule) = schedule_line(t, &data, cx) else {
-        t.work.error = "Check the date, time and selected weekdays.".into();
+    let Some(payload) = task_payload(t, &target, editing, &data, &title, &body, cx) else {
         return;
     };
-    if !schedule.is_empty() && schedule.split_whitespace().count() != 5 {
-        t.work.error = "Enter a five-field cron schedule.".into();
-        return;
-    }
-    let mut task = json!({"title":title,"body":body,"assignee":assignee,"cronSchedule":schedule,
-        "allowAllCommands":agent&&t.work.enabled("YOLO",data["allowAllCommands"]==true),
-        "clearContext":agent&&target!="new"
-            &&(editing||t.work.data.as_ref().is_some_and(|d|offers_clear(d,&target)))
-            &&t.work.enabled("Clear context",data["clearContext"]==true)});
-    for (name, k) in CHOICE {
-        let v = if !agent {
-            String::new()
-        } else if t.work.fields.contains_key(&t.work.key(name)) {
-            t.work.value(name, cx)
-        } else {
-            string(&data, k).into()
-        };
-        if editing || !v.is_empty() {
-            task[k] = json!(v)
-        }
-    }
-    let mut payload = json!({});
-    if !editing {
-        task["status"] = json!(if schedule.is_empty() {
-            "notstarted"
-        } else {
-            "cron"
-        });
-        task["createdBy"] = json!("human");
-        if let Some((kind, id)) = t.work.get("trigger").split_once(':') {
-            task[kind] = json!(id)
-        }
-        if schedule.is_empty() || scheduled_task_instances::one_time(&schedule) {
-            let ids: Vec<_> = t.work.get("blockers").split_whitespace().collect();
-            if !ids.is_empty() {
-                payload["blockerTaskIds"] = json!(ids)
-            }
-        }
-    }
-    t.cancel_voice();
-    payload["task"] = task;
     save(
         t,
         root,
@@ -1218,6 +1172,502 @@ fn drag_both_edges_keeps_the_form_centered_and_bounds_the_input() {
     assert!(has_triggers(&json!({"workflows":[{}]})));
 }
 
+fn task_payload(
+    t: &mut Desktop,
+    target: &str,
+    editing: bool,
+    data: &Value,
+    title: &str,
+    body: &str,
+    cx: &Cx,
+) -> Option<Value> {
+    let assignee = t
+        .work
+        .or("assignee", data["assignee"].as_str().unwrap_or("agent"));
+    let agent = assignee == "agent";
+    let Some(schedule) = schedule_line(t, data, cx) else {
+        t.work.error = "Check the date, time and selected weekdays.".into();
+        return None;
+    };
+    if !schedule.is_empty() && schedule.split_whitespace().count() != 5 {
+        t.work.error = "Enter a five-field cron schedule.".into();
+        return None;
+    }
+    let mut task = json!({"title":title,"body":body,"assignee":assignee,"cronSchedule":schedule,
+        "allowAllCommands":agent&&t.work.enabled("YOLO",data["allowAllCommands"]==true),
+        "clearContext":agent&&target!="new"&&(editing||t.work.data.as_ref().is_some_and(|d|offers_clear(d,target)))&&t.work.enabled("Clear context",data["clearContext"]==true)});
+    for (name, k) in CHOICE {
+        let v = if !agent {
+            String::new()
+        } else if t.work.fields.contains_key(&t.work.key(name)) {
+            t.work.value(name, cx)
+        } else {
+            string(data, k).into()
+        };
+        if editing || !v.is_empty() {
+            task[k] = json!(v)
+        }
+    }
+    let mut payload = json!({});
+    if !editing {
+        task["status"] = json!(if schedule.is_empty() {
+            "notstarted"
+        } else {
+            "cron"
+        });
+        task["createdBy"] = json!("human");
+        if let Some((kind, id)) = t.work.get("trigger").split_once(':') {
+            task[kind] = json!(id)
+        }
+        if schedule.is_empty() || scheduled_task_instances::one_time(&schedule) {
+            let ids: Vec<_> = t.work.get("blockers").split_whitespace().collect();
+            if !ids.is_empty() {
+                payload["blockerTaskIds"] = json!(ids)
+            }
+        }
+    }
+    t.cancel_voice();
+    payload["task"] = task;
+    Some(payload)
+}
+
+/// New Task and the Pano composer share the same draft, picker and submission rules.
+#[allow(clippy::too_many_arguments)]
+fn task_tools(
+    t: &mut Desktop,
+    home: String,
+    target: String,
+    data: &Value,
+    original: &Value,
+    editing: bool,
+    compact: bool,
+    pano: bool,
+    busy: bool,
+    body: &Entity<Editor>,
+    attach: fn(&mut Desktop, &mut Window, &mut Cx),
+    p: Palette,
+    cx: &mut Cx,
+) -> Div {
+    #[cfg(not(feature = "voice"))]
+    let _ = (body, busy);
+    let assigned = original["assignee"].as_str().unwrap_or("agent");
+    let agent = t.work.or("assignee", assigned) == "agent";
+    for (key, field) in CHOICE {
+        t.field(key, string(original, field), 1, p, cx);
+    }
+    let mut toolbar = row()
+        .flex_wrap()
+        .gap(px(if compact { 2. } else { 8. }))
+        .min_w_0()
+        .flex_shrink(1.);
+    if !editing {
+        toolbar = toolbar.child(
+            button("attach", "Attach files", p, cx, attach).tooltip(ui::tooltip::title("Attach files"))
+                .h(px(28.))
+                .w(px(if compact { 24. } else { 28. }))
+                .justify_center()
+                .child(icon(
+                    r#"<path stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/>"#,
+                    16.,
+                    p.quiet,
+                )),
+        );
+        #[cfg(feature = "voice")]
+        {
+            toolbar = toolbar.child(t.microphone(
+                body,
+                if target == "new" { &home } else { &target },
+                true,
+                compact,
+                busy,
+                p,
+                cx,
+            ));
+        }
+    }
+    if compact {
+        toolbar = toolbar.child(
+            button("assignee", "Switch assignee", p, cx, move |t, _, _| {
+                t.work
+                    .set("assignee", if agent { "human" } else { "agent" })
+            })
+            .hint(
+                if agent {
+                    "For the agent: switch to human"
+                } else {
+                    "For a human: switch to agent"
+                },
+                Side::Top,
+                p,
+            )
+            .size(px(27.))
+            .bg(rgb(p.line))
+            .justify_center()
+            .child(icon(
+                if agent { icons::AGENT } else { icons::PERSON },
+                14.,
+                p.quiet,
+            )),
+        )
+    } else {
+        if !editing {
+            toolbar = toolbar.child(
+                div()
+                    .flex_none()
+                    .mx(px(4.))
+                    .w(px(1.))
+                    .h(px(16.))
+                    .bg(rgb(p.line)),
+            );
+        }
+        let mut group = bar(p).h(px(30.));
+        for (label, v) in [("AGENT", "agent"), ("HUMAN", "human")] {
+            let active = t.work.or("assignee", assigned) == v;
+            group = group.child(
+                button(label, label, p, cx, move |t, _, _| {
+                    t.work.set("assignee", v)
+                })
+                .h(px(24.))
+                .px(px(10.))
+                .when(active, |d| {
+                    d.bg(rgb(p.stage)).shadow(ui::theme::shadow_sm())
+                })
+                .child(
+                    text(label, 10., 14., if active { p.ink } else { p.quiet })
+                        .font_weight(FontWeight::BOLD),
+                ),
+            )
+        }
+        toolbar = toolbar.child(group)
+    }
+    if pano && agent && offers_clear(data, &target) {
+        let on = t
+            .work
+            .enabled("Clear context", original["clearContext"] == true);
+        toolbar = toolbar.child(
+            button("clear-context", "Clear context", p, cx, move |t, _, _| {
+                t.work.set("Clear context", (!on).to_string())
+            })
+            .hint(
+                if on {
+                    "Clear context: the agent will be sent /clear before it picks this task up"
+                } else {
+                    "Start this task on a clean context — sends /clear to the agent first"
+                },
+                Side::Top,
+                p,
+            )
+            .size(px(28.))
+            .justify_center()
+            .rounded(px(6.))
+            .bg(rgb(if on { p.ink } else { p.hover }))
+            .child(icon(
+                r#"<path stroke-width="2" d="M3 12a9 9 0 119 9m-9-9V5m0 7h7"/>"#,
+                14.,
+                if on { p.stage } else { p.quiet },
+            )),
+        );
+    }
+    for (opt, svg) in [
+        ("Fork", icons::FORK),
+        ("YOLO", icons::FLAME),
+        (
+            "Schedule",
+            r#"<path stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>"#,
+        ),
+        (
+            "Wait for",
+            r#"<g stroke-width="2.5"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></g>"#,
+        ),
+        (
+            "On completion",
+            r#"<path stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"/>"#,
+        ),
+        ("Default", r#"<path d="M5 20l7-16 7 16M8 14h8"/>"#),
+    ] {
+        if pano && opt == "Fork"
+            || editing && matches!(opt, "Fork" | "Wait for" | "On completion")
+            || !agent && matches!(opt, "YOLO" | "Default")
+            || opt == "On completion" && !has_triggers(data)
+            || opt == "Wait for" && t.work.get("schedule-mode") == "repeated"
+        {
+            continue;
+        }
+        let on = if opt == "YOLO" {
+            t.work.enabled(opt, original["allowAllCommands"] == true)
+        } else {
+            t.work.get("option") == opt
+        };
+        let active = on
+            || opt == "Fork" && target != home
+            || opt == "Wait for" && !t.work.get("blockers").is_empty()
+            || opt == "On completion" && t.work.get("trigger").contains(':')
+            || opt == "Schedule"
+                && t.work
+                    .or("schedule-mode", strategy(string(original, "cronSchedule")))
+                    != "none";
+        let (color, fill, border) = match (opt, active, t.dark) {
+            ("Wait for", true, false) => (0xbb4d00, 0xfffbeb, 0xfee685),
+            ("Wait for", true, true) => (0xffb900, 0x392415, 0x973c00),
+            ("Schedule", true, false) => (0x1447e6, 0xeff6ff, 0xbedbff),
+            ("Schedule", true, true) => (0x51a2ff, 0x172442, 0x193cb8),
+            (_, true, _) => (p.stage, p.ink, p.line),
+            (_, false, _) => (p.quiet, if t.dark { p.line } else { 0xf3f4f6 }, p.line),
+        };
+        let space = target.clone();
+        let tip = match opt {
+            "Fork" if target == "new" => Some("Goes to a new fork".into()),
+            "Fork" => t.board.space(&target).map(|space| {
+                let name = t.board.space(&space.parent).map_or_else(
+                    || sidebar::sidebar_name(&space.name),
+                    |parent| sidebar::short_name(space, parent),
+                );
+                format!("Goes to {name}")
+            }),
+            "YOLO" => Some(
+                if on {
+                    "YOLO Active: Agent will execute all commands without approval"
+                } else {
+                    "YOLO Mode: Skip approval for sensitive commands"
+                }
+                .to_owned(),
+            ),
+            "Schedule" => Some(
+                schedule_line(t, original, cx)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "Set Schedule".into()),
+            ),
+            "On completion" => Some(completion_hint(data, t.work.get("trigger"))),
+            "Wait for" => Some(match t.work.get("blockers").split_whitespace().count() {
+                0 => "Wait for other tasks".into(),
+                1 => "Waits for 1 task".into(),
+                n => format!("Waits for {n} tasks"),
+            }),
+            _ => None,
+        };
+        let mut item = button(opt, opt, p, cx, move |t, _, cx| {
+            if opt == "YOLO" {
+                t.work.set(opt, (!on).to_string())
+            } else {
+                if opt == "Default" {
+                    let draft = task_choice(t, &space, cx);
+                    t.open_agent_panel(
+                        space.clone(),
+                        crate::agent_picker::Purpose::Task,
+                        draft.clone(),
+                        draft,
+                        p,
+                        cx,
+                    );
+                }
+                t.work.set(
+                    "option",
+                    if on || pano && opt == "Default" {
+                        ""
+                    } else {
+                        opt
+                    },
+                )
+            }
+        })
+        .when_some(tip, |d, tip| d.hint(tip, Side::Top, p))
+        .h(px(28.))
+        .min_w(px(28.))
+        .gap(px(5.))
+        .justify_center()
+        .border_1()
+        .border_color(rgb(border))
+        .bg(rgb(fill));
+        if opt == "Default" {
+            let selection = task_choice(t, &target, cx);
+            let live = t
+                .board
+                .space(&target)
+                .and_then(|s| s.current(&selection.agent));
+            let label = live.map_or_else(
+                || {
+                    if selection.model.is_empty() {
+                        "Default".into()
+                    } else {
+                        selection.model.clone()
+                    }
+                },
+                |a| crate::agent_picker::title(a, &selection, true),
+            );
+            let name = live.map_or(selection.agent.as_str(), |a| a.name.as_str());
+            let anchor = t.agent_anchor.clone();
+            item = item
+                .aria_label(format!("Agent: {name} · {label}"))
+                .aria_expanded(t.popup == Some(Popup::Agent))
+                .child(
+                    div()
+                        .on_children_prepainted(move |children, _, _| {
+                            if let Some(b) = children.first() {
+                                anchor.set((b.left(), b.top()))
+                            }
+                        })
+                        .child(ui::agent_logo(
+                            &format!("{} {name}", selection.agent),
+                            14.,
+                            p,
+                            false,
+                            false,
+                            p.stage,
+                        )),
+                );
+            if !compact {
+                item = item
+                    .px(px(6.))
+                    .child(
+                        text(label.to_owned(), 10., 14., color)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .max_w(px(140.))
+                            .truncate(),
+                    )
+                    .child(icon(
+                        r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+                        12.,
+                        p.muted,
+                    ));
+            }
+        } else {
+            item = item.child(icon(svg, 14., color));
+            if opt == "Wait for" && !t.work.get("blockers").is_empty() {
+                item = item.px(px(6.)).child(text(
+                    t.work
+                        .get("blockers")
+                        .split_whitespace()
+                        .count()
+                        .to_string(),
+                    10.,
+                    14.,
+                    color,
+                ));
+            }
+            if !compact && opt == "YOLO" {
+                item = item
+                    .px(px(10.))
+                    .child(text(opt, 10., 14., color).font_weight(FontWeight::SEMIBOLD));
+            }
+        }
+        toolbar = toolbar.child(item)
+    }
+
+    toolbar
+}
+fn pano_defaults(data: &Value, allow: bool, ws: &str) -> Value {
+    json!({"allowAllCommands":data["workspace"]["allowAllCommands"].as_bool().unwrap_or(allow),
+        "clearContext":offers_clear(data,ws)&&data["workspace"]["clearContextDefault"]==true})
+}
+impl Desktop {
+    pub(in crate::shell) fn pano_options(
+        &mut self,
+        ws: String,
+        allow: bool,
+        compact: bool,
+        busy: bool,
+        field: &Entity<Editor>,
+        attach: fn(&mut Desktop, &mut Window, &mut Cx),
+        p: Palette,
+        cx: &mut Cx,
+    ) -> Div {
+        if self.work.route != self.path {
+            self.work.refresh();
+            self.work.route = self.path.clone();
+        }
+        if self.work.get("supervisor") != ws {
+            self.work.clear();
+            self.work.refresh();
+            self.work.set("supervisor", ws.clone());
+        }
+        let id = ws.clone();
+        let data=self.load(json!({"events":[{"id":"e0","name":"Published"}]}),move|api|async move{
+        let (space,session,events,flows)=tokio::join!(r::get_workspaces_id(&id).send(&api),r::get_workspaces_id_session(&id).send(&api),r::get_events().send(&api),r::get_workflows().send(&api));
+        let clear = session.ok().and_then(|r|r.session).is_some_and(|s|s.id.as_ref().is_some_and(|id|!id.is_empty())&&takes_clear(&s));
+        Ok(json!({"workspace":space.ok().and_then(|r|r.workspace),"clearable":if clear{vec![id]}else{vec![]},
+            "events":events.ok().and_then(|r|r.events),"workflows":flows.ok().and_then(|r|r.workflows)}))
+    },cx).unwrap_or_default();
+        let defaults = pano_defaults(&data, allow, &ws);
+        let toolbar = task_tools(
+            self,
+            ws.clone(),
+            ws.clone(),
+            &data,
+            &defaults,
+            false,
+            compact,
+            true,
+            busy,
+            field,
+            attach,
+            p,
+            cx,
+        );
+        let mut tools = column().gap(px(8.));
+        if !self.work.get("option").is_empty() {
+            let menu = options(self, &ws, &ws, &data, &defaults, p, cx);
+            tools = tools.child(
+                column()
+                    .id("pano-options")
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .w(px(360.))
+                    .max_w_full()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(p.stage))
+                    .shadow_lg()
+                    .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
+                        if e.keystroke.key == "escape" {
+                            t.work.set("option", "");
+                            cx.stop_propagation();
+                            cx.notify()
+                        }
+                    }))
+                    .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                        t.work.set("option", "");
+                        cx.notify()
+                    }))
+                    .child(menu),
+            );
+        }
+        tools.child(toolbar)
+    }
+    pub(in crate::shell) fn pano_payload(
+        &mut self,
+        ws: &str,
+        allow: bool,
+        title: &str,
+        body: &str,
+        cx: &Cx,
+    ) -> Option<Value> {
+        let defaults = pano_defaults(self.work.data.as_ref().unwrap_or(&Value::Null), allow, ws);
+        let payload = task_payload(self, ws, false, &defaults, title, body, cx);
+        if payload.is_none() {
+            self.toast = Some(std::mem::take(&mut self.work.error))
+        }
+        payload
+    }
+    pub(in crate::shell) fn reset_pano_options(&mut self) {
+        if base(&self.work.route) == "/pano" {
+            self.work.clear()
+        }
+    }
+}
+#[test]
+fn pano_uses_only_the_supervisors_clear_default() {
+    let data = json!({"clearable":["w"],"workspace":{"clearContextDefault":true}});
+    assert_eq!(
+        pano_defaults(&data, true, "w"),
+        json!({"allowAllCommands":true,"clearContext":true})
+    );
+    assert_eq!(
+        pano_defaults(&data, false, "x"),
+        json!({"allowAllCommands":false,"clearContext":false})
+    );
+}
+
 pub(super) fn render(
     t: &mut Desktop,
     p: Palette,
@@ -1355,274 +1805,23 @@ pub(super) fn render(
     });
     #[cfg(feature = "voice")]
     let voice_workspace = if target == "new" { &home } else { &target };
-    let assigned = original["assignee"].as_str().unwrap_or("agent");
-    let agent = t.work.or("assignee", assigned) == "agent";
-    for (key, field) in CHOICE {
-        t.field(key, string(&original, field), 1, p, cx);
-    }
-    let mut toolbar = row()
-        .flex_wrap()
-        .gap(px(if compact { 2. } else { 8. }))
-        .min_w_0()
-        .flex_shrink(1.);
-    if !editing {
-        toolbar = toolbar.child(
-            button("attach", "Attach files", p, cx, attach).tooltip(ui::tooltip::title("Attach files"))
-                .h(px(28.))
-                .w(px(if compact { 24. } else { 28. }))
-                .justify_center()
-                .child(icon(
-                    r#"<path stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/>"#,
-                    16.,
-                    p.quiet,
-                )),
-        );
-        #[cfg(feature = "voice")]
-        {
-            toolbar = toolbar.child(t.microphone(
-                &body,
-                voice_workspace,
-                true,
-                compact,
-                t.work.saving,
-                p,
-                cx,
-            ));
-        }
-    }
-    if compact {
-        toolbar = toolbar.child(
-            button("assignee", "Switch assignee", p, cx, move |t, _, _| {
-                t.work
-                    .set("assignee", if agent { "human" } else { "agent" })
-            })
-            .hint(
-                if agent {
-                    "For the agent: switch to human"
-                } else {
-                    "For a human: switch to agent"
-                },
-                Side::Top,
-                p,
-            )
-            .size(px(27.))
-            .bg(rgb(p.line))
-            .justify_center()
-            .child(icon(
-                if agent { icons::AGENT } else { icons::PERSON },
-                14.,
-                p.quiet,
-            )),
-        )
-    } else {
-        if !editing {
-            toolbar = toolbar.child(
-                div()
-                    .flex_none()
-                    .mx(px(4.))
-                    .w(px(1.))
-                    .h(px(16.))
-                    .bg(rgb(p.line)),
-            );
-        }
-        let mut group = bar(p).h(px(30.));
-        for (label, v) in [("AGENT", "agent"), ("HUMAN", "human")] {
-            let active = t.work.or("assignee", assigned) == v;
-            group = group.child(
-                button(label, label, p, cx, move |t, _, _| {
-                    t.work.set("assignee", v)
-                })
-                .h(px(24.))
-                .px(px(10.))
-                .when(active, |d| {
-                    d.bg(rgb(p.stage)).shadow(ui::theme::shadow_sm())
-                })
-                .child(
-                    text(label, 10., 14., if active { p.ink } else { p.quiet })
-                        .font_weight(FontWeight::BOLD),
-                ),
-            )
-        }
-        toolbar = toolbar.child(group)
-    }
-    for (opt, svg) in [
-        ("Fork", icons::FORK),
-        ("YOLO", icons::FLAME),
-        (
-            "Schedule",
-            r#"<path stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>"#,
-        ),
-        (
-            "Wait for",
-            r#"<g stroke-width="2.5"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></g>"#,
-        ),
-        (
-            "On completion",
-            r#"<path stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"/>"#,
-        ),
-        ("Default", r#"<path d="M5 20l7-16 7 16M8 14h8"/>"#),
-    ] {
-        if editing && matches!(opt, "Fork" | "Wait for" | "On completion")
-            || !agent && matches!(opt, "YOLO" | "Default")
-            || opt == "On completion" && !has_triggers(&data)
-            || opt == "Wait for" && t.work.get("schedule-mode") == "repeated"
-        {
-            continue;
-        }
-        let on = if opt == "YOLO" {
-            t.work.enabled(opt, original["allowAllCommands"] == true)
-        } else {
-            t.work.get("option") == opt
-        };
-        let active = on
-            || opt == "Fork" && target != home
-            || opt == "Wait for" && !t.work.get("blockers").is_empty()
-            || opt == "On completion" && t.work.get("trigger").contains(':')
-            || opt == "Schedule"
-                && t.work
-                    .or("schedule-mode", strategy(string(&original, "cronSchedule")))
-                    != "none";
-        let (color, fill, border) = match (opt, active, t.dark) {
-            ("Wait for", true, false) => (0xbb4d00, 0xfffbeb, 0xfee685),
-            ("Wait for", true, true) => (0xffb900, 0x392415, 0x973c00),
-            ("Schedule", true, false) => (0x1447e6, 0xeff6ff, 0xbedbff),
-            ("Schedule", true, true) => (0x51a2ff, 0x172442, 0x193cb8),
-            (_, true, _) => (p.stage, p.ink, p.line),
-            (_, false, _) => (p.quiet, if t.dark { p.line } else { 0xf3f4f6 }, p.line),
-        };
-        let space = target.clone();
-        let tip = match opt {
-            "Fork" if target == "new" => Some("Goes to a new fork".into()),
-            "Fork" => t.board.space(&target).map(|space| {
-                let name = t.board.space(&space.parent).map_or_else(
-                    || sidebar::sidebar_name(&space.name),
-                    |parent| sidebar::short_name(space, parent),
-                );
-                format!("Goes to {name}")
-            }),
-            "YOLO" => Some(
-                if on {
-                    "YOLO Active: Agent will execute all commands without approval"
-                } else {
-                    "YOLO Mode: Skip approval for sensitive commands"
-                }
-                .to_owned(),
-            ),
-            "Schedule" => Some(
-                schedule_line(t, &original, cx)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "Set Schedule".into()),
-            ),
-            "On completion" => Some(completion_hint(&data, t.work.get("trigger"))),
-            "Wait for" => Some(match t.work.get("blockers").split_whitespace().count() {
-                0 => "Wait for other tasks".into(),
-                1 => "Waits for 1 task".into(),
-                n => format!("Waits for {n} tasks"),
-            }),
-            _ => None,
-        };
-        let mut item = button(opt, opt, p, cx, move |t, _, cx| {
-            if opt == "YOLO" {
-                t.work.set(opt, (!on).to_string())
-            } else {
-                if opt == "Default" {
-                    let draft = task_choice(t, &space, cx);
-                    t.open_agent_panel(
-                        space.clone(),
-                        crate::agent_picker::Purpose::Task,
-                        draft.clone(),
-                        draft,
-                        p,
-                        cx,
-                    );
-                }
-                t.work.set("option", if on { "" } else { opt })
-            }
-        })
-        .when_some(tip, |d, tip| d.hint(tip, Side::Top, p))
-        .h(px(28.))
-        .min_w(px(28.))
-        .gap(px(5.))
-        .justify_center()
-        .border_1()
-        .border_color(rgb(border))
-        .bg(rgb(fill));
-        if opt == "Default" {
-            let selection = task_choice(t, &target, cx);
-            let live = t
-                .board
-                .space(&target)
-                .and_then(|s| s.current(&selection.agent));
-            let label = live.map_or_else(
-                || {
-                    if selection.model.is_empty() {
-                        "Default".into()
-                    } else {
-                        selection.model.clone()
-                    }
-                },
-                |a| crate::agent_picker::title(a, &selection, true),
-            );
-            let name = live.map_or(selection.agent.as_str(), |a| a.name.as_str());
-            let anchor = t.agent_anchor.clone();
-            item = item
-                .aria_label(format!("Agent: {name} · {label}"))
-                .aria_expanded(t.popup == Some(Popup::Agent))
-                .child(
-                    div()
-                        .on_children_prepainted(move |children, _, _| {
-                            if let Some(b) = children.first() {
-                                anchor.set((b.left(), b.top()))
-                            }
-                        })
-                        .child(ui::agent_logo(
-                            &format!("{} {name}", selection.agent),
-                            14.,
-                            p,
-                            false,
-                            false,
-                            p.stage,
-                        )),
-                );
-            if !compact {
-                item = item
-                    .px(px(6.))
-                    .child(
-                        text(label.to_owned(), 10., 14., color)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .max_w(px(140.))
-                            .truncate(),
-                    )
-                    .child(icon(
-                        r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
-                        12.,
-                        p.muted,
-                    ));
-            }
-        } else {
-            item = item.child(icon(svg, 14., color));
-            if opt == "Wait for" && !t.work.get("blockers").is_empty() {
-                item = item.px(px(6.)).child(text(
-                    t.work
-                        .get("blockers")
-                        .split_whitespace()
-                        .count()
-                        .to_string(),
-                    10.,
-                    14.,
-                    color,
-                ));
-            }
-            if !compact && opt == "YOLO" {
-                item = item
-                    .px(px(10.))
-                    .child(text(opt, 10., 14., color).font_weight(FontWeight::SEMIBOLD));
-            }
-        }
-        toolbar = toolbar.child(item)
-    }
+    let toolbar = task_tools(
+        t,
+        home.clone(),
+        target.clone(),
+        &data,
+        &original,
+        editing,
+        compact,
+        false,
+        t.work.saving,
+        &body,
+        attach,
+        p,
+        cx,
+    );
     let ready = !body.read(cx).value().trim().is_empty();
-    toolbar = row()
+    let toolbar = row()
         .gap(px(if compact { 4. } else { 8. }))
         .px(px(12.))
         .py(px(8.))

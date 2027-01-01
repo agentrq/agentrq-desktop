@@ -149,9 +149,6 @@ pub(super) struct Notes {
     pub(super) making_task: bool,
     menu: Option<(String, &'static str)>,
     uploads: Vec<r::PanoUpload>,
-    /// "Allow all" as the person set it; until then the supervisor's default.
-    allow: Option<bool>,
-    clear: bool,
 }
 impl Pages {
     pub(crate) fn editing(&self, w: &Window, cx: &Cx) -> bool {
@@ -486,6 +483,14 @@ pub(super) async fn task(
     if let Some(id) = doc {
         payload["panoDocId"] = json!(id)
     }
+    send_payload(api, workspace, payload, files).await
+}
+async fn send_payload(
+    api: &Api,
+    workspace: &str,
+    payload: serde_json::Value,
+    files: &[r::PanoUpload],
+) -> Result<Key> {
     let req = r::post_workspaces_id_tasks(workspace, &Default::default()).json(&payload);
     let t = limited(api, req, files)
         .await?
@@ -1004,30 +1009,33 @@ impl Desktop {
             return;
         };
         let workspace = ws.id.clone();
-        let mut title = msg
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .chars()
-            .take(80)
-            .collect::<String>();
-        if msg.lines().next().unwrap_or_default().chars().count() > 80 {
-            title.pop();
-            title.push('…')
-        }
         let tag = notes.tag.clone();
-        let body = format!(
-            "{msg}\n\n---\nSent from Pano. Read the board with the pano tool and reply in this task. {}",
-            tag.as_ref()
-                .map_or(String::new(), |id| format!("Read doc {id} first."))
-        );
-        let opts = json!({"allowAllCommands":notes.allow.unwrap_or(ws.allow_all),"clearContext":notes.clear});
+        let doc = tag.as_deref().map(|id| {
+            (
+                id,
+                notes
+                    .docs
+                    .iter()
+                    .find(|d| d.id == tag)
+                    .and_then(|d| d.title.as_deref())
+                    .unwrap_or_default(),
+            )
+        });
+        let (title, body) = chat_task(msg, doc);
         let files = notes.uploads.clone();
-        notes.busy = true;
+        let Some(mut payload) = self.pano_payload(&workspace, ws.allow_all, &title, &body, cx)
+        else {
+            return;
+        };
+        payload["task"]["attachments"] = json!(files);
+        if let Some(id) = tag {
+            payload["panoDocId"] = json!(id)
+        }
+        self.pages.notes.busy = true;
         run(
             self.profile.clone(),
             cx,
-            move |api| async move { task(&api, &workspace, &title, &body, opts, &files, tag).await },
+            move |api| async move { send_payload(&api, &workspace, payload, &files).await },
             move |t, res, cx| {
                 let notes = &mut t.pages.notes;
                 notes.busy = false;
@@ -1038,8 +1046,7 @@ impl Desktop {
                         }
                         notes.tag = None;
                         notes.uploads.clear();
-                        notes.allow = None;
-                        notes.clear = false;
+                        t.reset_pano_options();
                         if base(&t.path) == "/pano" {
                             t.visit(k.path("/pano/chat"))
                         }
@@ -1049,19 +1056,25 @@ impl Desktop {
             },
         )
     }
-    fn note_chat(&mut self, p: Palette, cx: &mut Cx) -> Div {
+    fn note_chat(&mut self, p: Palette, size: f32, cx: &mut Cx) -> Div {
         let notes = &mut self.pages.notes;
         let field = notes.field("board", "Message supervisor", "", Mode::Composer, p, cx);
-        let mut area = column().flex_none().p(px(16.)).gap(px(8.));
+        let mut area = column()
+            .flex_none()
+            .px(px(16.))
+            .pt(px(12.))
+            .pb(px(16.))
+            .gap(px(8.));
         let ws = self
             .board
             .spaces
             .iter()
             .find(|s| s.name == "supervisor" && s.parent.is_empty());
         let live = self.demo || ws.is_some_and(|s| s.connected);
-        if field.read(cx).disabled == live {
+        let disabled = !live || notes.busy;
+        if field.read(cx).disabled != disabled {
             field.update(cx, |e, cx| {
-                e.disabled = !live;
+                e.disabled = disabled;
                 cx.notify()
             });
         }
@@ -1081,7 +1094,7 @@ impl Desktop {
                     .child(swatch(0xfb2c36,10.))
                     .child(text("Supervisor offline. Connect your supervisor agent to start chatting.",11.,16.5,if dark {0xffa2a2}else{0xc10007}).font_weight(FontWeight::BOLD))
                     .child(fill())
-                    .child(button("connect","Connect",p,cx,move|t,_,_|t.visit(path.clone())).child(text("Connect",11.,16.5,if dark {0xffa2a2}else{0xc10007}).underline().font_weight(FontWeight::BOLD))));
+                    .when(ws.is_some(),|d|d.child(button("connect","Connect",p,cx,move|t,_,_|t.visit(path.clone())).child(text("Connect",11.,16.5,if dark {0xffa2a2}else{0xc10007}).underline().font_weight(FontWeight::BOLD)))));
         }
         let input = field.read(cx).value().to_string();
         let docs = notes
@@ -1124,58 +1137,31 @@ impl Desktop {
                 },
             ))
         }
-        let allow = notes
-            .allow
-            .unwrap_or_else(|| ws.is_some_and(|s| s.allow_all));
-        let controls = row()
-            .gap(px(8.))
-            .child(chip("attach", "Attach", p, cx, |t, _, cx| {
-                if t.pages.notes.busy {
-                    return;
+        let busy = notes.busy;
+        let id = ws.map_or_else(|| "supervisor".to_owned(), |s| s.id.clone());
+        let allow = ws.is_some_and(|s| s.allow_all);
+        let controls = self.pano_options(
+            id.clone(),
+            allow,
+            size < 672.,
+            busy,
+            &field,
+            |t, _, cx| {
+                if !t.pages.notes.busy {
+                    t.pages.notes.busy = true;
+                    pick(t, cx, finish_attachments)
                 }
-                t.pages.notes.busy = true;
-                pick(t, cx, finish_attachments)
-            }))
-            .child(
-                chip(
-                    "allow",
-                    if allow { "✓ Allow all" } else { "Allow all" },
-                    p,
-                    cx,
-                    move |t, _, _| t.pages.notes.allow = Some(!allow),
-                )
-                .aria_toggled(if allow {
-                    gpui::Toggled::True
-                } else {
-                    gpui::Toggled::False
-                })
-                .tooltip(ui::tooltip::title(if allow {
-                    "YOLO Active: Agent will execute all commands without approval"
-                } else {
-                    "YOLO Mode: Skip approval for sensitive commands"
-                })),
-            )
-            .child(chip(
-                "context",
-                if notes.clear {
-                    "✓ Clear context"
-                } else {
-                    "Clear context"
-                },
-                p,
-                cx,
-                |t, _, _| t.pages.notes.clear = !t.pages.notes.clear,
-            ))
-            .child(fill())
-            .child(chip(
-                "send",
-                if notes.busy { "Working…" } else { "Send" },
-                p,
-                cx,
-                |t, _, cx| t.send_note_chat(cx),
-            ));
-        let supervisor = ws.map_or("supervisor", |s| s.name.as_str());
-        area.child(column().relative().child(field).when(input.is_empty(),|d|d.child(text(format!("Ask {supervisor} about the Pano, # to tag a doc... (Cmd ⌘ + Enter to send)"),14.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))).child(controls)
+            },
+            p,
+            cx,
+        );
+        #[cfg(feature = "voice")]
+        {
+            area = area.children(self.voice_status(&field, &id, p, cx));
+        }
+        area.child(column().relative().rounded(px(4.)).shadow_sm().child(field)
+            .when(input.is_empty(),|d|d.child(text("Ask supervisor about the Pano, # to tag a doc... (Cmd ⌘ + Enter to send)",13.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))
+            .child(controls.absolute().bottom(px(8.)).left(px(13.)).right(px(48.))))
     }
     pub(super) fn notes_page(&mut self, p: Palette, w: &Window, cx: &mut Cx) -> Div {
         let size = width(self, w);
@@ -1471,7 +1457,7 @@ impl Desktop {
             .child(list)
             .when(
                 w.viewport_size().width >= px(1024.) && !self.path.contains("/chat/"),
-                |d| d.child(self.note_chat(p, cx)),
+                |d| d.child(self.note_chat(p, size, cx)),
             )
     }
 }
@@ -1524,4 +1510,45 @@ mod tests {
             1
         );
     }
+}
+
+fn chat_task(msg: &str, doc: Option<(&str, &str)>) -> (String, String) {
+    let msg = msg.trim();
+    let first = msg.lines().next().unwrap_or_default().trim();
+    let title = if first.encode_utf16().count() > 80 {
+        let mut end = 0;
+        let short = first
+            .chars()
+            .take_while(|c| {
+                end += c.len_utf16();
+                end <= 79
+            })
+            .collect::<String>();
+        format!("{}…", short.trim_end())
+    } else {
+        first.to_owned()
+    };
+    let about = doc.map_or_else(String::new, |(id, title)| {
+        format!("It is about the Pano doc `{id}` (\"{title}\"): read it with the pano tool first. ")
+    });
+    let body = format!(
+        "{msg}\n\n---\nSent from the Pano chat: the person is looking at the Pano board, the account's shared docs. {about}They may want a doc posted or changed, or to talk about one: read the board with the pano tool when it helps. Reply in this task."
+    );
+    (title, body)
+}
+
+#[std::prelude::v1::test]
+fn chat_task_keeps_the_doc_and_bounds_the_first_line() {
+    let (title, body) = chat_task(" First line  \n Second ", Some(("d0", "Field notes")));
+    assert_eq!(title, "First line");
+    assert!(body.starts_with("First line  \n Second\n\n---\nSent from the Pano chat:"));
+    assert!(body.contains("doc `d0` (\"Field notes\")"));
+    assert!(body.ends_with("Reply in this task."));
+    let (title, body) = chat_task(&"😀".repeat(41), None);
+    assert_eq!(title, format!("{}…", "😀".repeat(39)));
+    assert!(!body.contains("It is about"));
+    assert_eq!(
+        chat_task(&format!("{}    abc", "a".repeat(77)), None).0,
+        format!("{}…", "a".repeat(77))
+    );
 }
