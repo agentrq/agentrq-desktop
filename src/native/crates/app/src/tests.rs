@@ -527,9 +527,7 @@ fn zoom_preserves_sign_in_controls_and_device_scale(cx: &mut TestAppContext) {
     assert_eq!(px(16.), gpui::px(16.));
 }
 
-#[gpui::test]
-fn event_dialog_returns_to_new_event(cx: &mut TestAppContext) {
-    let (_, cx) = cx.add_window_view(|_, _| Desktop::new("/events".into(), true, false));
+fn open_event_dialog(cx: &mut gpui::VisualTestContext) {
     cx.simulate_resize(size(px(1220.), px(820.)));
     cx.simulate_accessibility_activation();
     let count = tree(cx)["frame"]["tab_stop_count"].as_u64().unwrap();
@@ -547,6 +545,12 @@ fn event_dialog_returns_to_new_event(cx: &mut TestAppContext) {
         prefer_character_input: false,
     });
     cx.simulate_event(gpui::KeyUpEvent { keystroke });
+}
+
+#[gpui::test]
+fn event_dialog_returns_to_new_event(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Desktop::new("/events".into(), true, false));
+    open_event_dialog(cx);
     let dialog = tree(cx);
     assert!(
         dialog["nodes"]
@@ -562,22 +566,7 @@ fn event_dialog_returns_to_new_event(cx: &mut TestAppContext) {
 #[gpui::test]
 fn enter_in_a_name_sends_the_form(cx: &mut TestAppContext) {
     let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/events".into(), true, false));
-    cx.simulate_resize(size(px(1220.), px(820.)));
-    cx.simulate_accessibility_activation();
-    let count = tree(cx)["frame"]["tab_stop_count"].as_u64().unwrap();
-    for _ in 0..count {
-        cx.simulate_keystrokes("tab");
-        if focused_label(cx) == "New event" {
-            break;
-        }
-    }
-    let keystroke = gpui::Keystroke::parse("enter").unwrap();
-    cx.simulate_event(gpui::KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    open_event_dialog(cx);
     tree(cx);
     cx.simulate_input("deploy_done");
     cx.simulate_keystrokes("enter");
