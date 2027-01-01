@@ -921,3 +921,107 @@ fn spin_machine_choices_and_escape(cx: &mut TestAppContext) {
     let tree = opener_tree(win);
     assert!(nodes(&tree).any(|a| a["label"] == "Pick a machine" && a["expanded"] == false));
 }
+
+#[gpui::test]
+fn conversation_card_sends_the_chosen_option_and_date(cx: &mut TestAppContext) {
+    use content::card::{Interaction, Status, Surface};
+    use std::{cell::RefCell, rc::Rc};
+    struct Message {
+        surface: Surface,
+        view: content::View,
+        events: Rc<RefCell<Vec<Interaction>>>,
+        submitted: Value,
+    }
+    impl gpui::Render for Message {
+        fn render(
+            &mut self,
+            w: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            for event in self.events.borrow_mut().drain(..) {
+                match event {
+                    Interaction::Edit { path, value, .. } => {
+                        *self.surface.model.pointer_mut(&path).unwrap() = value
+                    }
+                    Interaction::Submit { model, .. } => self.submitted = model,
+                }
+            }
+            self.surface.compile().view(&self.view, w, cx)
+        }
+    }
+    for keyboard in [false, true] {
+        let (message, win) = cx.add_window_view(|_, cx| {
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let out = events.clone();
+            let mut view = content::View::new(ui::theme::LIGHT, Rc::new(move |event, w, _| {
+                if let content::Action::Card(change) = event {
+                    out.borrow_mut().push(change);
+                    w.refresh();
+                }
+            }), cx);
+            view.conversation = true;
+            let components = vec![
+                json!({"id":"root","component":"Column","children":["person","date","Send"]}),
+                json!({"id":"person","component":"ChoicePicker","label":"Reviewer",
+                    "value":{"@path":"/who"},"options":[
+                        {"label":"First","value":"a"},{"label":"Middle","value":"b"},{"label":"Last","value":"c"}
+                    ]}),
+                json!({"id":"date","component":"DateTimeInput","label":"Review",
+                    "enableDate":true,"enableTime":true,"value":{"@path":"/when"}}),
+                json!({"id":"Send","component":"Button","child":"label","action":{"event":{"name":"submit"}}}),
+                json!({"id":"label","component":"Text","text":"Send"}),
+            ];
+            let surface = Surface {
+                id: "review".into(),
+                status: Status::Ready,
+                model: json!({"when":"2027-01-10T00:00","who":[]}),
+                components,
+            };
+            Message {surface, view, events, submitted: Value::Null}
+        });
+        win.simulate_resize(gpui::size(px(740.), px(800.)));
+        win.simulate_accessibility_activation();
+        for option in [
+            "Middle",
+            "First",
+            "Last",
+            "Review: choose date",
+            "2027-01-01",
+            "2027-01-16",
+            "2027-01-31",
+        ] {
+            pick_button(win, option, keyboard);
+        }
+        for (part, value) in [("Hour", "03"), ("Minute", "04")] {
+            if keyboard {
+                // The message also has a clock. Tab from the last day into
+                // the modal's own fields, just as a keyboard user would.
+                win.simulate_keystrokes("tab");
+                let tree = opener_tree(win);
+                let focus = tree["gpui_focus"].as_str().unwrap();
+                assert_eq!(tree["nodes"][focus]["aria"]["label"], part, "{part}");
+                win.simulate_keystrokes("down");
+                opener_tree(win);
+            } else {
+                open_menu(win, part, false);
+            }
+            win.simulate_input(value);
+            opener_tree(win);
+            if keyboard {
+                win.simulate_keystrokes("enter");
+            } else {
+                ui::rows::click_option(win, value);
+            }
+        }
+        pick_button(win, "Apply", keyboard);
+        pick_button(win, "Send", keyboard);
+        win.update(|_, cx| {
+            assert_eq!(
+                message.read(cx).submitted,
+                json!({"who":["c"],"when":"2027-01-31T03:04"}),
+                "{keyboard}"
+            )
+        });
+        win.update(|w, _| w.remove_window());
+    }
+}

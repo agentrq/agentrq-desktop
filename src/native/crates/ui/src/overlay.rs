@@ -528,6 +528,9 @@ impl Render for Overlay {
         let palette = kind == Kind::Palette;
         let titled = matches!(self.menu_style, MenuStyle::Titled);
         let keyboard = w.last_input_was_keyboard();
+        // A child reached by Tab owns focus directly. GPUI rejects an active
+        // descendant pointing at the focused node itself.
+        let root_focused = self.root.is_focused(w);
         let dark = p.stage == crate::theme::DARK.stage;
         let vertical = menu || palette;
         let switcher = self.workspaces.is_some();
@@ -612,7 +615,7 @@ impl Render for Overlay {
                             false,
                             cx.listener(move |v, _, w, cx| v.close(Outcome::Chosen(i), w, cx)),
                         )
-                        .when(i == self.active, |d| {
+                        .when(root_focused && i == self.active, |d| {
                             d.aria_active_descendant()
                                 .when(keyboard, |d| d.border_color(rgb(p.accent)))
                         }),
@@ -822,7 +825,7 @@ impl Render for Overlay {
             .aria_selected(selected)
             .aria_position_in_set(pos + 1)
             .aria_size_of_set(this.matches.len())
-            .when(selected && this.query.is_none(), |d| {
+            .when(root_focused && selected && this.query.is_none(), |d| {
                 d.aria_active_descendant()
             })
             .flex_none()
@@ -957,7 +960,7 @@ impl Render for Overlay {
                                     .spread_radius(px(1.)),
                             ])
                         })
-                        .when(i == self.active, |d| {
+                        .when(root_focused && i == self.active, |d| {
                             d.aria_active_descendant()
                                 .when(keyboard, |d| d.border_color(rgb(p.accent)))
                         })
