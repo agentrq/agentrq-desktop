@@ -7,6 +7,7 @@ use super::*;
 pub(super) use ui::icons::ANALYTICS as STATS;
 use ui::icons::SETTINGS;
 pub(super) use ui::icons::{SKILLS, TERMINAL};
+use ui::tooltip::{Hint, Side};
 pub(super) fn active(path: &str) -> &str {
     if query(path, "scheduled") == "true" {
         "scheduled"
@@ -778,6 +779,20 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         format!("/teams/{team}")
     };
     let home = format!("{prefix}/workspaces/{root}");
+    let (dot_color, status) = if let Some(space) = space {
+        let tone = space
+            .overview
+            .as_ref()
+            .and_then(|v| v.activity)
+            .unwrap_or(Tone::Idle);
+        sidebar::dot(space, tone, p)
+    } else if asking {
+        (p.pending, "Waiting for you in its terminal")
+    } else if connected {
+        (0x00c950, "Agent Online")
+    } else {
+        (p.muted, "Agent Offline")
+    };
     let mut title = row()
         .gap(px(12.))
         .min_w_0()
@@ -788,20 +803,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 .rounded_full()
                 .id("workspace-status")
                 .role(Role::Status)
-                .aria_label(if asking {
-                    "Waiting for you in its terminal"
-                } else if connected {
-                    "Agent Online"
-                } else {
-                    "Agent Offline"
-                })
-                .bg(rgb(if asking {
-                    p.pending
-                } else if connected {
-                    0x00c950
-                } else {
-                    p.muted
-                })),
+                .aria_label(status)
+                .hint(status, Side::Bottom, p)
+                .bg(rgb(dot_color)),
         )
         .child(heading(name.to_lowercase(), small, p));
     if !parent.is_empty() {
@@ -819,25 +823,21 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         } else {
             format!("{home}?filter={view}")
         };
+        let tip = if view == "kanban" {
+            "Kanban board"
+        } else {
+            label(view)
+        };
         tabs = tabs.child(
-            button(
-                view,
-                if view == "kanban" {
-                    "Kanban board"
-                } else {
-                    label(view)
-                },
-                p,
-                cx,
-                move |t, _, _| t.visit(to.clone()),
-            )
-            .w(px(30.))
-            .h(px(28.))
-            .justify_center()
-            .when(view == filter, |d| {
-                d.bg(rgb(p.stage)).shadow(ui::theme::shadow_sm())
-            })
-            .child(icon(svg, 14., if view == filter { p.ink } else { p.quiet })),
+            button(view, tip, p, cx, move |t, _, _| t.visit(to.clone()))
+                .hint(tip, Side::Bottom, p)
+                .w(px(30.))
+                .h(px(28.))
+                .justify_center()
+                .when(view == filter, |d| {
+                    d.bg(rgb(p.stage)).shadow(ui::theme::shadow_sm())
+                })
+                .child(icon(svg, 14., if view == filter { p.ink } else { p.quiet })),
         );
     }
     let mut tools = row().gap(px(8.)).when(!t.work.stack, |d| {
@@ -913,6 +913,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 cx,
                 move |t, _, _| t.visit(new.clone()),
             )
+            .tooltip(ui::tooltip::title("New Task"))
             .gap(px(8.))
             .h(px(32.))
             .px(px(12.))

@@ -1245,7 +1245,12 @@ impl Render for Picker {
                     }))
                     .border_l_1()
                     .border_color(rgb(p.line))
-                    .child(header(p).child(small("EFFORT", p.ink)))
+                    .child(
+                        header(p)
+                            .id("effort-title")
+                            .tooltip(ui::tooltip::title("Reasoning effort"))
+                            .child(small("EFFORT", p.ink)),
+                    )
                     .child(items);
                 if compact {
                     use ui::forms::{Choice, Select, SelectKind};

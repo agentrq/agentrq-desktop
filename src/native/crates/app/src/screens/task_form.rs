@@ -1147,6 +1147,14 @@ pub(super) fn render(
         let color = if active { p.stage } else { p.quiet };
         let space = target.clone();
         let tip = match opt {
+            "Fork" if target == "new" => Some("Goes to a new fork".into()),
+            "Fork" => t.board.space(&target).map(|space| {
+                let name = t.board.space(&space.parent).map_or_else(
+                    || sidebar::sidebar_name(&space.name),
+                    |parent| sidebar::short_name(space, parent),
+                );
+                format!("Goes to {name}")
+            }),
             "YOLO" => Some(
                 if on {
                     "YOLO Active: Agent will execute all commands without approval"
