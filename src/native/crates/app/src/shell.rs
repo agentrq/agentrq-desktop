@@ -136,6 +136,7 @@ pub struct Desktop {
     panel_width: f32,
     toasts: Vec<(usize, Toast, gpui::Task<()>)>,
     toast_serial: usize,
+    plain_toast: Option<usize>,
     disconnects: HashMap<String, gpui::Task<()>>,
     saved: Option<(std::path::PathBuf, gpui::Task<()>)>,
     focus: Option<FocusHandle>,
@@ -530,6 +531,7 @@ impl Desktop {
             panel_width: 0.,
             toasts: vec![],
             toast_serial: 0,
+            plain_toast: None,
             disconnects: Default::default(),
             saved: None,
             focus: None,
@@ -826,7 +828,7 @@ impl Desktop {
         }
         match k.key.as_str() {
             "escape" if self.menu => self.menu = false,
-            "escape" if self.toast.is_some() => self.toast = None,
+            "escape" if !self.toasts.is_empty() => self.remove_toast(self.toasts.last().unwrap().0),
             "escape" if self.panel => self.close_guest(cx),
             "escape" => _w.focus(&self.focus.clone().unwrap(), cx),
             "f10" if self.commands.is_none() => {
@@ -2247,14 +2249,34 @@ impl Render for Desktop {
         if let Some((path, _)) = &self.saved {
             frame = frame.child(Self::download_notice(path, height, p, cx));
         }
-        if let Some(message) = self.toast.take() {
-            self.add_toast(
-                Toast {
-                    message,
-                    ..Default::default()
-                },
-                cx,
-            );
+        // The sign-in fields also read this message. Keep their validation
+        // state available across renders while the card counts down.
+        if let Some(message) = self.toast.as_ref() {
+            if !self
+                .toasts
+                .iter()
+                .any(|(id, t, _)| Some(*id) == self.plain_toast && &t.message == message)
+            {
+                let tone = if !self.connection.signed && !self.demo
+                    || message.starts_with("Not saved:")
+                    || message.starts_with("Download failed")
+                {
+                    "error"
+                } else {
+                    "info"
+                };
+                self.add_toast(
+                    Toast {
+                        message: message.clone(),
+                        tone,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                self.plain_toast = Some(self.toast_serial);
+            }
+        } else {
+            self.plain_toast = None;
         }
         if !self.toasts.is_empty() {
             let mut stack = ui::overlay::toast_stack(w);
@@ -2288,7 +2310,8 @@ impl Render for Desktop {
                                 ("countdown", id),
                                 gpui::Animation::new(std::time::Duration::from_millis(
                                     toast.duration(),
-                                )),
+                                ))
+                                .with_max_fps(24.),
                                 |d, t| d.w(gpui::relative(1. - t)),
                             ),
                     );
@@ -2502,6 +2525,16 @@ pub(crate) fn stream_toast(event: &str, p: &serde_json::Value) -> Option<Toast> 
 
 impl Desktop {
     fn remove_toast(&mut self, id: usize) {
+        if self.plain_toast == Some(id) {
+            if self
+                .toasts
+                .iter()
+                .any(|(key, t, _)| *key == id && Some(&t.message) == self.toast.as_ref())
+            {
+                self.toast = None;
+            }
+            self.plain_toast = None;
+        }
         self.toasts.retain(|t| t.0 != id);
     }
     fn add_toast(&mut self, toast: Toast, cx: &mut Context<Self>) {
@@ -2516,7 +2549,7 @@ impl Desktop {
             });
         });
         if self.toasts.len() == 4 {
-            drop(self.toasts.remove(0));
+            self.remove_toast(self.toasts[0].0);
         }
         self.toasts.push((id, toast, expiry));
         cx.notify();

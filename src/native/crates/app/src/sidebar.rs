@@ -792,7 +792,7 @@ impl Desktop {
                     .child(
                         div()
                             .flex_none()
-                            .mt(px(18.))
+                            .mt(px(16.))
                             .h(px(17.))
                             .border_t_1()
                             .border_color(rgb(if self.dark { p.idle } else { p.line }))
@@ -1299,9 +1299,10 @@ impl Desktop {
             .child(self.sidebar_footer(false, false, p, cx))
     }
     fn sidebar_footer(&self, folded: bool, tips: bool, p: Palette, cx: &Context<Self>) -> Div {
+        let muted = if self.dark { p.idle } else { p.muted };
         column().flex_none()
             .mt(px(16.)).gap(px(2.))
-            .text_color(rgb(p.muted))
+            .text_color(rgb(muted))
             .child(
                 button("report", "Report an issue", p, cx, move |t,w,cx|t.open_report(p,w,cx))
                 .px(px(8.))
@@ -1310,7 +1311,7 @@ impl Desktop {
                 .child(icon(
                     r#"<path stroke-width="1.5" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0zM13.5 12a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0z"/>"#,
                     16.,
-                    p.muted,
+                    muted,
                 ))
                 .when(folded,|d|d.justify_center()).when(tips, |d|d.hint("Report an issue",Side::Right,p)).when(!folded, |d|d.child("Report an issue")),
             )
@@ -1324,12 +1325,12 @@ impl Desktop {
                 .child(icon(
                     r#"<path stroke-width="1.5" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25"/>"#,
                     16.,
-                    p.muted,
+                    muted,
                 ))
                 .when(folded,|d|d.justify_center()).when(tips,|d|d.hint("Guidelines",Side::Right,p)).when(!folded,|d|d.child("Guidelines")
                 .child(fill())
                 .child(
-                    text(concat!("v", env!("CARGO_PKG_VERSION")), 10., 14., p.muted)
+                    text(concat!("v", env!("CARGO_PKG_VERSION")), 10., 14., muted)
                         .font_family(ui::fonts::system_mono()),
                 ),
             ))
@@ -1346,7 +1347,7 @@ impl Desktop {
                         .gap(px(10.))
                         .h(px(28.))
                         .child(
-                            self.account_avatar(16.,p)
+                            self.account_avatar(16.,p).border_1().border_color(rgb(if self.dark{p.rail}else{p.line}))
                                 .bg(rgb(p.stage))
                                 .shadow(ui::theme::shadow_sm()),
                         )
@@ -1355,7 +1356,7 @@ impl Desktop {
                         .child(icon(
                             r#"<path d="m8 9 4-4 4 4m-8 6 4 4 4-4"/>"#,
                             14.,
-                            p.muted,
+                            muted,
                         ))),
                     ),
             )
