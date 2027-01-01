@@ -15,12 +15,18 @@ use std::{
 const URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin";
 const SIZE: usize = 147_951_465;
 const HASH: &str = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe";
+/// Rounded-up download size shown before consent.
 pub const SIZE_MB: usize = SIZE.div_ceil(1_000_000);
 
+/// Location of the shared on-device speech model.
 #[derive(Clone)]
 pub struct Model(PathBuf);
 
 impl Model {
+    /// Locate the model without downloading or creating files.
+    ///
+    /// # Errors
+    /// Fails if the OS provides no cache directory.
     pub fn cached(app: &str) -> Result<Self> {
         Ok(Self(
             dirs::cache_dir()
@@ -31,10 +37,15 @@ impl Model {
         ))
     }
 
+    /// Check for a cache file. Its contents are verified before use.
     pub fn installed(&self) -> bool {
         self.0.is_file()
     }
 
+    /// Remove the cached model if present.
+    ///
+    /// # Errors
+    /// Returns filesystem errors other than a missing file.
     pub fn delete(&self) -> Result<()> {
         match fs::remove_file(&self.0) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -91,7 +102,10 @@ impl Model {
 
     fn install(&self, data: &[u8], tx: &Events) -> Result<()> {
         verify(data)?;
-        let parent = self.0.parent().unwrap();
+        let parent = self
+            .0
+            .parent()
+            .ok_or("No local cache directory available.")?;
         fs::create_dir_all(parent)?;
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
         file.write_all(data)?;
@@ -104,10 +118,12 @@ impl Model {
 }
 
 pub(crate) fn digest(data: &[u8]) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(HASH.len());
+    for byte in Sha256::digest(data) {
+        write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    hex
 }
 
 pub(crate) fn verify(data: &[u8]) -> Result<()> {
@@ -123,6 +139,14 @@ pub(crate) fn verify(data: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn digest_preserves_leading_zeroes() {
+        assert_eq!(
+            digest(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
     #[test]
     fn missing_corrupt_and_deleted() {
         let dir = tempfile::tempdir().unwrap();

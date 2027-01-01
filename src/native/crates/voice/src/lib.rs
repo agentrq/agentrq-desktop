@@ -15,16 +15,24 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 type Events = async_channel::Sender<Event>;
 
+/// Progress and the final result of one dictation.
 #[derive(Debug)]
 pub enum Event {
+    /// Voice model download in progress, in percent.
     Downloading(u8),
+    /// Preparing the microphone.
     Opening,
+    /// Recording with the current peak level from 0 to 100.
     Recording(u8),
+    /// Decoding locally after capture stops.
     Transcribing,
+    /// Final transcript.
     Text(String),
+    /// Failure to display in the composer.
     Error(String),
 }
 
+/// Owns one recording. Drop it to cancel even if a listener still exists.
 pub struct Session {
     events: async_channel::Receiver<Event>,
     stop: Arc<AtomicBool>,
@@ -39,6 +47,10 @@ impl Drop for Session {
 }
 
 impl Session {
+    /// Start a worker and download a missing model only with consent.
+    ///
+    /// # Errors
+    /// Returns a thread creation error. Later failures arrive as worker events.
     pub fn start(model: Model, consent: bool, language: String) -> Result<Self> {
         let (tx, events) = async_channel::unbounded();
         let stop = Arc::new(AtomicBool::new(false));
@@ -50,6 +62,7 @@ impl Session {
             .name("voice".into())
             .spawn(move || {
                 let result = dictate(model, consent, language, &tx, stop);
+                // This unbounded send fails only if the UI cancelled the session.
                 let _ = tx.try_send(match result {
                     Ok(text) => Event::Text(text),
                     Err(e) => Event::Error(e.to_string()),
@@ -58,10 +71,12 @@ impl Session {
         Ok(session)
     }
 
+    /// Receive worker events. Cloned receivers compete for events.
     pub fn events(&self) -> async_channel::Receiver<Event> {
         self.events.clone()
     }
 
+    /// Finish recording and transcribe the samples captured so far.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
     }
@@ -128,6 +143,10 @@ fn language(saved: &str, system: &str) -> &'static str {
     code(saved).or_else(|| code(system)).unwrap_or("en")
 }
 
+/// # Safety
+/// The decoder must pass the live sender borrowed by transcribe and
+/// must finish all callback calls before returning from the decode.
+// SAFETY: registered only with the matching sender pointer below.
 unsafe extern "C" fn abort(data: *mut std::ffi::c_void) -> bool {
     // SAFETY: state.full is synchronous and the shared sender outlives it.
     unsafe { &*data.cast::<Events>() }.is_closed()
@@ -157,15 +176,27 @@ fn transcribe(data: Vec<u8>, samples: &[f32], lang: &str, tx: &Events) -> Result
     for segment in state.as_iter() {
         text.push_str(&segment.to_str_lossy()?);
     }
-    if text.trim().is_empty() {
+    let text = text.trim();
+    if text.is_empty() {
         return Err("No speech detected.".into());
     }
-    Ok(text.trim().into())
+    Ok(text.into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn decoder_aborts_only_after_cancellation() {
+        let (tx, rx) = async_channel::unbounded::<Event>();
+        let data = std::ptr::from_ref(&tx).cast_mut().cast();
+        // SAFETY: tx lives on this stack until both synchronous calls finish.
+        let cancelled = || unsafe { abort(data) };
+        assert!(!cancelled());
+        rx.close();
+        assert!(cancelled());
+    }
+
     #[test]
     fn workspace_then_system_then_english() {
         let choices = languages();

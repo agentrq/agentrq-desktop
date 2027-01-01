@@ -26,6 +26,7 @@ fn permission(tx: &Events) -> Result<()> {
     use objc2_av_foundation::{AVCaptureDevice, AVMediaTypeAudio};
     let (send, recv) = mpsc::channel();
     let handler = block2::RcBlock::new(move |granted: objc2::runtime::Bool| {
+        // The user may have left the screen while the prompt was open.
         let _ = send.send(granted.as_bool());
     });
     // SAFETY: the media type is the framework's audio constant. The copied
@@ -99,7 +100,9 @@ fn stream<T: SizedSample>(
 where
     f32: FromSample<T>,
 {
-    let channels = config.channels as usize;
+    let channels = usize::from(config.channels);
+    // Both callbacks can race shutdown. After record returns there is no
+    // receiver for late errors. Never block the audio thread on it.
     let overflow = error.clone();
     Ok(device
         .build_input_stream(
