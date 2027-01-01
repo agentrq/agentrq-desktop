@@ -81,13 +81,42 @@ fn destination(kind: &str, a: &Value) -> String {
         ),
     }
 }
+fn away(error: &client::api::Error) -> bool {
+    use client::api::Error;
+    matches!(
+        error,
+        Error::Network(_)
+            | Error::Timeout
+            | Error::Maintenance(_)
+            | Error::Http(429 | 501..=599, _)
+    )
+}
+
+const SERVER_AWAY: &str = "The server is not available right now. Trying again…";
+#[test]
+fn only_retry_transient_reads() {
+    use client::api::Error;
+    assert!(away(&Error::Timeout));
+    for code in [429, 502, 503] {
+        assert!(away(&Error::Http(code, Value::Null)));
+    }
+    for code in [401, 404, 500] {
+        assert!(!away(&Error::Http(code, Value::Null)));
+    }
+}
 pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> Div {
     let demo = json!({"tasks":[{"id":"t0","title":"Compare nightly observations","workspaceId":"w0","cronSchedule":"0 9 * * *"}],"paused":[{"id":"a","kind":"trigger","title":"Review new observations","eventName":"Upload","eventId":"e0"}],"total":2});
     let Some(data) = t.load(
         demo,
         |api| async move {
-            let tasks = r::get_account_paused_tasks().send(&api).await?;
-            let work = r::get_account_paused_work().send(&api).await?;
+            let (tasks, work) = match tokio::try_join!(
+                r::get_account_paused_tasks().send(&api),
+                r::get_account_paused_work().send(&api)
+            ) {
+                Ok(data) => data,
+                Err(e) if away(&e) => return Ok(json!({"away":true})),
+                Err(e) => return Err(e),
+            };
             let mut data = serde_json::to_value(&work)?;
             data["tasks"] = json!(tasks.tasks);
             if !list(&data, "tasks").is_empty() {
@@ -101,11 +130,48 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         cx,
     ) else {
         return if t.work.loading {
-            hint("Loading paused work…", p).p(px(24.))
+            hint(
+                if t.work.get("retry-delay").is_empty() {
+                    "Loading paused work…"
+                } else {
+                    SERVER_AWAY
+                },
+                p,
+            )
+            .p(px(24.))
         } else {
             t.pending(p)
         };
     };
+    if data["away"] == true {
+        // Schedule once per read. Navigation invalidates the timer along with the result.
+        if t.work.data.as_ref().is_some_and(|v| v["scheduled"] != true) {
+            t.work.data.as_mut().unwrap()["scheduled"] = json!(true);
+            let delay = t.work.get("retry-delay").parse::<u64>().unwrap_or(1);
+            t.work.set("retry-delay", (delay * 2).min(30).to_string());
+            let revision = t.work.revision;
+            let session = t.work.session.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(delay))
+                    .await;
+                let _ = this.update(cx, |t, cx| {
+                    if Rc::ptr_eq(&session, &t.work.session)
+                        && revision == t.work.revision
+                        && base(&t.path) == "/tasks/paused"
+                    {
+                        t.work.refresh();
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        return hint(SERVER_AWAY, p).p(px(24.));
+    }
+    if !t.work.get("retry-delay").is_empty() {
+        t.work.set("retry-delay", "");
+    }
     let count = data["total"].as_u64().unwrap_or_default();
     let mut page=scroll("paused").px(px(if small{24.}else{16.})).pt(px(if small{24.}else{16.})).gap(px(24.)).child(div().flex().when(small,|d|d.flex_col()).gap(px(16.)).flex_shrink_0()
         .child(column().gap(px(2.)).mb(px(8.)).min_w_0().when(!small,|d|d.flex_1()).child(ui::typography::page_title("Paused work",small,false,p)).child(hint("What people who left had set up. What you start again is yours from then on.",p)))
