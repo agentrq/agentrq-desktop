@@ -1739,14 +1739,28 @@ fn project_delete_explains_what_goes() {
     v["counts"]["rejected"] = json!(2);
     assert!(delete_message(&v).contains("Its 2 issues, milestones and links"));
 }
+fn progress_summary(done: u64, total: u64, rejected: u64) -> String {
+    match (total, rejected) {
+        (0, 0) => "No issues yet".into(),
+        (_, 0) => format!("{done} of {total} issues completed"),
+        _ => format!("{done} of {total} issues completed ({rejected} rejected not counted)"),
+    }
+}
+
+#[test]
+fn progress_explains_the_denominator() {
+    assert_eq!(progress_summary(0, 0, 0), "No issues yet");
+    assert_eq!(progress_summary(1, 2, 0), "1 of 2 issues completed");
+    assert_eq!(
+        progress_summary(0, 0, 1),
+        "0 of 0 issues completed (1 rejected not counted)"
+    );
+}
+
 fn progress(p: &Page, project: &Value, cx: &Ctx<Page>) -> View {
     let counts = &project["counts"];
     let (done, total, rejected) = totals(project);
-    let summary = if rejected == 0 {
-        format!("{done} of {total} issues completed")
-    } else {
-        format!("{done} of {total} issues completed · {rejected} rejected")
-    };
+    let summary = progress_summary(done, total, rejected);
     let ratio = done as f32 / total.max(1) as f32;
     let mut out = col()
         .gap(px(8.))
@@ -1803,10 +1817,39 @@ fn progress(p: &Page, project: &Value, cx: &Ctx<Page>) -> View {
     }
     out
 }
+// These are container breakpoints. The sidebar can take 0, 64 or 256px.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum Layout {
+    Phone,
+    #[default]
+    Stacked,
+    Columns,
+}
+
+fn layout(width: gpui::Pixels) -> Layout {
+    if width < px(768.) {
+        Layout::Phone
+    } else if width < px(1024.) {
+        Layout::Stacked
+    } else {
+        Layout::Columns
+    }
+}
+
+#[test]
+fn project_layout_uses_the_space_inside_the_sidebar() {
+    assert_eq!(layout(px(767.)), Layout::Phone);
+    assert_eq!(layout(px(768.)), Layout::Stacked);
+    assert_eq!(layout(px(1023.)), Layout::Stacked);
+    assert_eq!(layout(px(1024.)), Layout::Columns);
+}
+
 fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> View {
+    let phone = p.project_layout == Layout::Phone;
     let url = format!("/teams/{}/projects", p.segment(2));
     let base = format!("{}/{}", url, s(&project["id"]));
     let mut tabs = row()
+        .when(phone, |d| d.w_full())
         .flex_nowrap()
         .gap_0()
         .rounded(px(8.))
@@ -1820,6 +1863,7 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
     ] {
         tabs = tabs.child(
             control(p, title, title, cx, move |p, cx| p.go(&url, cx))
+                .when(phone, |d| d.flex_1().justify_center())
                 .px(px(19.))
                 .h(px(28.))
                 .when(active, |d| {
@@ -1855,8 +1899,8 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
         .child(
             row()
                 .flex_nowrap()
-                .child(project_icon(p, project, 20.))
-                .child(p.page_title(s(&project["name"])).min_w_0().truncate())
+                .child(project_icon(p, project, if phone {16.} else {20.}))
+                .child(ui::typography::page_title(s(&project["name"]).to_owned(),phone,false,p.p).min_w_0().truncate())
                 .child(header_action(p,"Edit project",PENCIL,"project-head",cx,|p,_|p.set_mode("edit")))
                 .child(header_action(p,if archived{"Unarchive project"}else{"Archive project"},r#"<path stroke-width="1.8" d="M3 4H21V8H3ZM5 8V20H19V8M9 12H15"/>"#,"project-head",cx,move|p,cx|{
                     p.run(request!(r::patch_teams_team_projects_id(&p.segment(2),&p.segment(4),&Default::default()).json(&json!({"status":if archived{"notstarted"}else{"archived"},"version":version}))),Page::saved,cx)
@@ -1892,8 +1936,8 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
         );
     row()
         .items_start()
-        .when(p.small, |d| d.flex_col())
-        .child(heading.when(!p.small, |d| d.flex_1().min_w_0()))
+        .when(phone, |d| d.flex_col().gap(px(12.)))
+        .child(heading.when(!phone, |d| d.flex_1().min_w_0()))
         .child(tabs)
 }
 struct ProjectGroup<'a> {
@@ -2144,23 +2188,36 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             b = b.child(secondary(p, "+ Add my workspace", "workspace", cx).mt(px(-16.)))
         }
         b = b.child(links(p, &data, false, cx).mt(px(16.)));
+        let stacked = p.project_layout != Layout::Columns;
         b = col().gap(px(36.)).child(
             div()
                 .flex()
                 .items_start()
                 .gap(px(40.))
-                .when(p.compact, |d| d.flex_col())
+                .when(stacked, |d| d.flex_col())
                 .child(
-                    left.when(!p.compact, |d| d.flex_1())
-                        .when(p.compact, |d| d.w_full()),
+                    left.when(!stacked, |d| d.flex_1())
+                        .when(stacked, |d| d.w_full()),
                 )
                 .child(
-                    b.when(!p.compact, |d| d.w(px(320.)))
-                        .when(p.compact, |d| d.w_full()),
+                    b.when(!stacked, |d| d.w(px(320.)))
+                        .when(stacked, |d| d.w_full()),
                 ),
         );
     }
+    let page = cx.weak_entity();
     p.with_header(header, b)
+        .on_children_prepainted(move |children, _, cx| {
+            if let Some(scroll) = children.first() {
+                let next = layout(scroll.size.width);
+                let _ = page.update(cx, |p, cx| {
+                    if p.project_layout != next {
+                        p.project_layout = next;
+                        cx.notify();
+                    }
+                });
+            }
+        })
 }
 
 // Names are for display. Retain IDs even if a related record is not on
