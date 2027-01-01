@@ -177,6 +177,15 @@ impl Ops {
             .child(self.note(label.to_owned()))
             .child(controls)
     }
+    fn choose_hook(&mut self, key: &str) {
+        if self.busy || self.item["hookId"] == key {
+            return;
+        }
+        self.selects.clear();
+        self.fields.retain(|k, _| k == "name");
+        self.secrets.clear();
+        self.item = json!({"hookId":key});
+    }
     pub(super) fn registration(&mut self, editing: bool, cx: &mut Cx) -> Div {
         let data = self.data.clone();
         let reg = &data["registration"];
@@ -212,93 +221,120 @@ impl Ops {
                 .child(self.link("Back to Hooks", "/events/hooks", cx));
         }
         if !editing {
-            let mut picker = col().gap(px(8.)).child(required("Hook"));
-            for chunk in offered(hooks).chunks(self.columns) {
+            let mut picker = col()
+                .id("hook-options")
+                .role(Role::RadioGroup)
+                .aria_label("Hook")
+                .gap(px(8.))
+                .child(required("Hook"));
+            let offered = offered(hooks);
+            let choices = std::rc::Rc::new(
+                offered
+                    .iter()
+                    .map(|h| ui::forms::Segment {
+                        label: id(h),
+                        disabled: false,
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            for (row, chunk) in offered.chunks(self.columns).enumerate() {
                 let mut cards = line().items_stretch().gap(px(8.));
-                for &h in chunk {
+                for (col_index, &h) in chunk.iter().enumerate() {
+                    let index = row * self.columns + col_index;
+                    let options = choices.clone();
                     let k = id(h);
                     let selected = self.item["hookId"] == k;
                     let dark = p.stage == ui::theme::DARK.stage;
                     let mark = if dark { 0xe4e4e7 } else { p.ink };
                     cards = cards.child(
-                        self.action(format!("hook-{k}"), "", cx, move |o, _| {
-                            if selected {
-                                return;
-                            }
-                            o.picker.clear();
-                            o.fields.retain(|k, _| k == "name");
-                            o.secrets.clear();
-                            o.item = json!({"hookId":k});
-                        })
-                        .aria_label(name(h))
-                        .justify_start()
-                        .items_start()
-                        .gap(px(12.))
-                        .p(px(12.))
-                        .flex_1()
-                        .min_w_0()
-                        .h_auto()
-                        .font_weight(FontWeight::NORMAL)
-                        .border_1()
-                        .border_color(rgb(if selected {
-                            mark
-                        } else if dark {
-                            p.rail
-                        } else {
-                            p.line
-                        }))
-                        .rounded(px(8.))
-                        .child(
-                            div()
-                                .flex_none()
-                                .size(px(12.))
-                                .mt(px(2.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(rgb(self.p.rail))
-                                .when(selected, |d| d.border_4().border_color(rgb(mark))),
-                        )
-                        .child(hooks::tile(h, s(&h["name"]), false, self.p))
-                        .child(
-                            col()
-                                .flex_1()
-                                .child(
-                                    line()
-                                        .items_baseline()
-                                        .child(
-                                            text(name(h), 14., 20., p.ink)
-                                                .font_family(ui::fonts::system_mono())
-                                                .font_weight(FontWeight::BOLD)
-                                                .truncate(),
-                                        )
-                                        .child(
-                                            ui::rows::tracked(
-                                                if h["builtIn"] == true {
-                                                    "BUILT-IN"
-                                                } else {
-                                                    "YOURS"
-                                                },
-                                                9.,
-                                                0.9,
-                                                p.muted,
-                                                FontWeight::BLACK,
+                        self.action(format!("hook-{k}"), "", cx, move |o, _| o.choose_hook(&k))
+                            .role(Role::RadioButton)
+                            .aria_toggled(if selected {
+                                Toggled::True
+                            } else {
+                                Toggled::False
+                            })
+                            .on_key_down(cx.listener(move |o, e: &KeyDownEvent, w, cx| {
+                                if e.keystroke.modifiers != Modifiers::default() {
+                                    return;
+                                }
+                                if let Some(j) =
+                                    ui::forms::segment_step(&options, index, &e.keystroke.key)
+                                {
+                                    ui::rows::tab_arrows(index, options.len())(e, w, cx);
+                                    o.choose_hook(&options[j].label);
+                                    cx.notify();
+                                }
+                            }))
+                            .aria_label(name(h))
+                            .justify_start()
+                            .items_start()
+                            .gap(px(12.))
+                            .p(px(12.))
+                            .flex_1()
+                            .min_w_0()
+                            .h_auto()
+                            .font_weight(FontWeight::NORMAL)
+                            .border_1()
+                            .border_color(rgb(if selected {
+                                mark
+                            } else if dark {
+                                p.rail
+                            } else {
+                                p.line
+                            }))
+                            .rounded(px(8.))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(12.))
+                                    .mt(px(2.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(rgb(self.p.rail))
+                                    .when(selected, |d| d.border_4().border_color(rgb(mark))),
+                            )
+                            .child(hooks::tile(h, s(&h["name"]), false, self.p))
+                            .child(
+                                col()
+                                    .flex_1()
+                                    .child(
+                                        line()
+                                            .items_baseline()
+                                            .child(
+                                                text(name(h), 14., 20., p.ink)
+                                                    .font_family(ui::fonts::system_mono())
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .truncate(),
                                             )
-                                            .flex_none(),
-                                        ),
-                                )
-                                .child(
-                                    self.note(format!(
-                                        "{} · {}",
-                                        s(&h["version"]),
-                                        s(&h["description"])
-                                    ))
-                                    .line_height(px(16.))
-                                    .mt(px(2.)),
-                                ),
-                        )
-                        .when(selected, |d| {
-                            d.bg(rgba(if dark { 0x27272a99 } else { 0xf9fafbff }))
-                        }),
+                                            .child(
+                                                ui::rows::tracked(
+                                                    if h["builtIn"] == true {
+                                                        "BUILT-IN"
+                                                    } else {
+                                                        "YOURS"
+                                                    },
+                                                    9.,
+                                                    0.9,
+                                                    p.muted,
+                                                    FontWeight::BLACK,
+                                                )
+                                                .flex_none(),
+                                            ),
+                                    )
+                                    .child(
+                                        self.note(format!(
+                                            "{} · {}",
+                                            s(&h["version"]),
+                                            s(&h["description"])
+                                        ))
+                                        .line_height(px(16.))
+                                        .mt(px(2.)),
+                                    ),
+                            )
+                            .when(selected, |d| {
+                                d.bg(rgba(if dark { 0x27272a99 } else { 0xf9fafbff }))
+                            }),
                     )
                 }
                 for _ in chunk.len()..self.columns {
@@ -359,12 +395,7 @@ impl Ops {
                         self.item[&field] = json!(reg["inputs"][&key] == true)
                     }
                     let set = self.item[&field] == true;
-                    inputs = inputs.child(self.action(
-                        field.clone(),
-                        format!("{} {label}", if set { "✓" } else { "○" }),
-                        cx,
-                        move |o, _| o.item[&field] = json!(!set),
-                    ))
+                    inputs = inputs.child(control.child(self.binary_choice(&field, label, set, cx)))
                 } else {
                     inputs = inputs.child(control.child(self.field(
                         &field,

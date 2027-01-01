@@ -420,6 +420,7 @@ pub(crate) fn page(
             }
             .into(),
             picker: String::new(),
+            selects: HashMap::new(),
             target: None,
             panel: String::new(),
             item: Value::Null,
@@ -562,6 +563,7 @@ struct Ops {
     error: String,
     tab: String,
     picker: String,
+    selects: HashMap<String, Entity<ui::forms::Select>>,
     target: Option<Entity<event_detail::TargetPicker>>,
     panel: String,
     item: Value,
@@ -956,6 +958,7 @@ impl Ops {
         self.target = None;
         self.agent_login = None;
         self.picker.clear();
+        self.selects.clear();
         self.panel.clear();
         self.secrets.clear();
         self.item = Value::Null;

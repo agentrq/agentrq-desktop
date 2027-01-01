@@ -309,15 +309,35 @@ impl Ops {
         )
     }
 
-    pub(super) fn choice(
-        &self,
+    pub(super) fn binary_choice(&self, key: &str, label: &str, on: bool, cx: &Cx) -> Stateful<Div> {
+        let weak = cx.weak_entity();
+        let field = key.to_owned();
+        ui::forms::segmented(
+            format!("toggle-{key}"),
+            label,
+            vec!["ON".into(), "OFF".into()],
+            usize::from(!on),
+            ui::forms::SegmentStyle::Default,
+            self.p,
+            move |i, _, cx| {
+                let _ = weak.update(cx, |o, cx| {
+                    if !o.busy {
+                        o.item[&field] = json!(i == 0);
+                        cx.notify()
+                    }
+                });
+            },
+        )
+    }
+    fn choice(
+        &mut self,
         key: &str,
         label: &str,
         choices: Vec<(String, String)>,
-        cx: &Cx,
+        cx: &mut Cx,
     ) -> Div {
-        let segmented = key == "assignee";
-        let mut form = col().gap(px(6.)).when(!key.starts_with("route-"), |d| {
+        use ui::forms::{Choice, Picked, Select, SelectKind};
+        let form = col().gap(px(6.)).when(!key.starts_with("route-"), |d| {
             d.child(
                 line()
                     .justify_between()
@@ -330,123 +350,40 @@ impl Ops {
                     }),
             )
         });
-        let open = self.picker == key;
-        if !segmented {
-            let current = choices
-                .iter()
-                .find(|(v, _)| v == s(&self.item[key]))
-                .map(|(_, title)| title.clone())
-                .unwrap_or_else(|| format!("Choose {}", label.to_lowercase()));
-            let picker = key.to_owned();
-            form = form.child(
-                self.action(format!("select-{key}"), "", cx, move |o, _| {
-                    o.picker = if open { String::new() } else { picker.clone() }
+        let current = s(&self.item[key]);
+        let field = self.selects.entry(key.into()).or_insert_with(|| {
+            let items = choices
+                .into_iter()
+                .map(|(id, name)| Choice {
+                    id,
+                    name,
+                    detail: String::new(),
                 })
-                .aria_label(format!("{label}: {current}"))
-                .border_1()
-                .when(key == "startEventId", |d| {
-                    d.font_family(ui::fonts::system_mono())
-                })
-                .border_color(rgb(self.p.rail))
-                .rounded(px(8.))
-                .px(px(12.))
-                .h(px(42.))
-                .child(
-                    grow()
-                        .truncate()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::NORMAL)
-                        .child(current),
-                )
-                .child(icon(
-                    r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
-                    14.,
-                    self.p.muted,
-                )),
-            );
-            if !open {
-                return form;
-            }
-        }
-        let mut row = if segmented {
-            line()
-                .gap_0()
-                .border_1()
-                .border_color(rgb(self.p.line))
-                .rounded(px(8.))
-                .p(px(4.))
-                .bg(rgb(if self.p.stage == ui::theme::DARK.stage {
-                    0x09090b
-                } else {
-                    0xf3f4f6
-                }))
-        } else {
-            col()
-                .border_1()
-                .border_color(rgb(self.p.line))
-                .rounded(px(8.))
-        };
-        if choices.is_empty() {
-            row = row.child(self.note("No options available."))
-        }
-
-        for (v, title) in choices {
+                .collect();
+            let field =
+                cx.new(|cx| Select::new(SelectKind::Select, label, items, current, self.p, cx));
             let k = key.to_owned();
-            let active = s(&self.item[key]) == v;
-            row = row.child(
-                self.action(format!("{key}/{v}"), title, cx, move |o, _| {
-                    if o.key == "V017" && !active {
-                        if k == "agent" {
-                            o.item["consent"] = json!(false);
-                            o.fields.remove("mode");
-                            o.fields.remove("model");
-                        }
-                        o.item["suggestions"] = Value::Null;
-                    }
-                    o.picker.clear();
-                    o.item[&k] = json!(v)
-                })
-                .when(!segmented, |d| d.justify_start().truncate())
-                .when(segmented, |d| {
-                    d.px(px(20.))
-                        .h(px(29.))
-                        .text_size(px(10.))
-                        .text_color(rgb(if active { self.p.ink } else { self.p.quiet }))
-                })
-                .when(segmented && active, |d| {
-                    d.bg(rgb(if self.p.stage == ui::theme::DARK.stage {
-                        0x27272a
-                    } else {
-                        self.p.stage
-                    }))
-                    .shadow(ui::theme::shadow_sm())
-                })
-                .when(active && !segmented, |d| {
-                    d.bg(rgb(self.p.hover))
-                        .border_1()
-                        .border_color(rgb(self.p.line))
-                }),
-            )
+            cx.subscribe(&field, move |o, source, event: &Picked, cx| {
+                if !o.busy && o.selects.get(&k) == Some(&source) {
+                    o.item[&k] = json!(event.0);
+                    cx.notify();
+                }
+            })
+            .detach();
+            field
+        });
+        if field.read(cx).selected().is_some_and(|v| v.id != current) {
+            field.update(cx, |v, cx| v.choose(current, cx));
         }
-        if segmented {
-            form.child(line().child(row))
-        } else {
-            form.child(
-                div()
-                    .id(format!("options-{key}"))
-                    .max_h(px(192.))
-                    .overflow_y_scroll()
-                    .child(row),
-            )
-        }
+        form.child(field.clone())
     }
     pub(super) fn options(
-        &self,
+        &mut self,
         key: &str,
         label: &str,
         source: &str,
         empty: bool,
-        cx: &Cx,
+        cx: &mut Cx,
     ) -> Div {
         let mut choices: Vec<_> = list(&self.data[source])
             .iter()
@@ -777,21 +714,34 @@ impl Ops {
             return form;
         }
         let agent = item["assignee"] != "human";
-        let who = self
-            .choice(
+        let caption = if step { "Assignee" } else { "Who works on it" };
+        let weak = cx.weak_entity();
+        let who = col()
+            .gap(px(6.))
+            .child(label(caption))
+            .child(ui::forms::segmented(
                 "assignee",
-                "Who works on it",
-                vec![
-                    ("agent".into(), "Agent".into()),
-                    ("human".into(), "Human".into()),
-                ],
-                cx,
-            )
-            .child(help(if agent {
-                "The workspace's agent picks the task up and works on it."
-            } else {
-                "The task waits for you. No agent works on it."
-            }));
+                caption,
+                vec!["Agent".into(), "Human".into()],
+                usize::from(!agent),
+                ui::forms::SegmentStyle::Default,
+                p,
+                move |i, _, cx| {
+                    let _ = weak.update(cx, |o, cx| {
+                        if !o.busy {
+                            o.item["assignee"] = json!(if i == 0 { "agent" } else { "human" });
+                            cx.notify()
+                        }
+                    });
+                },
+            ))
+            .when(!step, |d| {
+                d.child(help(if agent {
+                    "The workspace's agent picks the task up and works on it."
+                } else {
+                    "The task waits for you. No agent works on it."
+                }))
+            });
         let mut controls = div()
             .flex()
             .gap(px(24.))
@@ -799,26 +749,7 @@ impl Ops {
             .child(who.when(!self.narrow, |d| d.flex_1()));
         if agent {
             let on = item["allowAllCommands"] == true;
-            let switches = line()
-                .gap_0()
-                .border_1()
-                .border_color(rgb(p.line))
-                .p(px(4.))
-                .rounded(px(8.))
-                .bg(rgb(if dark { 0x09090b } else { 0xf3f4f6 }))
-                .children([(true, "ON"), (false, "OFF")].map(|(value, title)| {
-                    self.action(format!("yolo-{value}"), title, cx, move |o, _| {
-                        o.item["allowAllCommands"] = json!(value)
-                    })
-                    .h(px(29.))
-                    .px(px(20.))
-                    .text_size(px(10.))
-                    .text_color(rgb(if value == on { p.ink } else { p.quiet }))
-                    .when(on == value, |d| {
-                        d.bg(rgb(if dark { 0x27272a } else { p.stage }))
-                            .shadow(ui::theme::shadow_sm())
-                    })
-                }));
+            let switches = self.binary_choice("allowAllCommands", "YOLO mode", on, cx);
             controls = controls.child(
                 col()
                     .gap(px(6.))
