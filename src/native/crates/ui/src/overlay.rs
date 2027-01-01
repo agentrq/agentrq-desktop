@@ -956,7 +956,8 @@ impl Toast {
                     .right(px(10.))
                     .rounded(px(4.))
                     .p(px(2.))
-                    .hover(move |s| s.bg(rgb(close_hover)))
+                    .hover(|s| s)
+                    .child(crate::motion::feedback(close_hover, 1., 4.))
                     .child(crate::icons::icon(
                         r#"<path stroke-width="2.25" d="M6 6l12 12M18 6 6 18"/>"#,
                         16.,

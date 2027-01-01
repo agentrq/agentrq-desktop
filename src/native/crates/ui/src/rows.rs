@@ -76,6 +76,15 @@ pub fn button(
     p: Palette,
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    pressable(id, label, p).on_click(click)
+}
+
+/// The caller owns the click policy, including controls that accept only a single answer.
+pub fn pressable(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    p: Palette,
+) -> Stateful<Div> {
     crate::scale::target(div(), id)
         .role(Role::Button)
         .aria_label(label)
@@ -92,9 +101,11 @@ pub fn button(
             | crate::theme::Interaction::Danger => s.text_color(rgb(p.hover_ink())),
             _ => s,
         })
-        .child(crate::motion::control(p, RADIUS))
+        .when(
+            !matches!(p.interaction, Interaction::Selected | Interaction::Tab),
+            |d| d.child(crate::motion::control(p, RADIUS)),
+        )
         .focus_visible(focus_ring)
-        .on_click(click)
 }
 /// Drops the later clicks of a double click. An answered card goes and the
 /// next moves under the pointer, where the second click would answer it too.
@@ -437,7 +448,7 @@ impl TaskRow<'_> {
                 self.workspace,
                 self.time
             ),
-            p,
+            p.selectable(self.selected, Interaction::TaskRow),
             click,
         )
         .aria_selected(self.selected)
@@ -550,42 +561,47 @@ impl WorkspaceRow<'_> {
         } else {
             p.button
         };
-        button(id, self.name.to_owned(), p, click)
-            .role(Role::Link)
-            .aria_selected(self.open)
-            .min_h(px(28.))
-            .py(px(4.))
-            .px(px(6.))
-            .gap(px(8.))
-            .when(self.open, |d| d.bg(rgb(p.line)))
-            .child(circle(20., p, leading))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        text(self.name.to_owned(), 12., 16., color)
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate(),
-                    )
-                    .when(self.total > 1, |d| {
-                        d.child(
-                            text(
-                                detail,
-                                10.5,
-                                14.,
-                                match (self.working > 0, dark) {
-                                    (true, true) => 0x05df72,
-                                    (true, false) => 0x008236,
-                                    (false, true) => p.muted,
-                                    _ => p.quiet,
-                                },
-                            )
-                            .truncate(),
+        button(
+            id,
+            self.name.to_owned(),
+            p.selectable(self.open, Interaction::Navigation),
+            click,
+        )
+        .role(Role::Link)
+        .aria_selected(self.open)
+        .min_h(px(28.))
+        .py(px(4.))
+        .px(px(6.))
+        .gap(px(8.))
+        .when(self.open, |d| d.bg(rgb(p.line)))
+        .child(circle(20., p, leading))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    text(self.name.to_owned(), 12., 16., color)
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate(),
+                )
+                .when(self.total > 1, |d| {
+                    d.child(
+                        text(
+                            detail,
+                            10.5,
+                            14.,
+                            match (self.working > 0, dark) {
+                                (true, true) => 0x05df72,
+                                (true, false) => 0x008236,
+                                (false, true) => p.muted,
+                                _ => p.quiet,
+                            },
                         )
-                    }),
-            )
-            .when(self.queued > 0, |d| d.child(badge(self.queued, p)))
+                        .truncate(),
+                    )
+                }),
+        )
+        .when(self.queued > 0, |d| d.child(badge(self.queued, p)))
     }
 }
 pub struct MemberRow<'a> {
@@ -650,7 +666,7 @@ impl MemberRow<'_> {
                 button(
                     id,
                     format!("{}, {}, {}", self.name, self.task, self.tone.label()),
-                    p,
+                    p.selectable(self.open, Interaction::Navigation),
                     click,
                 )
                 .role(Role::Link)
@@ -705,15 +721,20 @@ pub fn navigation(
     p: Palette,
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    button(id, label.to_owned(), p, click)
-        .role(Role::Link)
-        .aria_selected(active)
-        .h(px(28.))
-        .px(px(6.))
-        .gap(px(8.))
-        .when(active, |d| d.bg(rgb(p.line)))
-        .child(icon(path, 16., p.quiet))
-        .child(title(label, p.ink))
+    button(
+        id,
+        label.to_owned(),
+        p.selectable(active, Interaction::Navigation),
+        click,
+    )
+    .role(Role::Link)
+    .aria_selected(active)
+    .h(px(28.))
+    .px(px(6.))
+    .gap(px(8.))
+    .when(active, |d| d.bg(rgb(p.line)))
+    .child(icon(path, 16., p.quiet))
+    .child(title(label, p.ink))
 }
 pub fn title_control(
     id: impl Into<ElementId>,
@@ -749,7 +770,8 @@ pub fn tabs(
         .children(items.iter().enumerate().map(|(i, label)| {
             let click = choose.clone();
             let key = choose.clone();
-            button(i, label.to_string(), p, move |_, w, cx| click(i, w, cx))
+            let color = p.selectable(i == selected, Interaction::Tab);
+            button(i, label.to_string(), color, move |_, w, cx| click(i, w, cx))
                 .role(Role::Tab)
                 .aria_selected(i == selected)
                 .on_key_down(move |ev, w, cx| {
@@ -772,12 +794,10 @@ pub fn tabs(
                 })
                 .px(px(10.))
                 .h(px(24.))
-                .child(text(
-                    label.to_string(),
-                    12.,
-                    16.,
-                    if i == selected { p.ink } else { p.quiet },
-                ))
+                .text_color(rgb(if i == selected { p.ink } else { p.quiet }))
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .child(label.to_string())
         }))
 }
 pub enum Feedback {

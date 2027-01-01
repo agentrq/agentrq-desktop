@@ -401,28 +401,7 @@ fn answer(
         cx.notify()
     })))
 }
-fn pressable(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    p: Palette,
-) -> Stateful<Div> {
-    ui::scale::target(row(), id)
-        .role(Role::Button)
-        .aria_label(label)
-        .cursor_pointer()
-        .rounded(px(6.))
-        .focusable()
-        .tab_stop(true)
-        .hover(move |s| match p.interaction {
-            ui::theme::Interaction::Navigation
-            | ui::theme::Interaction::Tab
-            | ui::theme::Interaction::Violet
-            | ui::theme::Interaction::Danger => s.text_color(rgb(p.hover_ink())),
-            _ => s,
-        })
-        .child(ui::motion::control(p, 6.))
-        .focus_visible(ui::rows::focus_ring)
-}
+use ui::rows::pressable;
 // Text tracking for the short, uppercase control labels.
 fn caps(label: &str, color: u32) -> Div {
     ui::rows::tracked(&label.to_uppercase(), 10., 0.7, color, FontWeight::SEMIBOLD)

@@ -112,6 +112,10 @@ pub enum Interaction {
     Violet,
     Card,
     TaskRow,
+    ProjectRow,
+    AgentRail,
+    Toolbar,
+    ToolbarDelete,
 }
 
 impl Palette {
@@ -120,6 +124,14 @@ impl Palette {
             interaction,
             ..self
         }
+    }
+
+    pub fn selectable(self, selected: bool, idle: Interaction) -> Self {
+        self.on(if selected {
+            Interaction::Selected
+        } else {
+            idle
+        })
     }
 
     pub fn hover_layer(self) -> (u32, f32) {
@@ -150,6 +162,9 @@ impl Palette {
                     (0xf5f3ff, 1.)
                 }
             }
+            ProjectRow => (pair(0xf3f4f6, 0x27272a), if dark { 0.6 } else { 1. }),
+            AgentRail => (pair(0xe5e7eb, 0x27272a), if dark { 0.7 } else { 0.6 }),
+            Toolbar | ToolbarDelete => (pair(0xf9fafb, 0x3f3f46), 1.),
             TaskRow => (pair(0xf9fafb, 0x27272a), if dark { 0.5 } else { 1. }),
         }
     }
@@ -157,7 +172,8 @@ impl Palette {
         use Interaction::*;
         let dark = self.stage == DARK.stage;
         match self.interaction {
-            Danger => {
+            Toolbar => self.accent,
+            Danger | ToolbarDelete => {
                 if dark {
                     0xff6467
                 } else {
@@ -183,11 +199,22 @@ impl Palette {
         }
     }
     pub fn press_ink(self) -> u32 {
-        if self.interaction == Interaction::Danger {
+        if matches!(
+            self.interaction,
+            Interaction::Danger | Interaction::ToolbarDelete
+        ) {
             0xe7000b
         } else {
             self.ink
         }
+    }
+    pub fn settings_shadow(self) -> Vec<gpui::BoxShadow> {
+        let color = if self.interaction == Interaction::Danger {
+            0xfb2c3633
+        } else {
+            0x0000000d
+        };
+        shadow(&[(10., 15., -3., color), (4., 6., -4., color)])
     }
     pub fn selected_fill(self) -> u32 {
         if self.stage == DARK.stage {
@@ -450,8 +477,26 @@ mod tests {
 #[test]
 fn hover_surfaces_keep_status_and_selection() {
     use Interaction::*;
+    assert_eq!(LIGHT.on(AgentRail).hover_layer(), (0xe5e7eb, 0.6));
+    assert_eq!(DARK.on(AgentRail).hover_layer(), (0x27272a, 0.7));
+    assert_eq!(LIGHT.on(ProjectRow).hover_layer(), (0xf3f4f6, 1.));
+    assert_eq!(DARK.on(ProjectRow).hover_layer(), (0x27272a, 0.6));
+    assert_eq!(DARK.on(Toolbar).hover_layer(), (0x3f3f46, 1.));
+    assert_eq!(LIGHT.on(Toolbar).hover_layer(), (0xf9fafb, 1.));
     assert_eq!(DARK.on(TaskRow).hover_layer(), (0x27272a, 0.5));
     for p in [LIGHT, DARK] {
+        assert_eq!(p.selectable(true, Navigation).hover_layer().1, 0.);
+        assert_eq!(p.selectable(false, Row).interaction, Row);
+        assert_eq!(p.on(Toolbar).hover_ink(), p.accent);
+        assert_eq!(p.on(ToolbarDelete).hover_ink(), p.on(Danger).hover_ink());
+        assert_eq!(
+            p.on(ToolbarDelete).hover_layer(),
+            p.on(Toolbar).hover_layer()
+        );
+        assert_ne!(
+            p.on(Danger).settings_shadow()[0].color,
+            p.settings_shadow()[0].color
+        );
         assert_eq!(p.on(Selected).hover_layer().1, 0.);
         assert_eq!(p.on(Tab).hover_layer().1, 0.);
         assert_eq!(p.on(Selected).hover_ink(), p.accent);

@@ -75,6 +75,23 @@ pub fn mix(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * t
 }
 
+/// Interpolate the explicit RGB ink of a glyph, which cannot inherit text color.
+pub fn tint(from: u32, to: u32, t: f32) -> u32 {
+    let channel = |shift: u32| {
+        let a = ((from >> shift) & 255) as f32;
+        let b = ((to >> shift) & 255) as f32;
+        (mix(a, b, t.clamp(0., 1.)).round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+#[test]
+fn ink_does_not_bleed_between_channels() {
+    assert_eq!(tint(0x00ff00, 0xff00fe, -1.), 0x00ff00);
+    assert_eq!(tint(0x00ff00, 0xff00fe, 0.5), 0x80807f);
+    assert_eq!(tint(0x00ff00, 0xff00fe, 2.), 0xff00fe);
+}
+
 pub fn slide(distance: f32, t: f32) -> Pixels {
     px(mix(distance, 0., t))
 }

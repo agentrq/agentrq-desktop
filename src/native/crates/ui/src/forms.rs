@@ -349,11 +349,7 @@ pub fn segmented(
             let all = choices.clone();
             let ink = if on { p.ink } else { p.quiet };
             // An unpicked pill darkens its words on hover; the picked one stays.
-            let surface = p.on(if on {
-                Interaction::Selected
-            } else {
-                Interaction::Tab
-            });
+            let surface = p.selectable(on || off, Interaction::Tab);
             let shown = if chat { name.to_uppercase() } else { name.clone() };
             button(i, name, surface, move |_, w, cx| {
                 if !off && !on {

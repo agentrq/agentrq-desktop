@@ -82,7 +82,7 @@ impl CopyButton {
 
 impl RenderOnce for CopyButton {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = w.with_id(self.id, |w| {
+        let state = w.with_id(self.id.clone(), |w| {
             w.use_keyed_state("copy-feedback", cx, |_, _| None::<Task<()>>)
         });
         let copied = state.read(cx).is_some();
@@ -96,8 +96,7 @@ impl RenderOnce for CopyButton {
             .debug_selector(|| "copy-button".into())
             .aria_label(label.clone())
             .tooltip(crate::tooltip::title(label))
-            .when(self.inline && !copied, |b| b.opacity(0.4))
-            .hover(move |s| s.opacity(1.).bg(rgb(self.hover)))
+            .child(crate::motion::feedback(self.hover, 1., 4.))
             .focus_visible(|s| rows::focus_ring(s.opacity(1.)))
             .on_mouse_down(MouseButton::Left, |_, w, cx| {
                 // Do not start a document selection or activate the link behind this button.
@@ -130,6 +129,9 @@ impl RenderOnce for CopyButton {
         if copied {
             button = button.child(rows::status_message("copied", "Copied", false))
         }
-        button
+        let faded = self.inline && !copied;
+        crate::motion::Hover(self.id, move |t: f32| {
+            button.when(faded, |b| b.opacity(0.4 + t * 0.6))
+        })
     }
 }
