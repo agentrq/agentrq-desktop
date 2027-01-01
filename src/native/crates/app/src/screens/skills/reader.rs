@@ -596,14 +596,25 @@ pub(super) fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &m
             FontWeight::BLACK,
         ));
     }
-    d = d.child(area.child(team_ui::field(editor, 16, p, cx).flex_none()));
-    let version = data["file"]["version"].clone();
-    let previous = t
-        .work
-        .originals
-        .entry(key.clone())
-        .or_insert(version)
-        .clone();
+    d = d.child(area.child(team_ui::field(editor.clone(), 16, p, cx).flex_none()));
+    // What the text started from. It moves on with the file until the person
+    // has typed something of their own, and then only when they say so.
+    let saved = json!({"content":content,"version":data["file"]["version"]});
+    let opened = t.work.originals.get(&key).cloned();
+    let clash = match opened_file(opened.as_ref(), &saved, editor.read(cx).value()) {
+        Opened::Current => false,
+        Opened::Follow => {
+            editor.update(cx, |e, cx| {
+                if e.value() != content {
+                    e.set_value(content, cx)
+                }
+            });
+            t.work.originals.insert(key.clone(), saved.clone());
+            false
+        }
+        Opened::Clash => true,
+    };
+    let previous = t.work.originals[&key]["version"].clone();
     let scope = s.clone();
     let skill_id = id.clone();
     let dest = s.route(&s.name, "");
@@ -654,8 +665,7 @@ pub(super) fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &m
                 .json(&payload)
             ),
                     move |t, _, _| {
-                        t.work.originals.remove(&name);
-                        t.work.fields.remove(&t.work.key(&name));
+                        t.forget_file(&name);
                         t.visit(dest)
                     },
                     cx,
@@ -669,8 +679,71 @@ pub(super) fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &m
             crate::screens::account::team_skill_delete_prompt(string(skill, "name"), file);
         tools=tools.child(warning(t,"confirm-remove-file","Delete file",message,p,cx,move|t,cx|{
             let dest=scope.route(&scope.name,"");
-            t.save(call!(r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&scope.team,&scope.ws,&sid,&scope.file)),move|t,_,_|t.visit(dest),cx)
+            let name=format!("{} / {} / {}",scope.ws,scope.name,scope.file);
+            t.save(call!(r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&scope.team,&scope.ws,&sid,&scope.file)),move|t,_,_|{t.forget_file(&name);t.visit(dest)},cx)
         }))
     }
+    if clash {
+        let name = format!("{} / {} / {file}", s.ws, s.name);
+        let mine = saved.clone();
+        let keep = name.clone();
+        d = d.child(
+            actions()
+                .child(hint(
+                    "Somebody else saved this file meanwhile. Saving yours replaces that.",
+                    p,
+                ))
+                .child(chip("Use the saved one", false, p, cx, move |t, _, _| {
+                    t.forget_file(&name);
+                    t.work.error.clear();
+                }))
+                .child(chip("Keep mine", false, p, cx, move |t, _, _| {
+                    t.work.originals.insert(keep.clone(), mine.clone());
+                    t.work.error.clear();
+                })),
+        );
+    }
     d.child(tools)
+}
+#[derive(Debug, PartialEq)]
+enum Opened {
+    Current,
+    Follow,
+    Clash,
+}
+/// How an open editor stands to the file as it is now saved.
+fn opened_file(opened: Option<&Value>, saved: &Value, text: &str) -> Opened {
+    match opened {
+        Some(opened) if opened == saved => Opened::Current,
+        Some(opened) if opened["content"] != text && saved["content"] != text => Opened::Clash,
+        _ => Opened::Follow,
+    }
+}
+#[test]
+fn an_open_file_follows_what_is_saved_until_it_is_edited() {
+    let at = |content: &str, version: u32| json!({"content":content,"version":version});
+    let one = at("one", 1);
+    for (opened, saved, text, expected) in [
+        (None, at("one", 1), "one", Opened::Follow),
+        (Some(&one), at("one", 1), "mine", Opened::Current),
+        // Nothing typed, or exactly what was typed is now saved.
+        (Some(&one), at("two", 2), "one", Opened::Follow),
+        (Some(&one), at("mine", 2), "mine", Opened::Follow),
+        (Some(&one), at("two", 2), "mine", Opened::Clash),
+        // Deleted and made again: another file with the same version.
+        (Some(&one), at("new", 1), "one", Opened::Follow),
+        (Some(&one), at("new", 1), "mine", Opened::Clash),
+    ] {
+        assert_eq!(
+            opened_file(opened, &saved, text),
+            expected,
+            "{saved} {text}"
+        );
+    }
+}
+impl Desktop {
+    fn forget_file(&mut self, name: &str) {
+        self.work.originals.remove(name);
+        self.work.fields.retain(|(_, k), _| k != name);
+    }
 }

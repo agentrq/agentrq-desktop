@@ -222,6 +222,85 @@ pub(super) fn reconcile(
     Ok(patch)
 }
 
+/// Read a step or a trigger again and send what the person changed in it. One
+/// request for both, as the page may be left in between.
+async fn save_task(
+    api: Api,
+    parent: String,
+    key: String,
+    step: bool,
+    base: Value,
+    mut mine: Value,
+) -> Result<Value> {
+    let (now, source, noun) = if step {
+        let now = json!(get_workflows_id_steps(&parent).send(&api).await?);
+        (now, "workflowSteps", "step")
+    } else {
+        let now = json!(get_events_id_triggers(&parent).send(&api).await?);
+        (now, "eventTriggers", "trigger")
+    };
+    let Some(saved) = list(&now[source]).iter().find(|v| id(v) == key) else {
+        let why =
+            format!("This {noun} was deleted somewhere else. Copy your draft before closing.");
+        return Ok(json!({"now":now,"error":why}));
+    };
+    let result = reconcile(&base, &mut mine, saved, step);
+    let mut reply = json!({"mine":mine,"opened":fields(saved)});
+    match result {
+        Err(clashes) => {
+            reply["conflict"] = json!(true);
+            reply["clashes"] = clashes;
+        }
+        Ok(patch) if patch == json!({}) => {}
+        Ok(_) if now["updatesKeepOmitted"] != true => {
+            reply["error"] =
+                json!("This server cannot safely save partial edits. Your draft is still here.");
+        }
+        Ok(patch) => {
+            if step {
+                patch_workflows_id_steps_step_id(&parent, &key, &Default::default())
+                    .json(&patch)
+                    .send(&api)
+                    .await?;
+            } else {
+                patch_events_id_triggers_trigger_id(&parent, &key, &Default::default())
+                    .json(&patch)
+                    .send(&api)
+                    .await?;
+            }
+        }
+    }
+    reply["now"] = now;
+    Ok(reply)
+}
+#[tokio::test]
+async fn a_step_is_read_and_saved_in_one_go() {
+    use crate::shell::actions::test_server::{TestServer, reply};
+    let body =
+        r#"{"workflowSteps":[{"id":"s","title":"Old","body":"b"}],"updatesKeepOmitted":true}"#;
+    for (key, title, base, sent, kind) in [
+        ("s", "New", "Old", 2, ""),
+        ("s", "Old", "Old", 1, ""),
+        ("s", "New", "Older", 1, "conflict"),
+        ("gone", "New", "Old", 1, "error"),
+    ] {
+        let server = TestServer::start(move |req| match req.method.as_str() {
+            "GET" => reply("200 OK", &[], body),
+            _ => reply("200 OK", &[], "{}"),
+        })
+        .await;
+        let base = json!({"id":"s","title":base,"body":"b"});
+        let mut mine = fields(&base);
+        mine["title"] = json!(title);
+        let api = Api::new(&server.url).unwrap();
+        let (parent, key) = ("w".to_owned(), key.to_owned());
+        let said = save_task(api, parent, key, true, base, mine).await.unwrap();
+        assert_eq!(server.requests().len(), sent, "{said}");
+        let refused = crate::shell::receipt::refused(&said);
+        assert_eq!(refused.is_some(), !kind.is_empty(), "{said}");
+        assert!(kind.is_empty() || !said[kind].is_null(), "{said}");
+    }
+}
 impl Ops {
     fn resolve_clash(&mut self, key: &str) {
         if let Some(clashes) = self.item["clashes"].as_object_mut() {
@@ -245,76 +324,40 @@ impl Ops {
         let step = self.key == "V029";
         let key = id(&self.item);
         let parent = self.id.clone();
-        self.request(
+        let (rows, source) = if step {
+            ("steps", "workflowSteps")
+        } else {
+            ("triggers", "eventTriggers")
+        };
+        let mut mine = fields(&self.item);
+        mine["title"] = json!(self.val("title", cx));
+        mine["body"] = json!(self.fields["body"].read(cx).value());
+        let base = if self.item["opened"].is_object() {
+            self.item["opened"].clone()
+        } else {
+            let Some(row) = list(&self.data[rows]).iter().find(|v| id(v) == key) else {
+                return;
+            };
+            row.clone()
+        };
+        self.execute(
+            true,
             cx,
-            move |api| async move {
-                if step {
-                    Ok(json!(get_workflows_id_steps(&parent).send(&api).await?))
-                } else {
-                    Ok(json!(get_events_id_triggers(&parent).send(&api).await?))
+            move |api| save_task(api, parent, key, step, base, mine),
+            move |o, reply, cx| {
+                if let Some(now) = reply["now"][source].as_array() {
+                    o.data[rows] = json!(now);
                 }
-            },
-            move |o, response, cx| {
-                let (rows, source, noun) = if step {
-                    ("steps", "workflowSteps", "step")
+                if reply["mine"].is_object() {
+                    o.apply_task_fields(&reply["mine"], cx);
+                    o.item["opened"] = reply["opened"].clone();
+                }
+                if let Some(why) = reply["error"].as_str() {
+                    o.error = why.into();
+                } else if reply["conflict"] == true {
+                    o.item["clashes"] = reply["clashes"].clone();
                 } else {
-                    ("triggers", "eventTriggers", "trigger")
-                };
-                let Some(saved) = list(&response[source]).iter().find(|v| id(v) == key) else {
-                    o.data[rows] = response[source].clone();
-                    o.error = format!(
-                        "This {noun} was deleted somewhere else. Copy your draft before closing."
-                    );
-                    return;
-                };
-                let mut mine = fields(&o.item);
-                mine["title"] = json!(o.val("title", cx));
-                mine["body"] = json!(o.fields["body"].read(cx).value());
-                let base = if o.item["opened"].is_object() {
-                    &o.item["opened"]
-                } else {
-                    let Some(row) = list(&o.data[rows]).iter().find(|v| id(v) == key) else {
-                        return;
-                    };
-                    row
-                };
-                let result = reconcile(base, &mut mine, saved, step);
-                o.apply_task_fields(&mine, cx);
-                o.item["opened"] = fields(saved);
-                o.data[rows] = response[source].clone();
-                let patch = match result {
-                    Err(clashes) => {
-                        o.item["clashes"] = clashes;
-                        return;
-                    }
-                    Ok(v) => v,
-                };
-                if patch == json!({}) {
                     o.saved(Value::Null, cx);
-                    return;
-                }
-                if response["updatesKeepOmitted"] != true {
-                    o.error =
-                        "This server cannot safely save partial edits. Your draft is still here."
-                            .into();
-                    return;
-                }
-                if step {
-                    save!(
-                        o,
-                        cx,
-                        patch_workflows_id_steps_step_id(&o.id, &key, &Default::default())
-                            .json(&patch),
-                        Ops::saved
-                    )
-                } else {
-                    save!(
-                        o,
-                        cx,
-                        patch_events_id_triggers_trigger_id(&o.id, &key, &Default::default())
-                            .json(&patch),
-                        Ops::saved
-                    )
                 }
             },
         )

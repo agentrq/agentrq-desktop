@@ -115,7 +115,12 @@ fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<(&[String], bool)>,
     }
     t.work.set("importing", chosen.is_some().to_string());
     let (team, ws) = (s.team.clone(), s.ws.clone());
-    t.save(
+    let ask = if chosen.is_some() {
+        super::Ask::Write
+    } else {
+        super::Ask::Question
+    };
+    t.submit(
         move |api| async move {
             if personal {
                 Ok(json!(
@@ -137,6 +142,7 @@ fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<(&[String], bool)>,
                 ))
             }
         },
+        ask,
         move |t, report, cx| {
             if t.work.value("Repository URL", cx).trim() != url {
                 return;

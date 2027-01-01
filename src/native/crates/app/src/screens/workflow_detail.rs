@@ -558,7 +558,11 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |o, e: &MouseDownEvent, _, _| {
-                        o.drag = Some((key.clone(), e.position, origin, false));
+                        // A layout is not sent while another answer is due, and
+                        // that answer closes the form a click would open.
+                        if !o.busy {
+                            o.drag = Some((key.clone(), e.position, origin, false));
+                        }
                     }),
                 )
                 // Released where it was pressed, without moving: a click.
@@ -584,8 +588,10 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             card = card
                 .cursor_pointer()
                 .on_click(cx.listener(move |o, _, _, cx| {
-                    o.open("Step", step.clone());
-                    cx.notify()
+                    if !o.busy {
+                        o.open("Step", step.clone());
+                        cx.notify()
+                    }
                 }));
         }
         chart = chart.child(card.hint(tip, Side::Top, p))
@@ -708,12 +714,13 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                 o.data["text"] = json!(written);
                 return;
             }
-            o.request(
+            o.execute(
+                true,
                 cx,
                 move |api| async move {
                     let now = get_workflows_id_text(&key).send(&api).await?;
                     if json!(now.version) != version {
-                        return Ok(json!(now));
+                        return Ok(json!({"conflict":true,"latest":now}));
                     }
                     put_workflows_id_text(
                         &key,
@@ -751,7 +758,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                         }
                     } else {
                         o.panel = "Conflict".into();
-                        o.item = d
+                        o.item = d["latest"].clone()
                     }
                 },
             )

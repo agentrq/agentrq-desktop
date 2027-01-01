@@ -251,11 +251,9 @@ fn device_save(
                 return;
             }
             t.work.values.remove(&pending);
-            if t.work.scope() != pending.0 {
-                return;
-            }
             match result {
-                Ok(n) => done(t, n),
+                Ok(n) if t.work.scope() == pending.0 => done(t, n),
+                Ok(_) => {}
                 Err(e) => t.toast = Some(e),
             }
             cx.notify();
@@ -274,38 +272,35 @@ fn commit(t: &mut Desktop, id: String, base: Value, draft: Value, cx: &mut Cx) {
         t.toast = Some("No changes to save".into());
         return;
     }
-    let workspace = id.clone();
-    let finish = move |t: &mut Desktop, data: Value, cx: &mut Cx| {
-        if let Some(conflicts) = data["conflicts"].as_object() {
-            t.work.conflicts.insert(t.work.scope(), conflicts.clone());
-            return;
-        }
-        if voice_changed {
-            device_save(
-                t,
-                "voice-saving",
-                json!({format!("stt_lang_{id}"):spoken}),
-                cx,
-                move |t, _| {
-                    #[cfg(feature = "voice")]
-                    t.voice_languages.insert(id, spoken);
-                    t.work.clear();
-                    t.toast = Some(UPDATED.into());
-                },
-            );
-        } else {
-            t.work.clear();
-            t.toast = Some(UPDATED.into());
-        }
-    };
+    // The language is this device's, so it does not wait for the server: the
+    // page may be left before that answers.
+    if voice_changed {
+        let prefs = json!({format!("stt_lang_{id}"):spoken});
+        #[cfg(feature = "voice")]
+        t.voice_languages.insert(id.clone(), spoken.clone());
+        device_save(t, "voice-saving", prefs, cx, move |t, _| {
+            if changed {
+                t.work.set("voice-saved", spoken);
+            } else {
+                t.work.clear();
+                t.toast = Some(UPDATED.into());
+            }
+        });
+    }
     if changed {
+        let sent = t.work.snapshot(cx);
         t.save(
-            move |api| save_settings(api, workspace, base, draft),
-            finish,
+            move |api| save_settings(api, id, base, draft),
+            move |t, data, cx| {
+                if let Some(conflicts) = data["conflicts"].as_object() {
+                    t.work.conflicts.insert(t.work.scope(), conflicts.clone());
+                    return;
+                }
+                t.work.clear_sent(&sent, cx);
+                t.toast = Some(UPDATED.into());
+            },
             cx,
         )
-    } else {
-        finish(t, Value::Null, cx)
     }
 }
 fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &Cx) -> Div {

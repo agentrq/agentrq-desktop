@@ -678,7 +678,7 @@ fn slack_url(channel: &Value, files: bool) -> Result<&str, &'static str> {
 
 fn connect_slack(t: &mut Desktop, id: &str, files: bool, cx: &mut Cx) {
     // OAuth URLs expire and are single use. Recheck the grant at click time.
-    t.save(
+    t.look_up(
         call!(r::get_workspaces_id(id)),
         move |t, data, cx| match slack_url(&data["workspace"]["slack"], files) {
             Ok(url) => t.open_account_page(url.into(), cx),

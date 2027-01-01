@@ -305,6 +305,34 @@ impl Pages {
         self.fields.retain(|(k, _), _| k != path);
         self.values.retain(|(k, _), _| k != path);
     }
+    /// What the form on show holds, to compare once its save is answered.
+    fn snapshot(&self, cx: &gpui::App) -> Sent {
+        let scope = self.scope();
+        let fields = self.fields.iter().filter(|((k, _), _)| *k == scope);
+        let values = self.values.iter().filter(|((k, _), _)| *k == scope);
+        Sent {
+            fields: fields
+                .map(|(k, e)| (k.clone(), e.read(cx).value().to_owned()))
+                .collect(),
+            values: values.map(|(k, v)| (k.clone(), v.clone())).collect(),
+        }
+    }
+    /// Start over from what was saved, but keep what was typed since.
+    fn clear_sent(&mut self, sent: &Sent, cx: &gpui::App) {
+        let now = self.snapshot(cx);
+        let typed = now.fields.into_iter().filter_map(|(k, text)| {
+            let editor = self.fields.get(&k)?.clone();
+            (sent.fields.get(&k) != Some(&text)).then_some((k, editor))
+        });
+        let typed: Vec<_> = typed.collect();
+        let picked = now.values.into_iter();
+        let picked: Vec<_> = picked
+            .filter(|(k, v)| sent.values.get(k) != Some(v))
+            .collect();
+        self.clear();
+        self.fields.extend(typed);
+        self.values.extend(picked);
+    }
     fn refresh(&mut self) {
         self.charts.clear();
         self.set("hover-period", "");
@@ -691,7 +719,12 @@ impl Desktop {
         }
         if self.work.data.is_none() && !self.work.loading && self.work.error.is_empty() {
             self.work.loading = true;
-            self.run_request(request, false, |t, data, _| t.work.data = Some(data), cx);
+            self.run_request(
+                request,
+                Ask::Read,
+                |t, data, _| t.work.data = Some(data),
+                cx,
+            );
         }
         self.work.data.clone()
     }
@@ -732,6 +765,25 @@ impl Desktop {
         done: impl FnOnce(&mut Desktop, Value, &mut Cx) + 'static,
         cx: &mut Cx,
     ) {
+        self.submit(request, Ask::Write, done, cx)
+    }
+    /// A button that only asks for something: nothing of it is saved, so
+    /// nothing is said of it once the page was left.
+    fn look_up<F: Future<Output = ApiResult<Value>> + Send + 'static>(
+        &mut self,
+        request: impl FnOnce(Api) -> F + Send + 'static,
+        done: impl FnOnce(&mut Desktop, Value, &mut Cx) + 'static,
+        cx: &mut Cx,
+    ) {
+        self.submit(request, Ask::Question, done, cx)
+    }
+    fn submit<F: Future<Output = ApiResult<Value>> + Send + 'static>(
+        &mut self,
+        request: impl FnOnce(Api) -> F + Send + 'static,
+        ask: Ask,
+        done: impl FnOnce(&mut Desktop, Value, &mut Cx) + 'static,
+        cx: &mut Cx,
+    ) {
         if self.work.saving {
             return;
         }
@@ -741,15 +793,16 @@ impl Desktop {
             return;
         }
         self.work.saving = true;
-        self.run_request(request, true, done, cx);
+        self.run_request(request, ask, done, cx);
     }
     fn run_request<F: Future<Output = ApiResult<Value>> + Send + 'static>(
         &mut self,
         request: impl FnOnce(Api) -> F + Send + 'static,
-        write: bool,
+        ask: Ask,
         done: impl FnOnce(&mut Desktop, Value, &mut Cx) + 'static,
         cx: &mut Cx,
     ) {
+        let write = ask != Ask::Read;
         let api = cx
             .try_global::<terminal::SessionClient>()
             .map(|a| a.0.clone());
@@ -787,7 +840,9 @@ impl Desktop {
                     t.dispatch(Command::Device(json!({"clearWorkspace":old})));
                 }
                 if write && route != t.path {
-                    t.answered_elsewhere(&route, result);
+                    if ask == Ask::Write {
+                        t.answered_elsewhere(&route, result);
+                    }
                     cx.notify();
                     return;
                 }
@@ -881,6 +936,17 @@ impl Desktop {
             Err(_) => {}
         }
     }
+}
+/// What a request of a page is: its contents, a change, or a button's question.
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    Read,
+    Write,
+    Question,
+}
+struct Sent {
+    fields: HashMap<(String, String), String>,
+    values: HashMap<(String, String), String>,
 }
 fn next_retry(delay: u64) -> u64 {
     delay.saturating_mul(2).clamp(1, 30)
@@ -1403,5 +1469,25 @@ mod tests {
                 assert_eq!(d.account == "the rest", rest, "{answer}");
             });
         }
+    }
+    #[gpui::test]
+    fn what_is_typed_during_a_save_stays(cx: &mut TestAppContext) {
+        let app = cx.new(|_| Desktop::new("/workspaces/w0/settings".into(), true, false));
+        app.update(cx, |d, cx| {
+            let p = ui::theme::LIGHT;
+            let mission = d.field("Mission", "saved", 4, p, cx);
+            let name = d.field("Name", "shop", 1, p, cx);
+            d.work.set("icon", "a");
+            d.work.set("color", "red");
+            let sent = d.work.snapshot(cx);
+            mission.update(cx, |e, cx| e.set_value("typed since", cx));
+            d.work.set("color", "blue");
+            d.work.clear_sent(&sent, cx);
+            assert_eq!(d.work.value("Mission", cx), "typed since");
+            assert_eq!((d.work.get("icon"), d.work.get("color")), ("", "blue"));
+            // What was sent starts over from the saved text.
+            assert_ne!(d.field("Name", "store", 1, p, cx), name);
+            assert_eq!(d.work.value("Name", cx), "store");
+        });
     }
 }
