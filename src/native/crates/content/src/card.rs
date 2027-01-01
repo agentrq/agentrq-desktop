@@ -296,7 +296,36 @@ fn resolve(v: &V, model: &V, scope: &str) -> V {
         _ => v.clone(),
     }
 }
+/// Lower-cased words, one space apart.
+fn words(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let words = lower.split(|c: char| !c.is_alphanumeric());
+    words
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+fn strings(value: &V, out: &mut Vec<String>) {
+    match value {
+        V::String(s) => out.push(words(s)),
+        V::Array(items) => items.iter().for_each(|v| strings(v, out)),
+        V::Object(map) => map.values().for_each(|v| strings(v, out)),
+        _ => {}
+    }
+}
 impl Surface {
+    /// Whether the card already says a message's words, in order, among its
+    /// components and data, so the text need not be drawn above it.
+    pub fn shows(&self, text: &str) -> bool {
+        let wanted = words(text);
+        if wanted.is_empty() {
+            return true;
+        }
+        let mut shown = vec![];
+        self.components.iter().for_each(|v| strings(v, &mut shown));
+        strings(&self.model, &mut shown);
+        format!(" {} ", shown.join(" ")).contains(&format!(" {wanted} "))
+    }
     pub fn compile(&self) -> Card {
         let map = self
             .components
@@ -1639,4 +1668,19 @@ mod tests {
         s.components[0]["children"] = json!(["root"]);
         assert_eq!(s.compile().nodes.len(), 16);
     }
+}
+
+#[::core::prelude::v1::test]
+fn a_card_that_says_the_message_stands_alone() {
+    let surface = Surface {
+        id: "s".into(),
+        components: vec![json!({"component": "Text", "text": "## Which way, then?"})],
+        model: json!({"note": ["Half", "up"]}),
+        status: Status::default(),
+    };
+    for said in ["", "which way then", "Then? Half up."] {
+        assert!(surface.shows(said), "{said}");
+    }
+    assert!(!surface.shows("Which way should I round?"));
+    assert!(!surface.shows("hich way"));
 }

@@ -1752,6 +1752,13 @@ impl Desktop {
                     .copied()
                     .unwrap_or_else(|| AccountClock::new("browser"))
                     .0;
+                // A reply's words stay above its card unless the card says them.
+                let said = m.metadata["type"] != "a2ui"
+                    || thread.chat.collapsed.contains(&m.id)
+                    || m.surface.as_ref().is_none_or(|s| s.shows(&m.text));
+                if let Some(doc) = m.document.as_ref().filter(|_| !said) {
+                    block = block.child(doc.view(view).mb(px(12.)));
+                }
                 block.child(
                     div()
                         .when(thread.chat.collapsed.contains(&m.id), |d| {
