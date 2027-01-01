@@ -1315,7 +1315,16 @@ fn options(
                     e
                 })
                 .clone();
-            panel = panel.child(select);
+            // The compact select in the web's boxed field.
+            panel = panel.child(
+                div()
+                    .py(px(2.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(if t.dark { 0x09090b } else { 0xf9fafb }))
+                    .child(select),
+            );
             if workflow {
                 panel = panel.child(text(
                     "Runs the whole pipeline, not just one event",
@@ -1787,7 +1796,8 @@ fn task_tools(
         } else {
             t.work.get("option") == opt
         };
-        let active = on
+        // The web marks a button for what is set, not for its open popover.
+        let active = on && matches!(opt, "Default" | "YOLO")
             || opt == "Fork" && target != home
             || opt == "Wait for" && !t.work.get("blockers").is_empty()
             || opt == "On completion" && t.work.get("trigger").contains(':')
@@ -1803,6 +1813,8 @@ fn task_tools(
             ("Wait for", true, true) => (0xffb900, 0x392415, 0x973c00),
             ("Schedule", true, false) => (0x1447e6, 0xeff6ff, 0xbedbff),
             ("Schedule", true, true) => (0x51a2ff, 0x172442, 0x193cb8),
+            ("On completion", true, false) => (0x8200db, 0xfaf5ff, 0xe9d4ff),
+            ("On completion", true, true) => (0xc27aff, 0x2b1a3f, 0x6e11b0),
             (_, true, _) => (p.stage, p.ink, p.line),
             (_, false, _) => (p.quiet, if t.dark { p.line } else { 0xf3f4f6 }, p.line),
         };
