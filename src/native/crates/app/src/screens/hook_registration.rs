@@ -79,6 +79,59 @@ fn more(o: &mut Ops, cx: &mut Cx) {
         }
     )
 }
+fn request_label(d: &Value) -> String {
+    let mut label = list(&d["eventNames"])
+        .iter()
+        .map(s)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let error = s(&d["error"]);
+    if !error.is_empty() {
+        if !label.is_empty() {
+            label.push_str(" · ");
+        }
+        label.push_str(error);
+    }
+    if label.is_empty() {
+        label.push_str(match s(&d["status"]) {
+            "queued" => "Waiting for its turn",
+            "processing" => "Running the hook",
+            "routed" => "Firing its events",
+            "ignored" => "Nothing to fire",
+            "duplicate" => "Seen before, so not run again",
+            _ => "Fired nothing",
+        })
+    }
+    let attempts = count(&d["attempts"]);
+    if attempts > 1 {
+        label.push_str(&format!(" · {attempts} attempts"));
+    }
+    label
+}
+
+#[std::prelude::v1::test]
+fn requests_show_outcomes_and_only_count_retries() {
+    assert_eq!(
+        request_label(&json!({"eventNames":["request.received"],"attempts":1})),
+        "request.received"
+    );
+    assert_eq!(
+        request_label(&json!({"eventNames":["a","b"],"error":"late","attempts":2})),
+        "a, b · late · 2 attempts"
+    );
+    assert_eq!(request_label(&json!({"error":"denied"})), "denied");
+    for (status, label) in [
+        ("queued", "Waiting for its turn"),
+        ("processing", "Running the hook"),
+        ("routed", "Firing its events"),
+        ("ignored", "Nothing to fire"),
+        ("duplicate", "Seen before, so not run again"),
+        ("other", "Fired nothing"),
+    ] {
+        assert_eq!(request_label(&json!({"status":status})), label);
+    }
+}
+
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let reg = o.data["registration"].clone();
     if reg.is_null() {
@@ -227,14 +280,16 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .child(o.action("retry-runs", "Try again", cx, Ops::reload));
         }
         let query = o.val("search", cx).to_lowercase();
-        page = page.child(o.search("deliveries", cx));
+        page = page.child(wrap().child(col().flex_1().child(text("Requests",14.,20.,p.ink).font_weight(FontWeight::BOLD))
+            .child(o.note("What the provider sent, newest first. Your server keeps them for a while; a failed one can be replayed.")))
+            .child(o.search("requests",cx)));
         let deliveries = list(&o.data["deliveries"]);
         if deliveries.is_empty() {
-            return page.child(o.note("No deliveries yet."));
+            return page.child(o.note("No requests yet."));
         }
         let groups = run_groups(
             deliveries.iter().filter(|d| {
-                format!("{} {} {}", d["eventNames"], s(&d["error"]), s(&d["status"]))
+                format!("{} {}", request_label(d), s(&d["status"]))
                     .to_lowercase()
                     .contains(&query)
             }),
@@ -243,6 +298,18 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         );
         if groups.is_empty() {
             page = page.child(o.note("No matching deliveries."))
+        }
+        let wide = !o.narrow;
+        if wide && !groups.is_empty() {
+            page = page.child(
+                line()
+                    .pl(px(28.))
+                    .gap(px(12.))
+                    .child(o.note("Request").flex_1())
+                    .child(o.note("Took").w(px(56.)).text_right())
+                    .child(div().w(px(44.)))
+                    .child(o.note("Received").w(px(64.)).text_right()),
+            );
         }
         for (label, items) in groups {
             page = page.child(o.group_heading(
@@ -261,30 +328,40 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             page = page.child(section.render(|index| {
                 let d = items[index];
                 let key = id(d);
-                let names = list(&d["eventNames"])
-                    .iter()
-                    .map(s)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let status = s(&d["status"]);
-
-                wrap()
+                let label = request_label(d);
+                let duration = count(&d["durationMs"]);
+                line()
                     .pl(px(28.))
                     .gap(px(12.))
                     .min_h(px(40.))
-                    .child(run_icon(status, p))
-                    .child(
-                        grow()
-                            .child(format!("{status}   {names}"))
-                            .child(o.note(s(&d["error"]).to_owned())),
-                    )
+                    .child(run_icon(s(&d["status"]), p))
                     .child(tipped(
-                        o.note(format!(
-                            "{} attempts · {} ms · {}",
-                            count(&d["attempts"]),
-                            count(&d["durationMs"]),
-                            age(&d["receivedAt"])
-                        )),
+                        text(label.clone(), 12., 18., p.ink)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .when(!list(&d["eventNames"]).is_empty(), |d| {
+                                d.font_family(ui::fonts::system_mono())
+                            }),
+                        format!("label-{key}"),
+                        label,
+                    ))
+                    .when(wide, |r| {
+                        r.child(
+                            o.note(if duration == 0 {
+                                String::new()
+                            } else {
+                                format!("{duration} ms")
+                            })
+                            .w(px(56.))
+                            .text_right(),
+                        )
+                    })
+                    .when(wide && d["replayable"] != true, |r| {
+                        r.child(div().w(px(44.)))
+                    })
+                    .child(tipped(
+                        o.note(age(&d["receivedAt"])).w(px(64.)).text_right(),
                         format!("received-{key}"),
                         full_time(&d["receivedAt"]),
                     ))
