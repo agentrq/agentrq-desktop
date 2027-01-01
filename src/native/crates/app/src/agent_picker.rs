@@ -405,6 +405,7 @@ pub struct Picker {
     pub unverified: HashSet<String>,
     pub checking: bool,
     pub machine_form: bool,
+    pub workspace_form: bool,
     registry: Items,
     picked: Vec<String>,
     machine_name: String,
@@ -490,6 +491,7 @@ impl Picker {
             registry,
             checking: false,
             machine_form: false,
+            workspace_form: false,
             unverified: HashSet::new(),
             picked: vec![live.agent.clone(), draft.agent.clone()],
             live,
@@ -1207,11 +1209,9 @@ impl Render for Picker {
         if self.adding {
             main = main.child(self.add(&agents, cx))
         } else {
-            main = main.child(self.model_column(
-                &a,
-                self.machine_form && w.viewport_size().width >= px(1100.),
-                cx,
-            ));
+            let wide =
+                (self.machine_form || self.workspace_form) && w.viewport_size().width >= px(1100.);
+            main = main.child(self.model_column(&a, wide, cx));
             if !a.efforts.is_empty() {
                 let mut items = scroll("efforts-list")
                     .role(Role::RadioGroup)
@@ -1227,15 +1227,13 @@ impl Render for Picker {
                     ))
                 }
                 let mut side = col()
-                    .w(px(
-                        if self.machine_form && w.viewport_size().width >= px(1100.) {
-                            144.
-                        } else if w.viewport_size().width < px(420.) {
-                            108.
-                        } else {
-                            128.
-                        },
-                    ))
+                    .w(px(if wide {
+                        144.
+                    } else if w.viewport_size().width < px(420.) {
+                        108.
+                    } else {
+                        128.
+                    }))
                     .max_w(relative(0.37))
                     .flex_none()
                     .bg(rgb(if p.stage == DARK.stage {

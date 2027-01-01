@@ -305,6 +305,7 @@ pub(crate) fn page(
             modal: Default::default(),
             navigation: Default::default(),
             dialog_scroll: Default::default(),
+            workspace_scroll: Default::default(),
             owner,
             key,
             id,
@@ -417,6 +418,7 @@ struct Ops {
     modal: std::cell::RefCell<Option<Div>>,
     navigation: crate::shell::keyboard::Navigation,
     dialog_scroll: ScrollHandle,
+    workspace_scroll: ScrollHandle,
     owner: WeakEntity<Desktop>,
     key: &'static str,
     id: String,
@@ -1399,6 +1401,8 @@ impl Render for Ops {
                     })),
             )
         }
+        let focus_workspace =
+            self.picker == "workspaceId" && !self.fields.contains_key("workspace-search");
         let focus_name = self.panel == "New event" && !self.fields.contains_key("name");
         if !self.data.is_null() {
             page = page.child(match self.key {
@@ -1432,6 +1436,10 @@ impl Render for Ops {
         }
         let panel = self.modal.take();
         let scope = self.navigation.dialog(panel.is_some(), window, cx);
+        if focus_workspace && let Some(editor) = self.fields.get("workspace-search") {
+            window.focus(&editor.focus_handle(cx), cx);
+            editor.update(cx, |e, cx| e.select_all(cx));
+        }
         if focus_name && let Some(editor) = self.fields.get("name") {
             window.focus(&editor.focus_handle(cx), cx);
         }

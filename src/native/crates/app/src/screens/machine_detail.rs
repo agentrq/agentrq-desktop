@@ -1378,6 +1378,68 @@ fn simultaneous_blockers() {
     data["machine"]["needsConfirmation"] = json!(true);
     assert_eq!(launch_blockers(&data, "w", &pick, false).len(), 1);
 }
+// Zero means there is no highlighted row yet.
+fn next_target(current: usize, count: usize, down: bool) -> usize {
+    match (count, down) {
+        (0, _) => 0,
+        (_, true) => current % count + 1,
+        (_, false) if current <= 1 || current > count => count,
+        _ => current - 1,
+    }
+}
+fn workspace_options<'a>(spaces: &'a [Value], query: &str) -> Vec<(&'a Value, Option<&'a Value>)> {
+    let by_id: HashMap<_, _> = spaces.iter().map(|v| (s(&v["id"]), v)).collect();
+    let mut choices = spaces
+        .iter()
+        .filter(|v| s(&v["name"]).to_lowercase().contains(query))
+        .map(|v| {
+            let parent = by_id.get(s(&v["forkOfId"])).copied();
+            (v, parent)
+        })
+        .collect::<Vec<_>>();
+    choices.sort_by_cached_key(|(v, parent)| {
+        (
+            crate::model::natural_name(s(&parent.unwrap_or(v)["name"])),
+            id(parent.unwrap_or(v)),
+            parent.is_some(),
+            crate::model::natural_name(s(&v["name"])),
+        )
+    });
+    choices
+}
+#[std::prelude::v1::test]
+fn workspace_search_order_and_keys() {
+    let spaces = json!([{"id":"f","name":"Sky-west","forkOfId":"p"},{"id":"z","name":"Zoom","forkOfId":"missing"},{"id":"p","name":"Sky"}]);
+    let rows = workspace_options(list(&spaces), "");
+    assert_eq!(
+        rows.iter().map(|(w, _)| id(w)).collect::<Vec<_>>(),
+        ["p", "f", "z"]
+    );
+    assert!(rows[2].1.is_none());
+    assert_eq!(
+        id(workspace_options(list(&spaces), "west")[0].1.unwrap()),
+        "p"
+    );
+    assert_eq!(next_target(0, 0, true), 0);
+    assert_eq!(next_target(0, 3, false), 3);
+    assert_eq!(next_target(3, 3, true), 1);
+    assert_eq!(next_target(1, 3, false), 3);
+    assert_eq!(next_target(2, 3, false), 1);
+}
+fn finish_workspace_search(o: &mut Ops, picked: Option<&str>) {
+    if let Some(key) = picked
+        && o.item["workspaceId"] != key
+    {
+        o.item["workspaceId"] = json!(key);
+        o.agent_panel = None;
+        o.item["consent"] = json!(false);
+        o.item["done"] = json!(false);
+    }
+    o.fields.remove("workspace-search");
+    o.workspace_scroll = ScrollHandle::new();
+    o.selected = 0;
+    o.picker.clear()
+}
 fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
     let spaces = list(&o.data["workspaces"]).to_vec();
     let mut form = col()
@@ -1402,77 +1464,180 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
         .iter()
         .find(|v| v["id"] == o.item["workspaceId"])
         .map(name)
-        .unwrap_or_else(|| "Search workspaces".into());
-    form = form.child(
-        o.action("pick-workspace", "", cx, |o, _| {
-            if o.picker == "workspaceId" {
-                o.picker.clear()
-            } else {
-                o.picker = "workspaceId".into()
-            }
-        })
+        .unwrap_or_default();
+    let p = o.p;
+    let dark = p.stage == ui::theme::DARK.stage;
+    let frame = line()
         .h(px(42.))
-        .justify_start()
         .px(px(12.))
         .border_1()
-        .border_color(rgb(if o.p.stage == ui::theme::DARK.stage {
-            0x3f3f46
-        } else {
-            o.p.line
-        }))
-        .bg(rgb(o.p.stage))
+        .border_color(rgb(if dark { 0x3f3f46 } else { 0xd1d5dc }))
+        .bg(rgb(if dark { 0x09090b } else { p.stage }))
         .rounded(px(8.))
-        .gap(px(8.))
-        .aria_label("Search workspaces")
-        .child(icon(ui::icons::WORKSPACE_ICON, 16., o.p.muted))
-        .child(
-            text(
-                selected,
-                14.,
-                20.,
-                if s(&o.item["workspaceId"]).is_empty() {
-                    o.p.muted
-                } else {
-                    o.p.ink
-                },
-            )
-            .font_weight(FontWeight::NORMAL)
-            .truncate(),
-        ),
-    );
+        .child(icon(ui::icons::WORKSPACE_ICON, 16., p.muted));
     if o.picker != "workspaceId" {
-        return form;
+        return form.child(
+            frame
+                .id("pick-workspace")
+                .role(Role::ComboBox)
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(ui::rows::focus_ring)
+                .on_key_down(cx.listener(|o, e: &KeyDownEvent, _, cx| {
+                    if matches!(e.keystroke.key.as_str(), "down" | "up" | "enter" | "space") {
+                        o.picker = "workspaceId".into();
+                        o.fields.remove("workspace-search");
+                        o.selected = 0;
+                        cx.stop_propagation();
+                        cx.notify()
+                    }
+                }))
+                .aria_label("Search workspaces")
+                .cursor_text()
+                .on_click(cx.listener(|o, _, _, cx| {
+                    o.picker = "workspaceId".into();
+                    o.fields.remove("workspace-search");
+                    o.selected = 0;
+                    cx.notify()
+                }))
+                .child(
+                    text(
+                        if selected.is_empty() {
+                            "Search workspaces".to_string()
+                        } else {
+                            selected.clone()
+                        },
+                        14.,
+                        20.,
+                        if selected.is_empty() { p.muted } else { p.ink },
+                    )
+                    .truncate(),
+                ),
+        );
     }
-    form = form.child(o.field("workspace-search", "Search workspaces", "", 1, cx));
-    let q = o.val("workspace-search", cx).to_lowercase();
-    let matches = spaces
-        .iter()
-        .filter(|v| name(v).to_lowercase().contains(&q))
-        .collect::<Vec<_>>();
+    let fresh = !o.fields.contains_key("workspace-search");
+    let field = o.field("workspace-search", "Search workspaces", &selected, 1, cx);
+    if fresh {
+        field.update(cx, |editor, _| {
+            editor.placeholder = Some("Search workspaces");
+            editor.inline = Some(ui::editor::Inline {
+                size: 14.,
+                weight: FontWeight::NORMAL,
+                line: 20.,
+                height: 24.,
+            });
+        });
+        o.item["workspaceTyped"] = json!(false);
+        cx.subscribe(&field, |o, _, ev, cx| {
+            if matches!(ev, EditorEvent::Changed) {
+                o.item["workspaceTyped"] = json!(true);
+                cx.notify()
+            }
+        })
+        .detach();
+    }
+    let q = if o.item["workspaceTyped"] == true {
+        o.val("workspace-search", cx).to_lowercase()
+    } else {
+        String::new()
+    };
+    let matches = workspace_options(&spaces, &q);
+    let scroll = o.workspace_scroll.clone();
     let mut rows = col()
         .id("workspace-choices")
-        .max_h(px(192.))
+        .role(Role::ListBox)
+        .aria_label("Workspaces")
+        .max_h(px(256.))
+        .track_scroll(&scroll)
         .overflow_y_scroll();
-    for v in matches.iter().take(50) {
+    let count = matches.len().min(50);
+    let active = o
+        .selected
+        .checked_sub(1)
+        .and_then(|i| matches.get(i))
+        .map(|(v, _)| id(v));
+    for (i, &(v, parent)) in matches.iter().take(50).enumerate() {
         let key = id(v);
-        let note = if v["agentConnected"] == true {
-            "agent running"
-        } else if workspace_blocker(&o.data, &key).is_some_and(|(_, fix)| !fix.is_empty()) {
-            "no folder set"
+        let dir = s(&v["workingDirectory"]);
+        let (note, tone) = if v["agentConnected"] == true {
+            ("AGENT RUNNING".to_string(), 0x009966)
+        } else if dir.is_empty()
+            && (s(&v["forkOfId"]).is_empty()
+                || parent.is_some_and(|v| s(&v["workingDirectory"]).is_empty()))
+        {
+            ("NO FOLDER SET".to_string(), 0xe17100)
+        } else if !dir.is_empty() {
+            (dir.to_owned(), p.muted)
+        } else if let Some(parent) = parent {
+            (
+                format!(
+                    "a folder will be made from {}",
+                    s(&parent["workingDirectory"])
+                ),
+                p.muted,
+            )
         } else {
-            s(&v["workingDirectory"])
+            ("a folder will be made for this fork".into(), p.muted)
         };
+        let label = if let Some(parent) = parent {
+            let slug = |v: &Value| {
+                name(v)
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("-")
+                    .to_lowercase()
+            };
+            let full = slug(v);
+            full.strip_prefix(&format!("{}-", slug(parent)))
+                .filter(|x| !x.is_empty())
+                .unwrap_or(&full)
+                .to_owned()
+        } else {
+            name(v)
+        };
+        let chosen = v["id"] == o.item["workspaceId"];
         rows = rows.child(
-            o.action(format!("workspace-{key}"), name(v), cx, move |o, _| {
-                o.item["workspaceId"] = json!(key);
-                o.agent_panel = None;
-                o.item["consent"] = json!(false);
-                o.item["done"] = json!(false);
-                o.fields.remove("workspace-search");
-                o.picker.clear()
+            o.action(format!("workspace-{key}"), "", cx, move |o, _| {
+                finish_workspace_search(o, Some(&key))
             })
-            .justify_between()
-            .child(o.note(note.to_owned()).truncate()),
+            .aria_label(label.clone())
+            .aria_selected(chosen)
+            .h(px(28.))
+            .justify_start()
+            .gap(px(8.))
+            .when(o.selected == i + 1, |row| row.bg(rgb(p.hover)))
+            .when(parent.is_some(), |row| row.pl(px(24.)))
+            .on_mouse_move(cx.listener(move |o, _, _, cx| {
+                if o.selected != i + 1 {
+                    o.selected = i + 1;
+                    cx.notify()
+                }
+            }))
+            .child(icon(
+                if parent.is_some() {
+                    ui::icons::FORK
+                } else {
+                    ui::icons::WORKSPACE_ICON
+                },
+                14.,
+                p.quiet,
+            ))
+            .child(
+                text(label, 12., 16., p.ink)
+                    .font_weight(if chosen {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .truncate(),
+            )
+            .child(div().flex_1())
+            .child(
+                text(note, 10., 14., tone)
+                    .when(tone == p.muted, |d| d.font_family(ui::fonts::system_mono()))
+                    .truncate(),
+            ),
         );
     }
     if matches.is_empty() {
@@ -1484,7 +1649,56 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
             matches.len() - 50
         )))
     }
-    form.child(rows)
+    let menu = col()
+        .id("workspace-options")
+        .occlude()
+        .p(px(4.))
+        .border_1()
+        .border_color(rgb(p.line))
+        .rounded(px(12.))
+        .bg(rgb(p.stage))
+        .shadow(ui::theme::shadow_2xl())
+        .child(rows);
+    let menu = col()
+        .pt(px(45.))
+        .child(menu)
+        .on_mouse_down_out(cx.listener(|o, _, _, cx| {
+            finish_workspace_search(o, None);
+            cx.notify()
+        }));
+    form.child(
+        frame
+            .relative()
+            .child(grow().child(field))
+            .capture_key_down(cx.listener(move |o, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "up" | "down" => {
+                        o.selected = next_target(o.selected, count, event.keystroke.key == "down");
+                        if o.selected > 0 {
+                            scroll.scroll_to_item(o.selected - 1)
+                        }
+                    }
+                    "enter" if active.is_some() => finish_workspace_search(o, active.as_deref()),
+                    "escape" => finish_workspace_search(o, None),
+                    "tab" => {
+                        finish_workspace_search(o, None);
+                        cx.notify();
+                        return;
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+                cx.notify()
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .child(deferred(menu).with_priority(2)),
+            ),
+    )
 }
 pub(super) fn attach_picker(o: &mut Ops, launch: Entity<crate::agent_picker::Picker>, cx: &mut Cx) {
     use crate::agent_picker;
