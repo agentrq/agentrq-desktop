@@ -800,7 +800,13 @@ impl Desktop {
                     .rounded(px(4.))
                     .child(icon(ui::icons::ADD, 14., ink))
                     .when(!narrow, |d| {
-                        d.child(caps("NEW TASK", ink).font_weight(FontWeight::BOLD))
+                        d.child(ui::rows::tracked(
+                            "NEW TASK",
+                            10.,
+                            1.,
+                            ink,
+                            FontWeight::BOLD,
+                        ))
                     }),
                 );
         }
@@ -1235,7 +1241,13 @@ impl Desktop {
                             .relative()
                             .top(px(1.))
                             .mb(px(if narrow { 6. } else { 12. }))
-                            .child(caps(title, p.quiet).font_weight(FontWeight::SEMIBOLD))
+                            .child(ui::rows::tracked(
+                                &title.to_uppercase(),
+                                10.,
+                                1.,
+                                p.quiet,
+                                FontWeight::SEMIBOLD,
+                            ))
                             .child(badge(length, p)),
                     );
                     if length == 0 {

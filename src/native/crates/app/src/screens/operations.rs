@@ -952,8 +952,21 @@ impl Ops {
                 title.clone()
             })
             .when(add, |d| d.child(icon(PLUS, 14., self.p.stage)))
-            .when(!title.is_empty(), |d| d.child(title))
-            .when(label == "+", |d| d.w(px(32.)))
+            .when(add, |d| d.shadow(ui::theme::shadow_sm()))
+            .when(!title.is_empty(), |d| {
+                if add {
+                    d.child(ui::rows::tracked(
+                        &title,
+                        10.,
+                        1.,
+                        self.p.stage,
+                        FontWeight::BOLD,
+                    ))
+                } else {
+                    d.child(title)
+                }
+            })
+            .when(label == "+", |d| d.w(px(38.)))
             .gap(px(8.))
             .bg(rgb(self.p.ink))
             .text_color(rgb(self.p.stage))
