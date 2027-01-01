@@ -135,11 +135,14 @@ fn main() -> std::io::Result<()> {
                     root,
                     desktop.recent(),
                     Desktop::cancel_voice,
-                    |desktop: &mut Desktop, event, _cx| match event {
+                    |desktop: &mut Desktop, event, cx| match event {
                         system::Event::Navigate(path) => desktop.visit(path),
                         system::Event::Menu(system::Command::Action(action)) => {
                             desktop.system_action(action)
                         }
+                        system::Event::Menu(
+                            cmd @ (system::Command::CopyUrl | system::Command::OpenInBrowser),
+                        ) => desktop.page_command(cmd, cx),
                         _ => {}
                     },
                 );

@@ -148,6 +148,7 @@ impl Desktop {
                 self.profile = id;
                 self.account = name;
                 self.connection.signed = true;
+                system::set_menus(cx, true);
                 self.connection.busy = false;
                 self.dismiss();
                 self.route_changed()
@@ -195,6 +196,7 @@ impl Desktop {
                     self.toast = Some("Session expired. Sign in again to continue.".into())
                 }
                 self.connection.signed = false;
+                system::set_menus(cx, false);
                 self.connection.drafts = Default::default();
                 self.connection.busy = false;
                 self.commands = None;

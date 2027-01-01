@@ -37,6 +37,8 @@ mod connection;
 use crate::worker::Command;
 #[path = "screens/boards.rs"]
 mod boards;
+#[path = "page_url.rs"]
+mod page_url;
 #[path = "sidebar.rs"]
 mod sidebar;
 #[path = "screens/task_detail.rs"]
@@ -548,6 +550,7 @@ impl Desktop {
                 let entries = system::commands(
                     cx.try_global::<system::updates::Settings>()
                         .is_some_and(|s| s.enabled),
+                    self.connection.signed,
                 );
                 let options = Options {
                     kind: Kind::Palette,

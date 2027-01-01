@@ -28,7 +28,7 @@ use agentrq_desktop_core::{
 };
 pub use instance::primary;
 pub use links::register_links;
-pub use menus::{Command, commands, install};
+pub use menus::{Command, commands, install, set_menus};
 use std::path::PathBuf;
 pub use tray::Tray;
 pub use window::*;

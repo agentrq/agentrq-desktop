@@ -13,6 +13,8 @@ use gpui::{App, KeyBinding, Menu, MenuItem, OsAction};
 #[action(no_json)]
 pub enum Command {
     Print,
+    CopyUrl,
+    OpenInBrowser,
     Action(ActionId),
     Standard(Role),
 }
@@ -31,12 +33,21 @@ pub fn options(updates: bool) -> MenuOptions<'static> {
         ..MenuOptions::new(platform)
     }
 }
-fn menu(model: menu::Submenu) -> Menu {
+const PAGE: [(&str, Command); 2] = [
+    ("Copy URL", Command::CopyUrl),
+    ("Open in browser", Command::OpenInBrowser),
+];
+
+fn menu(model: menu::Submenu, signed: bool) -> Menu {
+    let page = PAGE
+        .into_iter()
+        .filter(|_| signed && model.label == "File")
+        .map(|(label, command)| MenuItem::action(label, command));
     let print = (model.label == "File").then(|| MenuItem::action("Print…", Command::Print));
-    Menu::new(model.label).items(print.into_iter().chain(model.items.into_iter().map(|item| {
-        match item {
+    Menu::new(model.label.clone()).items(page.chain(print).chain(model.items.into_iter().map(
+        |item| match item {
             menu::MenuItem::Separator => MenuItem::separator(),
-            menu::MenuItem::Submenu(m) => MenuItem::submenu(menu(m)),
+            menu::MenuItem::Submenu(m) => MenuItem::submenu(menu(m, signed)),
             menu::MenuItem::Action(a) => {
                 MenuItem::action(a.label, Command::Action(a.id)).disabled(!a.enabled)
             }
@@ -51,8 +62,8 @@ fn menu(model: menu::Submenu) -> Menu {
                     _ => MenuItem::action(label, command),
                 }
             }
-        }
-    })))
+        },
+    )))
 }
 fn shortcut(b: menu_keys::KeyBinding, mac: bool) -> String {
     let mut keys = String::new();
@@ -90,7 +101,18 @@ pub fn install(cx: &mut App, events: Events, updates: bool) {
     }
     cx.bind_keys(bindings);
     cx.on_action(move |command: &Command, _| events.send(Event::Menu(*command)));
-    cx.set_menus(menu::build_menu(opts).into_iter().map(menu));
+    set_menus(cx, false);
+}
+
+pub fn set_menus(cx: &mut App, signed: bool) {
+    let updates = cx
+        .try_global::<super::updates::Settings>()
+        .is_some_and(|s| s.enabled);
+    cx.set_menus(
+        menu::build_menu(options(updates))
+            .into_iter()
+            .map(|m| menu(m, signed)),
+    );
 }
 #[test]
 fn shortcuts() {
@@ -103,7 +125,7 @@ fn shortcuts() {
 
 /// GPUI stores the application menu on Linux and Windows. Expose its
 /// enabled commands to the shell's keyboard-accessible command palette.
-pub fn commands(updates: bool) -> Vec<(String, Command)> {
+pub fn commands(updates: bool, signed: bool) -> Vec<(String, Command)> {
     let mut commands = Vec::new();
     for group in menu::build_menu(options(updates)) {
         for item in group.items {
@@ -116,6 +138,9 @@ pub fn commands(updates: bool) -> Vec<(String, Command)> {
             };
             commands.push((format!("{}  ·  {}", group.label, name), command));
         }
+    }
+    if signed {
+        commands.extend(PAGE.map(|(label, command)| (format!("File  ·  {label}"), command)));
     }
     commands.push(("File  ·  Print…".into(), Command::Print));
     commands
@@ -137,11 +162,16 @@ pub(crate) fn edit(command: Command) -> Option<&'static str> {
 fn update_menu_gate() {
     for enabled in [false, true] {
         assert_eq!(
-            commands(enabled)
+            commands(enabled, false)
                 .iter()
                 .any(|(_, c)| *c == Command::Action(ActionId::CheckForUpdates)),
             enabled
         );
+    }
+    for (label, action) in PAGE {
+        let entry = (format!("File  ·  {label}"), action);
+        assert!(commands(false, true).contains(&entry));
+        assert!(!commands(true, false).contains(&entry));
     }
     assert_eq!(edit(Command::Standard(Role::Copy)), Some("c"));
     assert_eq!(edit(Command::Action(ActionId::Close)), None);
