@@ -47,8 +47,140 @@ fn order(b: &Value, offer: &Value, period: &str, seats: u64) -> Value {
 fn money(cents: i64) -> String {
     format!("\u{24}{:.2}", cents as f64 / 100.)
 }
+/// What has to be known before an order, as the web lists it.
+fn facts(
+    b: &Value,
+    offer: &Value,
+    period: &str,
+    seats: u64,
+    today: chrono::NaiveDate,
+) -> Vec<(&'static str, String)> {
+    let cents = seats as i64 * price(offer, period, false);
+    let tax = if b["addsTax"] == true {
+        " + tax where it applies"
+    } else {
+        ""
+    };
+    let amount = format!("{}{tax}", money(cents));
+    let days = if b["trialUsed"] == true {
+        0
+    } else {
+        offer["trialDays"].as_u64().unwrap_or_default()
+    };
+    let monthly = if period == "year" {
+        format!(
+            " That is about {} a month{}.",
+            money((cents + 6) / 12),
+            if tax.is_empty() { "" } else { ", before tax" }
+        )
+    } else {
+        String::new()
+    };
+    let credit = if b["hasCustomer"] == true {
+        ", less a credit if you have one"
+    } else {
+        ""
+    };
+    let mut out = vec![(
+        "Due today",
+        if days > 0 {
+            "Nothing.".into()
+        } else {
+            format!("{amount}{credit}.")
+        },
+    )];
+    if days > 0 {
+        let first = today + chrono::Days::new(days);
+        out.push((
+            "First payment",
+            format!(
+                "On {}, if you start today: {amount}.",
+                first.format("%B %-d, %Y")
+            ),
+        ))
+    }
+    out.push((
+        "After that",
+        format!("The same every {period}, until you cancel.{monthly}"),
+    ));
+    out.push((
+        "At least",
+        if days > 0 {
+            "Nothing, if you cancel before the first payment.".into()
+        } else {
+            format!("{amount}, if you cancel before the next payment.")
+        },
+    ));
+    out.push((
+        "To cancel",
+        "Choose Manage subscription on this page, at any time before a payment.".into(),
+    ));
+    let told = &offer["promises"][period];
+    if let Some(price) = told["newPrice"].as_str() {
+        out.push(("New price", price.into()))
+    }
+    let key = match b["british"].as_bool() {
+        Some(true) => "remindersBritish",
+        Some(false) => "remindersElsewhere",
+        None => "reminders",
+    };
+    if let Some(reminders) = told[key].as_str().or(told["reminders"].as_str()) {
+        out.push(("Reminders", reminders.into()))
+    }
+    out
+}
+/// Nobody goes on to pay without having ticked each of these.
+fn agreements(order: &Value) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    if order["terms"].is_object() {
+        let version = s(&order["terms"]["version"]);
+        out.push((
+            "agree-terms",
+            format!(
+                "I agree to the Terms of Service ({version}). {}",
+                s(&order["refunds"])
+            )
+            .trim_end()
+            .to_owned(),
+        ))
+    }
+    out.push((
+        "agree-renewal",
+        match s(&order["renewal"]) {
+            "" => "I agree that the subscription renews until I cancel it.".into(),
+            renewal => renewal.into(),
+        },
+    ));
+    out
+}
+fn agreement(p: &Page, key: &'static str, sentence: String, cx: &mut Ctx<Page>) -> View {
+    let on = p.checked(key, false);
+    let page = cx.weak_entity();
+    gpui::div()
+        .flex()
+        .items_start()
+        .gap(px(4.))
+        .child(
+            ui::forms::Toggle::CheckBox
+                .render(key, "", on, p.p, move |on, _, cx| {
+                    let _ = page.update(cx, |p, cx| {
+                        p.choices.insert(key.into(), on.to_string());
+                        cx.notify()
+                    });
+                })
+                .aria_label(sentence.clone())
+                .flex_none(),
+        )
+        .child(
+            line(sentence, 13., 20., p.p.ink)
+                .py(px(4.))
+                .flex_1()
+                .min_w_0(),
+        )
+}
 fn review(p: &mut Page, cx: &mut Ctx<Page>) -> View {
-    let o = &p.data["order"];
+    let o = p.data["order"].clone();
+    let change = o.get("quote").is_some();
     let mut b = col().gap(px(12.)).child(p.heading("Review your plan"));
     if let Some(q) = o.get("quote") {
         b = b.child(p.help(format!(
@@ -78,32 +210,32 @@ fn review(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             money(o["seatAmount"].as_i64().unwrap_or_default()),
             s(&o["period"])
         )));
-        if o["addsTax"] == true {
-            b = b.child(p.help("Tax is added at checkout."))
-        }
-        if o["trialDays"].as_u64().unwrap_or_default() > 0 {
-            b = b.child(p.help(format!("{} days free", o["trialDays"])))
+        for fact in list(&p.data["facts"]) {
+            b = b.child(p.help(format!("{}: {}", s(&fact[0]), s(&fact[1]))))
         }
         if o["knowsDeleted"] == true {
             b = b.child(p.help("Deleted data cannot be restored."))
         }
         if let Some(url) = o["terms"]["url"].as_str() {
             let url = url.to_owned();
-            b = b.child(p.button("Terms", cx, move |p, _, cx| p.panel(&url, cx)))
+            b = b.child(p.button("Terms of Service", cx, move |p, _, cx| p.panel(&url, cx)))
         }
-        for key in ["refunds", "renewal", "remindersShown"] {
-            if let Some(text) = o[key].as_str() {
-                b = b.child(p.help(text.to_owned()))
-            }
+        for (key, sentence) in agreements(&o) {
+            b = b.child(agreement(p, key, sentence, cx))
         }
     }
-    let change = o.get("quote").is_some();
-    b.child(p.choose("Cancel", "", cx)).child(p.button(
-        if change {
-            "Confirm change"
-        } else {
-            "Agree to renewal and continue to checkout"
-        },
+    let agreed = change || agreements(&o).iter().all(|(key, _)| p.checked(key, false));
+    let label = if change {
+        "Confirm change".into()
+    } else if let Some(days) = o["trialDays"].as_u64().filter(|days| *days > 0) {
+        format!("Try it for {days} days")
+    } else {
+        format!("Subscribe to {}", s(&o["planName"]))
+    };
+    b.child(p.choose("Cancel", "", cx)).child(p.action(
+        ui::forms::Action::Primary,
+        !agreed,
+        &label,
         cx,
         move |p, _, cx| {
             let o = p.data["order"].clone();
@@ -279,7 +411,11 @@ pub(super) fn panel(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         let Ok(seats)=p.value("seats",cx).parse::<u64>()else{p.error="Enter a seat count.".into();return};
         if seats==0{p.error="At least one seat is required.".into();return}
         if p.data["billing"]["canSubscribe"]==true{
-            p.data["order"]=order(&p.data["billing"],&offer,&period,seats);p.mode="review".into()
+            p.data["order"]=order(&p.data["billing"],&offer,&period,seats);
+            p.data["facts"]=json!(facts(&p.data["billing"],&offer,&period,seats,chrono::Local::now().date_naive()));
+            // Ticks are for the exact order that stands there.
+            p.choices.retain(|k,_|!k.starts_with("agree-"));
+            p.mode="review".into()
         }else{
             let Ok(agents)=p.value("agents",cx).parse::<u64>()else{p.error="Enter the number of additional agents.".into();return};
             let mut change=json!({"planId":offer["id"],"period":period,"seats":seats,"extraAgents":agents});
@@ -326,4 +462,41 @@ fn checkout_terms() {
     assert_eq!(v["trialDays"], 7);
     assert_eq!(v["seatAmount"], 80);
     assert_eq!(v["agentAmount"], 20)
+}
+#[test]
+fn nothing_is_agreed_unseen() {
+    let b = json!({"addsTax":true,"british":true,"hasCustomer":true});
+    let offer = json!({"seatYear":2400,"seatMonth":300,"trialDays":0,
+        "promises":{"year":{"newPrice":"Told first","reminders":"r","remindersBritish":"gb"}}});
+    let today = chrono::NaiveDate::from_ymd_opt(2027, 1, 30).unwrap();
+    let shown = facts(&b, &offer, "year", 2, today);
+    assert_eq!(
+        shown[0].1,
+        "$48.00 + tax where it applies, less a credit if you have one."
+    );
+    assert_eq!(
+        shown[1].1,
+        "The same every year, until you cancel. That is about $4.00 a month, before tax."
+    );
+    assert_eq!(shown[4], ("New price", "Told first".into()));
+    assert_eq!(shown[5], ("Reminders", "gb".into()));
+    let trial = json!({"seatMonth":300,"trialDays":3});
+    let shown = facts(&json!({}), &trial, "month", 1, today);
+    assert_eq!(shown[0].1, "Nothing.");
+    assert_eq!(
+        shown[1],
+        (
+            "First payment",
+            "On February 2, 2027, if you start today: $3.00.".into()
+        )
+    );
+    assert_eq!(shown.len(), 5);
+    let keys = |o: Value| agreements(&o);
+    let both = keys(json!({"terms":{"version":"v2"},"refunds":"No refunds.","renewal":"Renews."}));
+    assert_eq!(
+        both[0].1,
+        "I agree to the Terms of Service (v2). No refunds."
+    );
+    assert_eq!(both[1], ("agree-renewal", "Renews.".into()));
+    assert_eq!(keys(json!({})).len(), 1);
 }
