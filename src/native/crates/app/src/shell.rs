@@ -37,6 +37,7 @@ mod preferences;
 mod report_issue;
 #[path = "titlebar.rs"]
 mod titlebar;
+pub(crate) use titlebar::traffic_lights;
 #[path = "screens/task_detail/trace.rs"]
 pub(crate) mod trace;
 use actions::Change;
@@ -2639,11 +2640,21 @@ impl Desktop {
             _ => {}
         }
     }
+    /// Replace the workspaces, and the tray's with them when they changed.
+    pub(crate) fn set_workspaces(&mut self, next: Vec<client::Workspace>, cx: &Context<Self>) {
+        let before = self.recent();
+        self.client.workspaces = next;
+        let now = self.recent();
+        if before != now
+            && let Some(events) = cx.try_global::<system::Events>()
+        {
+            events.send(system::Event::Workspaces(now));
+        }
+    }
     pub(crate) fn recent(&self) -> Vec<system::RecentWorkspace> {
         self.client
             .workspaces
             .iter()
-            .take(5)
             .map(|w| system::RecentWorkspace {
                 id: w.id.clone(),
                 name: w.name.clone(),

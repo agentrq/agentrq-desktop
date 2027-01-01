@@ -112,7 +112,7 @@ fn main() -> std::io::Result<()> {
                 title: Some(system::PRODUCT.into()),
                 appears_transparent: cfg!(target_os = "macos"),
                 traffic_light_position: cfg!(target_os = "macos")
-                    .then(|| gpui::point(px(16.), px(18.))),
+                    .then(|| shell::traffic_lights(px(40.))),
             }),
             app_owns_titlebar_drag: cfg!(target_os = "macos"),
             app_id: Some(

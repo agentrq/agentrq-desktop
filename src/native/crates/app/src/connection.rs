@@ -412,6 +412,7 @@ impl Desktop {
                 }
                 self.connection.signed = false;
                 system::set_menus(cx, false);
+                self.set_workspaces(vec![], cx);
                 self.connection.drafts = Default::default();
                 self.connection.busy = false;
                 self.commands = None;
@@ -480,7 +481,7 @@ impl Desktop {
                 self.pages.refresh_board();
             }
             Update::Board(board) => {
-                self.client.workspaces = board
+                let workspaces = board
                     .spaces
                     .iter()
                     .map(|w| client::Workspace {
@@ -488,6 +489,7 @@ impl Desktop {
                         name: w.name.clone(),
                     })
                     .collect();
+                self.set_workspaces(workspaces, cx);
                 if let Some(key) = Key::from_path(&self.path)
                     && (self.board.space(&key.space).map(|w| &w.command_details)
                         != board.space(&key.space).map(|w| &w.command_details)

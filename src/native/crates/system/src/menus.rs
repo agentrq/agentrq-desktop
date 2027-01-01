@@ -19,6 +19,12 @@ pub enum Command {
     Standard(Role),
 }
 
+/// An item that is off. AppKit greys out what nothing handles, and ignores
+/// GPUI's own disabled flag.
+#[derive(Debug, Clone, PartialEq, gpui::Action)]
+#[action(no_json)]
+struct Unavailable;
+
 pub fn options(updates: bool) -> MenuOptions<'static> {
     let platform = if cfg!(target_os = "macos") {
         Platform::MacOs
@@ -28,6 +34,7 @@ pub fn options(updates: bool) -> MenuOptions<'static> {
         Platform::Linux
     };
     MenuOptions {
+        app_name: super::PRODUCT,
         can_check_for_updates: updates,
         can_toggle_side_panel: true,
         ..MenuOptions::new(platform)
@@ -48,9 +55,10 @@ fn menu(model: menu::Submenu, signed: bool) -> Menu {
         |item| match item {
             menu::MenuItem::Separator => MenuItem::separator(),
             menu::MenuItem::Submenu(m) => MenuItem::submenu(menu(m, signed)),
-            menu::MenuItem::Action(a) => {
-                MenuItem::action(a.label, Command::Action(a.id)).disabled(!a.enabled)
+            menu::MenuItem::Action(a) if !a.enabled => {
+                MenuItem::action(a.label, Unavailable).disabled(true)
             }
+            menu::MenuItem::Action(a) => MenuItem::action(a.label, Command::Action(a.id)),
             menu::MenuItem::Role { role, label } => {
                 let command = Command::Standard(role);
                 match role {
@@ -59,6 +67,10 @@ fn menu(model: menu::Submenu, signed: bool) -> Menu {
                     Role::Copy => MenuItem::os_action(label, command, OsAction::Copy),
                     Role::Paste => MenuItem::os_action(label, command, OsAction::Paste),
                     Role::SelectAll => MenuItem::os_action(label, command, OsAction::SelectAll),
+                    // The app speaks nothing itself, so the items stay visible but off.
+                    Role::StartSpeaking | Role::StopSpeaking => {
+                        MenuItem::action(label, Unavailable).disabled(true)
+                    }
                     _ => MenuItem::action(label, command),
                 }
             }
@@ -79,6 +91,44 @@ fn shortcut(b: menu_keys::KeyBinding, mac: bool) -> String {
     keys.push_str(&b.key);
     keys
 }
+/// The keys AppKit gives the standard items. GPUI shows a menu key only for
+/// an action the keymap binds.
+fn standard_key(role: Role) -> Option<&'static str> {
+    Some(match role {
+        Role::Hide => "cmd-h",
+        Role::HideOthers => "alt-cmd-h",
+        Role::Quit => "cmd-q",
+        Role::Close => "cmd-w",
+        Role::Minimize => "cmd-m",
+        Role::Undo => "cmd-z",
+        Role::Redo => "shift-cmd-z",
+        Role::Cut => "cmd-x",
+        Role::Copy => "cmd-c",
+        Role::Paste => "cmd-v",
+        Role::PasteAndMatchStyle => "alt-shift-cmd-v",
+        Role::SelectAll => "cmd-a",
+        _ => return None,
+    })
+}
+
+/// No view has this context, so the focused editor, terminal or web page sees
+/// the key first. The menu bar takes what they leave.
+const MENU_ONLY: &str = "MenuBarOnly";
+
+fn standard_bindings(items: &[menu::MenuItem]) -> Vec<KeyBinding> {
+    items
+        .iter()
+        .flat_map(|item| match item {
+            menu::MenuItem::Role { role, .. } => standard_key(*role)
+                .map(|key| KeyBinding::new(key, Command::Standard(*role), Some(MENU_ONLY)))
+                .into_iter()
+                .collect(),
+            menu::MenuItem::Submenu(m) => standard_bindings(&m.items),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
 pub fn install(cx: &mut App, events: Events, updates: bool) {
     let opts = options(updates);
     let mac = opts.platform == Platform::MacOs;
@@ -97,6 +147,11 @@ pub fn install(cx: &mut App, events: Events, updates: bool) {
             KeyBinding::load(&keys, Box::new(Command::Action(id)), None, false, None, cx)
         {
             bindings.push(binding)
+        }
+    }
+    if mac {
+        for group in menu::build_menu(opts) {
+            bindings.extend(standard_bindings(&group.items));
         }
     }
     cx.bind_keys(bindings);
@@ -157,7 +212,8 @@ pub(crate) fn edit(command: Command) -> Option<&'static str> {
     match command {
         Standard(Role::Copy) => Some("c"),
         Standard(Role::Cut) => Some("x"),
-        Standard(Role::Paste | Role::PasteAndMatchStyle) => Some("v"),
+        Standard(Role::Paste) => Some("v"),
+        Standard(Role::PasteAndMatchStyle) => Some("shift-v"),
         Standard(Role::SelectAll) => Some("a"),
         Standard(Role::Undo) | Action(ActionId::Undo) => Some("z"),
         Standard(Role::Redo) | Action(ActionId::Redo) => Some("shift-z"),
@@ -180,7 +236,48 @@ fn update_menu_gate() {
         assert!(!commands(true, false).contains(&entry));
     }
     assert_eq!(edit(Command::Standard(Role::Copy)), Some("c"));
+    assert_eq!(
+        edit(Command::Standard(Role::PasteAndMatchStyle)),
+        Some("shift-v")
+    );
     assert_eq!(edit(Command::Action(ActionId::Close)), None);
+}
+
+#[test]
+fn mac_menu_keys_are_shown_but_left_to_the_focused_view() {
+    let mac = MenuOptions::new(Platform::MacOs);
+    let bindings: Vec<_> = menu::build_menu(mac)
+        .iter()
+        .flat_map(|group| standard_bindings(&group.items))
+        .collect();
+    let keys = |role: Role| {
+        let found: Vec<_> = bindings
+            .iter()
+            .filter(|b| b.action().partial_eq(&Command::Standard(role)))
+            .collect();
+        assert_eq!(found.len(), 1, "{role:?}");
+        assert!(found[0].predicate().is_some(), "{role:?}");
+        let stroke = &found[0].keystrokes()[0];
+        (stroke.key().to_owned(), *stroke.modifiers())
+    };
+    for (role, key) in [
+        (Role::Hide, "cmd-h"),
+        (Role::HideOthers, "alt-cmd-h"),
+        (Role::Quit, "cmd-q"),
+        (Role::Close, "cmd-w"),
+        (Role::Minimize, "cmd-m"),
+        (Role::Undo, "cmd-z"),
+        (Role::Redo, "cmd-shift-z"),
+        (Role::Cut, "cmd-x"),
+        (Role::Copy, "cmd-c"),
+        (Role::Paste, "cmd-v"),
+        (Role::PasteAndMatchStyle, "alt-cmd-shift-v"),
+        (Role::SelectAll, "cmd-a"),
+    ] {
+        let wanted = gpui::Keystroke::parse(key).unwrap();
+        assert_eq!(keys(role), (wanted.key, wanted.modifiers));
+    }
+    assert_eq!(standard_key(Role::About), None);
 }
 
 use global_hotkey::{

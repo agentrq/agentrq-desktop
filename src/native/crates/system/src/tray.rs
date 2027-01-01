@@ -50,6 +50,44 @@ fn menu(items: &[TrayMenuItem]) -> Menu {
     }
     menu
 }
+/// The workspaces the tray offers: those that raised a notification first,
+/// then the sidebar's order.
+#[derive(Default)]
+pub(crate) struct Recents {
+    known: Vec<RecentWorkspace>,
+    used: Vec<String>,
+}
+impl Recents {
+    /// The signed-in profile's workspaces. None means nobody is signed in.
+    pub fn set(&mut self, known: Vec<RecentWorkspace>) {
+        self.used.retain(|id| known.iter().any(|w| &w.id == id));
+        self.known = known;
+    }
+    /// A notification names its workspace in the page it opens.
+    pub fn touch(&mut self, route: &str) {
+        let Some(id) = route
+            .strip_prefix("/workspaces/")
+            .and_then(|rest| rest.split('/').next())
+            .filter(|id| !id.is_empty())
+        else {
+            return;
+        };
+        self.used.retain(|other| other != id);
+        self.used.insert(0, id.into());
+    }
+    pub fn list(&self) -> Vec<RecentWorkspace> {
+        let used = self
+            .used
+            .iter()
+            .filter_map(|id| self.known.iter().find(|w| &w.id == id));
+        let rest = self.known.iter().filter(|w| !self.used.contains(&w.id));
+        used.chain(rest)
+            .take(tray::MAX_RECENT_WORKSPACES)
+            .cloned()
+            .collect()
+    }
+}
+
 pub struct Tray {
     icon: TrayIcon,
     events: Events,
@@ -125,6 +163,31 @@ fn tray_routes() {
         tray_event(TrayAction::Quit, "/"),
         Event::Menu(Command::Action(ActionId::Quit))
     );
+}
+#[test]
+fn recent_workspaces_follow_notifications_and_the_signed_in_profile() {
+    let space = |id: &str| RecentWorkspace {
+        id: id.into(),
+        name: id.to_uppercase(),
+    };
+    let ids = |r: &Recents| r.list().into_iter().map(|w| w.id).collect::<Vec<_>>();
+    let mut recents = Recents::default();
+    assert!(recents.list().is_empty());
+    recents.set(["a", "b", "c", "d", "e", "f"].map(space).into());
+    assert_eq!(ids(&recents), ["a", "b", "c", "d", "e"]);
+    recents.touch("/workspaces/f/tasks/t1");
+    recents.touch("/workspaces/c/tasks/t2");
+    recents.touch("/workspaces/f/tasks/t3");
+    for other in ["/", "/workspaces/", "/tasks/active"] {
+        recents.touch(other);
+    }
+    assert_eq!(ids(&recents), ["f", "c", "a", "b", "d"]);
+    // A deleted workspace goes, and another profile starts afresh.
+    recents.set(["a", "c"].map(space).into());
+    assert_eq!(ids(&recents), ["c", "a"]);
+    recents.set(vec![]);
+    recents.set(["a", "c"].map(space).into());
+    assert_eq!(ids(&recents), ["a", "c"]);
 }
 #[test]
 fn icons() {

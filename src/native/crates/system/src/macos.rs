@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_foundation::{
     NSDictionary, NSString, NSUserNotification, NSUserNotificationCenter,
     NSUserNotificationCenterDelegate,
@@ -49,6 +49,39 @@ impl Clicks {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(());
         unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// Carry out an Edit or Window item AppKit knows better than the app: the side
+/// panel's page or a file dialog's text field has the focus, or all windows
+/// are to come forward. `false` leaves the item to the app's own view.
+pub fn perform(role: crate::Role) -> bool {
+    use crate::Role::*;
+    let Some(main) = MainThreadMarker::new() else {
+        return false;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(main);
+    let action = match role {
+        BringAllToFront => {
+            let _: () = unsafe { msg_send![&app, arrangeInFront: None::<&AnyObject>] };
+            return true;
+        }
+        Undo => sel!(undo:),
+        Redo => sel!(redo:),
+        PasteAndMatchStyle => sel!(pasteAsPlainText:),
+        Delete => sel!(delete:),
+        _ => return false,
+    };
+    // SAFETY: documented AppKit selectors, on the main thread, whose results
+    // are objects or nil.
+    unsafe {
+        let window: Option<Retained<AnyObject>> = msg_send![&app, keyWindow];
+        let focus: Option<Retained<AnyObject>> =
+            window.and_then(|window| msg_send![&window, firstResponder]);
+        if focus.is_none_or(|view| view.class().name().to_bytes() == b"GPUIView") {
+            return false;
+        }
+        msg_send![&app, sendAction: action, to: None::<&AnyObject>, from: None::<&AnyObject>]
     }
 }
 

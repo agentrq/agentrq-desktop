@@ -41,6 +41,10 @@ pub enum Event {
     Navigate(String),
     Menu(Command),
     Clicked(String, String),
+    /// The person looked at the window, which answers every notification.
+    Seen,
+    /// The signed-in profile's workspaces, for the tray.
+    Workspaces(Vec<RecentWorkspace>),
 }
 #[derive(Clone)]
 pub struct Events(async_channel::Sender<Event>);
@@ -285,9 +289,18 @@ pub fn listen<T: 'static>(
     let mut tray = Tray::new(events.clone());
     let mut count = 0;
     let mut delivered = NotificationGate::new(SystemClock);
+    let mut recents = tray::Recents::default();
+    recents.set(recent);
     if let Some(tray) = &mut tray {
-        tray.update(&recent, count)
+        tray.update(&recents.list(), count)
     }
+    let seen = events.clone();
+    cx.observe_window_activation(window, move |_, w, _| {
+        if w.is_window_active() {
+            seen.send(Event::Seen)
+        }
+    })
+    .detach();
     let state = root.clone();
     cx.observe_window_bounds(window, move |_, w, _| {
         let _ = save_window(&state, w);
@@ -313,6 +326,22 @@ pub fn listen<T: 'static>(
             if let Some(event) = inbox.accept(item) {
                 if cx
                     .update(|w, cx| match event {
+                        #[cfg(target_os = "macos")]
+                        Event::Menu(Standard(role)) if macos::perform(role) => {}
+                        Event::Seen => {
+                            if count != 0 {
+                                count = 0;
+                                if let Some(tray) = &mut tray {
+                                    tray.update(&recents.list(), count)
+                                }
+                            }
+                        }
+                        Event::Workspaces(known) => {
+                            recents.set(known);
+                            if let Some(tray) = &mut tray {
+                                tray.update(&recents.list(), count)
+                            }
+                        }
                         Event::Menu(Action(ActionId::Quit) | Standard(Role::Quit)) => cx.quit(),
                         Event::Menu(Action(ActionId::Close) | Standard(Role::Close)) => {
                             let _ = weak.update(cx, |view, cx| {
@@ -366,9 +395,11 @@ pub fn listen<T: 'static>(
                         }
                         Event::Notification(n) => {
                             if delivered.allow(&n.tag) {
-                                count += 1;
+                                // Nothing is unread in a window being looked at.
+                                count += i64::from(!w.is_window_active());
+                                recents.touch(&n.route);
                                 if let Some(tray) = &mut tray {
-                                    tray.update(&recent, count)
+                                    tray.update(&recents.list(), count)
                                 }
                                 events.notify(n);
                             }
@@ -384,7 +415,7 @@ pub fn listen<T: 'static>(
                                 w.activate_window();
                                 count = 0;
                                 if let Some(tray) = &mut tray {
-                                    tray.update(&recent, count)
+                                    tray.update(&recents.list(), count)
                                 }
                             }
                             let _ = weak.update(cx, |view, cx| {

@@ -11,6 +11,13 @@ pub(super) struct TitleBar {
     pub mac: bool,
     pub active: Option<(String, usize, gpui::Pixels)>,
     pub scroll: ScrollHandle,
+    pub lights: Option<gpui::Pixels>,
+}
+
+/// Centre the 14 pt window buttons in the bar, which grows with the zoom
+/// while AppKit keeps the buttons' size.
+pub(crate) fn traffic_lights(bar: gpui::Pixels) -> gpui::Point<gpui::Pixels> {
+    gpui::point(gpui::px(16.), (bar - gpui::px(14.)) / 2.)
 }
 
 fn page_title(path: &str) -> String {
@@ -176,6 +183,11 @@ impl Desktop {
                 }
             })
             .unwrap_or_default();
+        let height = px(40.).max(gpui::px(36.));
+        if self.titlebar.lights != Some(height) {
+            self.titlebar.lights = Some(height);
+            w.set_traffic_light_position(traffic_lights(height));
+        }
         let width = w.viewport_size().width;
         let expanded = width >= px(1024.) && !self.collapsed;
         let mut left = px(80.).max(gpui::px(80.));
@@ -327,7 +339,7 @@ impl Desktop {
             .top_0()
             .left_0()
             .w_full()
-            .h(px(40.).max(gpui::px(36.)))
+            .h(height)
             .pl(left)
             .pr(px(12.))
             .gap(px(12.))
@@ -596,6 +608,15 @@ mod tests {
         assert_eq!(lone.len(), 1);
         assert!(lone[0].fork && lone[0].title.ends_with("Agent Offline"));
         assert_eq!(lone[0].label, "observatory-2");
+    }
+
+    #[test]
+    fn window_buttons_stay_centred_in_a_zoomed_bar() {
+        for bar in [36., 40., 50., 80.] {
+            let at = traffic_lights(gpui::px(bar));
+            assert_eq!(at.x, gpui::px(16.));
+            assert_eq!(at.y + gpui::px(7.), gpui::px(bar / 2.));
+        }
     }
 
     #[gpui::test]
