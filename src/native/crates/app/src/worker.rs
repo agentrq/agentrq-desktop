@@ -16,10 +16,7 @@ use client::{
     routes as r,
     session::{Profiles, Session},
 };
-use content::{
-    activity::{Activity, Tool, ToolState},
-    preview::{FileKind, Preview},
-};
+use content::preview::{FileKind, Preview};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use crate::shell::workspace_menu::{Reply as WorkspaceReply, Request as WorkspaceRequest};
@@ -91,7 +88,8 @@ pub enum Update {
     Teams(Vec<(String, String)>),
     Links(Key, Vec<Link>),
     Plan(Key, Option<crate::conversation::plan::Plan>),
-    Feed(Key, usize, Vec<Message>, Activity),
+    Feed(Key, usize, Vec<Message>, Vec<Arc<r::ToolCall>>),
+    ToolActivity(Key, serde_json::Value),
     Suggestions(Key, Vec<String>),
     Sent(Key, bool),
     Registry(Vec<(String, String)>),
@@ -558,7 +556,7 @@ impl Stream {
             text: thread.task.body.clone(),
             attachments: thread.task.attachments.clone(),
             metadata: Some(serde_json::json!({
-                "transitions":thread.transitions,
+                "toolCallCount":thread.task.tool_call_count,"transitions":thread.transitions,
                 "blockedBy":thread.blocked_by, "blocks":thread.blocks, "waitingOn":thread.task.waiting_on, "cronSchedule":thread.task.cron_schedule,
                 "agentNote":learning_note(&thread.task, frame.state.workspaces.get(&key.space).map(Arc::as_ref)),
                 "sent":thread.task.agent_note.is_some()
@@ -603,30 +601,9 @@ impl Stream {
             .call_order
             .iter()
             .filter_map(|((_, id), _)| thread.calls.get(id))
-            .map(|c| Tool {
-                created_ms: c
-                    .created_at
-                    .as_deref()
-                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                    .map_or(0, |v| v.timestamp_millis()),
-                id: c.id.clone().unwrap_or_default(),
-                name: c.tool_name.clone().unwrap_or_default(),
-                input: c.input_preview.clone().unwrap_or_default(),
-                result: c.output.clone(),
-                elapsed_ms: None,
-                state: match c.status.as_deref() {
-                    Some("running") => ToolState::Running,
-                    Some("failed") => ToolState::Failed,
-                    _ => ToolState::Complete,
-                },
-            })
+            .cloned()
             .collect();
-        Some(Update::Feed(
-            key.clone(),
-            start,
-            messages,
-            Activity::Trajectory(calls),
-        ))
+        Some(Update::Feed(key.clone(), start, messages, calls))
     }
     fn board(&mut self, f: &Frame) -> Board {
         // Workspace badges count tasks waiting for the agent, independently
@@ -829,6 +806,15 @@ async fn online(
                     live.open_task(&k.space, &k.id);
                 }
                 for event in &frame.events {
+                    if event.kind == "toolCall.activity"
+                        && state.team.is_empty()
+                        && let Some(k) = &state.current
+                        && event.payload["taskId"] == k.id
+                    {
+                        let _ = out
+                            .send(Update::ToolActivity(k.clone(), event.payload.clone()))
+                            .await;
+                    }
                     if event.kind == "agent.session"
                         && let Some(id) = event.payload["taskId"].as_str()
                     {
@@ -1193,7 +1179,11 @@ async fn online(
                                     k.clone(),
                                     0,
                                     messages,
-                                    Activity::Trajectory(vec![]),
+                                    t.tool_calls
+                                        .unwrap_or_default()
+                                        .into_iter()
+                                        .map(Arc::new)
+                                        .collect(),
                                 ))
                                 .await;
                             let _ = out
@@ -1909,13 +1899,11 @@ async fn pinned_turn() -> Result<()> {
     let mut tool = false;
     tokio::time::timeout(std::time::Duration::from_secs(12), async {
         while let Some(frame) = events.recv().await {
-            if let Some(Update::Feed(_, _, messages, Activity::Trajectory(calls))) =
-                stream.feed(&frame)
-            {
+            if let Some(Update::Feed(_, _, messages, calls)) = stream.feed(&frame) {
                 draft |= messages
                     .iter()
                     .any(|m| m.metadata["type"] == "draft" && !m.text.is_empty());
-                tool |= calls.iter().any(|c| matches!(c.state, ToolState::Running));
+                tool |= calls.iter().any(|c| c.status.as_deref() == Some("running"));
                 if draft && tool {
                     break;
                 }

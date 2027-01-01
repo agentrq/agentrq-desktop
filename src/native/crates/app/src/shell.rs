@@ -35,6 +35,8 @@ mod preferences;
 mod report_issue;
 #[path = "titlebar.rs"]
 mod titlebar;
+#[path = "screens/task_detail/trace.rs"]
+pub(crate) mod trace;
 use actions::Change;
 pub(crate) use preferences::AccountClock;
 #[path = "connection.rs"]
@@ -470,6 +472,7 @@ fn team_landing_preserves_query_and_fragment() {
 impl Desktop {
     pub fn new(path: String, demo: bool, dark: bool) -> Self {
         Self {
+            trajectory: demo && path.ends_with("?view=trajectory"),
             path: landing(path),
             #[cfg(feature = "voice")]
             voice: None,
@@ -527,7 +530,7 @@ impl Desktop {
             toast: None,
             announcements: Vec::new(),
             new_hook_url: None,
-            trajectory: false,
+
             panel: false,
             guest: None,
             pending_file: None,
@@ -793,7 +796,11 @@ impl Desktop {
                 self.navigation.step(k.modifiers.shift, _w, cx);
             }
             _ if self.popup.is_some() || cmd || k.modifiers.alt => return,
-            "c" | "t" if router::resolve(&self.path).main == "V026" => {
+            _ if self.trajectory && self.trace_key(&k.key, cx) => {}
+            "c" | "t"
+                if router::resolve(&self.path).main == "V026"
+                    || router::resolve(&self.path).chat == Some("V026") =>
+            {
                 self.trajectory = k.key == "t"
             }
             "/" => self.popup = Some(Popup::Find),

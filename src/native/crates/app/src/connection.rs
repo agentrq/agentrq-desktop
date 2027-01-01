@@ -114,6 +114,15 @@ impl Desktop {
         } else {
             None
         };
+        for (k, t) in &mut self.threads {
+            if Some(k) != key.as_ref() {
+                t.trace.live.clear();
+                t.trace.timer = None;
+                if t.trace.tab == "Diff" {
+                    t.trace.tab = "Summary";
+                }
+            }
+        }
         let leaving = self.threads.iter().find_map(|(k, t)| {
             (Some(k) != key.as_ref() && t.chat.delayed_comment.is_some()).then(|| k.clone())
         });
@@ -437,6 +446,14 @@ impl Desktop {
                 }
                 t.chat.plan = plan;
             }
+            Update::ToolActivity(key, activity) => {
+                if Key::from_path(&self.path).as_ref() == Some(&key)
+                    && let Some(t) = self.threads.get_mut(&key)
+                    && let Some(id) = activity["toolCallId"].as_str()
+                {
+                    t.trace.live.insert(id.to_owned(), activity);
+                }
+            }
             Update::Feed(key, start, changes, activity) => {
                 let t = self.threads.entry(key.clone()).or_default();
                 let end = t.messages.len();
@@ -456,7 +473,7 @@ impl Desktop {
                         }
                         if Key::from_path(&self.path).as_ref() == Some(&key) {
                             let mut updates =
-                                announcements(&t.messages[start..], &changes, t.activity.is_some());
+                                announcements(&t.messages[start..], &changes, t.trace.received);
                             for (id, notice, _) in &mut updates {
                                 if let Some(m) =
                                     changes.iter().find(|m| m.id == *id && m.agent.is_some())
@@ -491,7 +508,7 @@ impl Desktop {
                         }
                         t.views.retain(|i, _| *i < start);
                     }
-                    t.activity = Some(activity);
+                    t.trace.receive(activity);
                     let was = t.chat.queue.working;
                     t.chat.queue.working = self
                         .board
@@ -541,7 +558,12 @@ impl Desktop {
                 }
             }
             Update::Machines(machines) => self.machines = Some(machines),
-            Update::Registry(agents) => self.registry = agents,
+            Update::Registry(agents) => {
+                self.registry = agents;
+                for t in self.threads.values_mut() {
+                    t.trace.dirty = true;
+                }
+            }
             Update::Yolo(k, value) => {
                 if let Some(t) = self.board.tasks.iter_mut().find(|t| t.key == k) {
                     t.yolo = value;

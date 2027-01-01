@@ -195,7 +195,6 @@ pub struct Thread {
     pub starting_agent: Option<(String, Option<String>)>,
     pub chat: crate::conversation::Chat,
     pub views: std::collections::HashMap<usize, content::View>,
-    pub activity: Option<content::activity::Activity>,
     pub skills: Vec<String>,
     pub body_folded: bool,
     pub ticking: bool,
@@ -205,8 +204,7 @@ pub struct Thread {
     pub session_action: Option<&'static str>,
     pub confirming: Option<&'static str>,
     pub raw: std::collections::HashSet<String>,
-    pub inspected: Option<String>,
-    pub following: bool,
+    pub trace: crate::shell::trace::Trace,
     pub activity_search: Option<gpui::Entity<ui::editor::Editor>>,
     pub sending: bool,
     pub empty: bool,
@@ -229,7 +227,6 @@ impl Default for Thread {
             starting_agent: None,
             chat: Default::default(),
             views: Default::default(),
-            activity: None,
             skills: vec![],
             body_folded: false,
             ticking: false,
@@ -239,8 +236,7 @@ impl Default for Thread {
             session_action: None,
             confirming: None,
             raw: Default::default(),
-            inspected: None,
-            following: false,
+            trace: Default::default(),
             activity_search: None,
             sending: false,
             empty: true,
@@ -458,6 +454,7 @@ pub fn label(status: &str) -> &'static str {
 pub fn demo_thread(key: &Key) -> Thread {
     let mut t = Thread::default();
     if key.id == "t3" {
+        t.trace.demo();
         t.chat.plan = Some(crate::conversation::plan::Plan::parse(
             "- [x] Read the export\n- [ ] Compare clock offsets\n- [ ] Publish the report",
         ));

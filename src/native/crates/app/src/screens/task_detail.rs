@@ -195,6 +195,7 @@ use crate::conversation::Chat;
 use content::{Action, View, activity::Decision, card::Interaction};
 use ui::editor::{Editor, EditorEvent, Mode};
 const CHAT: &str = r#"<path stroke-width="2.2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8-1.06 0-2.077-.163-3.02-.463L3 21l1.51-4.532A7.965 7.965 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/>"#;
+const WRENCH: &str = r#"<path stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17L17.25 21A2.652 2.652 0 1021 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 11-3.586-3.586l6.837-5.63m5.108-.929a2.548 2.548 0 00-3.586-3.586l-6.837 5.63m5.108-.929l-4.655 5.653" />"#;
 const TOOLS: &str = r#"<mask id="task-view-tools-cut"><rect width="24" height="24" fill="white" /><path transform="translate(10.5 9) scale(.7)" d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" fill="black" stroke="black" stroke-width="8" /></mask><g mask="url(#task-view-tools-cut)"><path transform="scale(.8)" stroke-width="2.75" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8-1.06 0-2.077-.163-3.02-.463L3 21l1.51-4.532A7.965 7.965 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></g><path transform="translate(10.5 9) scale(.7)" stroke-width="3.1" d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" />"#;
 const EXPAND: &str = r#"<path stroke-width="2" d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>"#;
 const PANEL: &str = r#"<path stroke-width="2" d="M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zm11 0v14"/>"#;
@@ -429,34 +430,68 @@ impl Desktop {
             .aria_label("Task view")
             .h(px(29.))
             .rounded(px(8.));
-        for (id, svg, tools) in [("Chat", CHAT, false), ("Trajectory", TOOLS, true)] {
+        let thread = &self.threads[&key];
+        let total = thread
+            .messages
+            .first()
+            .and_then(|m| m.metadata["toolCallCount"].as_u64())
+            .unwrap_or_default() as usize;
+        let total = total.max(thread.trace.calls.len() + thread.trace.older.len());
+        let mut choices = vec![
+            ("Chat", CHAT, "Chat  C"),
+            ("Trajectory", WRENCH, "Tool call trajectory  T"),
+        ];
+        if total > 0 {
+            choices.insert(
+                0,
+                ("Chat with tool calls", TOOLS, "Chat with tool calls  C"),
+            );
+        }
+        let current = if self.trajectory {
+            "Trajectory"
+        } else if total > 0 && thread.trace.chat_tools {
+            "Chat with tool calls"
+        } else {
+            "Chat"
+        };
+        for (idx, (id, svg, tip)) in choices.iter().copied().enumerate() {
+            let target = key.clone();
+            let active = id == current;
+            let color = if active { p.accent } else { p.quiet };
             tabs = tabs.child(
-                button(id, id, p, cx, move |t, _, _| {
-                    if tools {
-                        t.cancel_voice();
+                button(id, id, p, cx, move |d, _, _| {
+                    d.trajectory = id == "Trajectory";
+                    if d.trajectory {
+                        d.cancel_voice()
+                    } else if let Some(t) = d.threads.get_mut(&target) {
+                        t.trace.chat_tools = id == "Chat with tool calls";
+                        t.list.remeasure_items(0..t.messages.len() + 1);
                     }
-                    t.trajectory = tools;
                 })
                 .role(Role::Tab)
-                .aria_selected(tools == self.trajectory)
-                .on_key_down(ui::rows::tab_arrows(usize::from(tools), 2))
-                .w(px(35.))
+                .tooltip(move |_, cx| cx.new(|_| Tip(tip.into(), p)).into())
+                .aria_selected(active)
+                .on_key_down(ui::rows::tab_arrows(idx, choices.len()))
+                .min_w(px(35.))
                 .h(px(23.))
+                .px(px(10.))
+                .gap(px(4.))
                 .justify_center()
-                .when(tools == self.trajectory, |d| {
+                .when(active, |d| {
                     d.bg(rgb(if self.dark { p.rail } else { p.stage }))
                         .shadow(ui::theme::shadow_sm())
                 })
-                .child(icon(
-                    svg,
-                    14.,
-                    if tools == self.trajectory {
-                        p.accent
-                    } else {
-                        p.quiet
-                    },
-                )),
-            )
+                .child(icon(svg, 14., color))
+                .when(total > 0 && id == "Trajectory", |d| {
+                    d.child(
+                        text(total.to_string(), 9., 14., color)
+                            .font_weight(FontWeight::BOLD)
+                            .px(px(5.))
+                            .rounded_full()
+                            .bg(rgb(p.hover)),
+                    )
+                }),
+            );
         }
         let rename_key = key.clone();
         let actions_key = key.clone();
@@ -613,12 +648,6 @@ impl Desktop {
         } else {
             div().p(px(16.)).child("Team conversation")
         };
-        if self.trajectory {
-            return column()
-                .size_full()
-                .child(header)
-                .child(self.trajectory_view(&key, p, cx));
-        }
         let thread = self.threads.get_mut(&key).unwrap();
         if thread.chat.map.advance(&list_state) {
             w.request_animation_frame();
@@ -705,6 +734,20 @@ impl Desktop {
                         .child(card.view(view, w, cx)),
                 );
             }
+        }
+        if self.trajectory {
+            return column()
+                .size_full()
+                .child(header)
+                .children(blockers)
+                .children(pinned)
+                .children(plan)
+                .children(inline)
+                .child(
+                    self.trajectory_view(&key, p, narrow, cx)
+                        .mx(px(inset))
+                        .mb(px(if narrow { 25. } else { 16. })),
+                );
         }
         let count = thread
             .messages
@@ -825,6 +868,50 @@ impl Desktop {
             }))
             .when(narrow && has_map, |d| d.pr(px(4.)))
             .w_full();
+        if i > 0 && thread.trace.chat_tools {
+            thread
+                .trace
+                .refresh(&thread.messages, &thread.trace.query.clone());
+            let at = |ix| {
+                thread
+                    .messages
+                    .get(ix)
+                    .and_then(|m: &Message| m.created)
+                    .map(|d| d.timestamp_millis())
+            };
+            let from = at(i - 1).unwrap_or(i64::MIN);
+            let until = at(i).unwrap_or(i64::MAX);
+            let rows = &thread.trace.rows;
+            let a = rows.partition_point(|e| e.time < from);
+            let b = rows.partition_point(|e| e.time < until);
+            if b > a {
+                let calls = rows[a..b].iter().filter(|e| e.tool).collect::<Vec<_>>();
+                if let Some(last) = calls.last() {
+                    let id = last.id.clone();
+                    let k = key.clone();
+                    let label = format!(
+                        "{} tool call{} · {}",
+                        calls.len(),
+                        if calls.len() == 1 { "" } else { "s" },
+                        last.preview
+                    );
+                    body = body.child(
+                        button(("trace-group", i), label.clone(), p, cx, move |d, _, _| {
+                            if let Some(t) = d.threads.get_mut(&k)
+                                && let Some(ix) = t.trace.rows.iter().position(|e| e.id == id)
+                            {
+                                t.trace.select(ix, true);
+                                d.trajectory = true;
+                            }
+                        })
+                        .my(px(6.))
+                        .gap(px(6.))
+                        .child(icon(WRENCH, 12., p.quiet))
+                        .child(text(label, 11., 16.5, p.quiet).truncate().min_w_0()),
+                    );
+                }
+            }
+        }
         let Some(m) = thread.messages.get(i) else {
             if self.connection.resuming.contains(&key.id) {
                 return body.child(

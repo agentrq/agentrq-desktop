@@ -722,20 +722,10 @@ async fn sync(
 }
 fn detail(api: Api, tx: Sender, w: String, id: String, rev: u64) {
     tokio::spawn(async move {
-        let mut result = routes::get_workspaces_id_tasks_task_id(&w, &id)
+        let result = routes::get_workspaces_id_tasks_task_id(&w, &id)
             .send(&api)
             .await
             .map(Box::new);
-        if let Ok(detail) = &mut result
-            && let Some(task) = &mut detail.task
-            && task.tool_call_count.unwrap_or_default()
-                > task.tool_calls.as_ref().map_or(0, Vec::len) as i64
-            && let Ok(calls) = routes::get_workspaces_id_tasks_task_id_tool_calls(&w, &id)
-                .send(&api)
-                .await
-        {
-            task.tool_calls = calls.tool_calls;
-        }
         let _ = tx.send(Command::Detail(id, rev, result));
     });
 }
