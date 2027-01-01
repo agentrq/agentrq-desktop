@@ -398,6 +398,7 @@ impl Families {
 
 #[derive(Default)]
 pub struct Board {
+    pub page_order: client::live::PageOrder,
     pub pages: std::collections::HashMap<String, Option<usize>>,
     pub archived: std::collections::HashSet<String>,
     pub has_archived: bool,
@@ -489,6 +490,7 @@ impl Board {
         Self {
             spaces,
             tasks,
+            page_order: Default::default(),
             pages: Default::default(),
             archived: Default::default(),
             has_archived: true,

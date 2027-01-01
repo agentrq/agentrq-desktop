@@ -82,7 +82,13 @@ fn navigation_skips_headers_and_includes_the_page_button() {
 }
 
 // The live cache is keyed by ID, independent of each filter's server ordering.
-fn sort_rows(rows: &mut [usize], tasks: &[Task], filter: &str, status: &str) {
+fn sort_rows(
+    rows: &mut [usize],
+    tasks: &[Task],
+    filter: &str,
+    status: &str,
+    order: Option<&std::collections::HashMap<String, usize>>,
+) {
     let now = chrono::Utc::now();
     match (filter, status) {
         (_, "cron") => rows.sort_by_cached_key(|&i| tasks[i].due(now)),
@@ -93,7 +99,18 @@ fn sort_rows(rows: &mut [usize], tasks: &[Task], filter: &str, status: &str) {
                 .then_with(|| tasks[i].key.id.cmp(&tasks[j].key.id))
         }),
         ("pending", _) => rows.sort_by_key(|&i| tasks[i].created),
-        _ => rows.sort_by_key(|&i| std::cmp::Reverse(tasks[i].updated.or(tasks[i].created))),
+        _ => rows.sort_by(|&i, &j| {
+            let time = |t: &Task| t.updated.or(t.created);
+            time(&tasks[j]).cmp(&time(&tasks[i])).then_with(|| {
+                let rank = |t: &Task| {
+                    order
+                        .and_then(|index| index.get(&t.key.id))
+                        .copied()
+                        .unwrap_or(usize::MAX)
+                };
+                rank(&tasks[i]).cmp(&rank(&tasks[j]))
+            })
+        }),
     }
 }
 
@@ -815,7 +832,12 @@ impl Desktop {
                 })
                 .map(|(i, _)| i)
                 .collect();
-            sort_rows(&mut rows, tasks, filter, status);
+            let order = if team {
+                None
+            } else {
+                self.board.page_order.get(filter).map(|v| v.as_ref())
+            };
+            sort_rows(&mut rows, tasks, filter, status, order);
             if team {
                 more |= page_rows(&mut rows, &mut left);
             }
@@ -1466,7 +1488,7 @@ async fn scheduled_rows_keep_their_owner_missed_runs_and_destination() {
     let mut rows: Vec<_> = (0..tasks.len())
         .filter(|&i| work::listed_as(&tasks[i].status, &tasks[i].schedule) == "cron")
         .collect();
-    sort_rows(&mut rows, &tasks, "active", "cron");
+    sort_rows(&mut rows, &tasks, "active", "cron", None);
     assert_eq!(rows, [2, 1, 0]);
     assert!(tasks[2].run_label().starts_with("MISSED "));
     assert_eq!(
@@ -1488,6 +1510,27 @@ async fn scheduled_rows_keep_their_owner_missed_runs_and_destination() {
 }
 
 #[test]
+fn identical_update_times_keep_server_order_across_pages() {
+    let now = chrono::Utc::now().fixed_offset();
+    let tasks = ["c", "b", "a", "new"].map(|id| Task {
+        key: Key {
+            space: "w".into(),
+            id: id.into(),
+        },
+        updated: Some(if id == "new" {
+            now + chrono::Duration::seconds(1)
+        } else {
+            now
+        }),
+        ..Default::default()
+    });
+    let order =
+        std::collections::HashMap::from([("a".into(), 0), ("c".into(), 1), ("b".into(), 2)]);
+    let mut rows = [0, 1, 2, 3];
+    sort_rows(&mut rows, &tasks, "active", "ongoing", Some(&order));
+    assert_eq!(rows, [3, 2, 0, 1]);
+}
+#[test]
 fn lists_use_queue_order_only_for_the_queue_and_refresh_relative_times() {
     let now = chrono::Utc::now();
     let tasks = [0, 1, 2].map(|i| Task {
@@ -1502,7 +1545,7 @@ fn lists_use_queue_order_only_for_the_queue_and_refresh_relative_times() {
         ("notstarted", [1, 0, 2]),
         ("pending", [2, 1, 0]),
     ] {
-        sort_rows(&mut rows, &tasks, filter, "notstarted");
+        sort_rows(&mut rows, &tasks, filter, "notstarted", None);
         assert_eq!(rows, expected);
     }
     for (i, narrow, expected) in [

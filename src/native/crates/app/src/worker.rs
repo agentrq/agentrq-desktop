@@ -775,6 +775,7 @@ impl Stream {
             .collect();
         tasks.sort_by(|a, b| b.key.id.cmp(&a.key.id));
         Board {
+            page_order: f.state.page_order.clone(),
             pages: f.state.pages.iter().map(|(k, v)| (k.clone(), *v)).collect(),
             spaces,
             tasks,
@@ -1409,6 +1410,7 @@ async fn online(
                 if let Some(old) = &previous
                     && old.state.workspaces.ptr_eq(&frame.state.workspaces)
                     && old.state.pages.ptr_eq(&frame.state.pages)
+                    && old.state.page_order.ptr_eq(&frame.state.page_order)
                     && old.state.has_archived == frame.state.has_archived
                 {
                     let changes = patch(old, &frame);

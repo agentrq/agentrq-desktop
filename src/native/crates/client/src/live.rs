@@ -195,8 +195,12 @@ impl DetailRead {
         }
     }
 }
+/// Per-filter rank for equal timestamps. Outside the current window a live
+/// task still sorts by its own timestamps.
+pub type PageOrder = HashMap<String, Arc<std::collections::HashMap<String, usize>>>;
 #[derive(Clone, Default)]
 pub struct Snapshot {
+    pub page_order: PageOrder,
     /// Only the current frame's completed reads, keyed by task, excluding superseded requests.
     pub detail_reads: HashMap<String, DetailRead>,
     /// Next server offset by filter. None means the last page was short.
@@ -477,7 +481,7 @@ impl Store {
                 .get(&w.filter)
                 .is_none_or(|rows| *rows == w.rows)
             {
-                self.loaded(w.filter, w.rows, w.tasks.len());
+                self.loaded(w.filter, w.rows, &w.tasks);
             }
             tasks.extend(w.tasks);
         }
@@ -510,7 +514,16 @@ impl Store {
         self.state.tasks.remove(id);
         self.state.changed.insert(id.into());
     }
-    fn loaded(&mut self, filter: String, rows: usize, found: usize) {
+    fn loaded(&mut self, filter: String, rows: usize, tasks: &[Task]) {
+        let found = tasks.len();
+        let order = tasks
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, task)| Some((task.id.clone()?, pos)))
+            .collect();
+        self.state
+            .page_order
+            .insert(filter.clone(), Arc::new(order));
         self.state
             .pages
             .insert(filter.clone(), (found == rows).then_some(rows));
@@ -806,7 +819,7 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                 loading.remove(&filter);
                 match result {
                     Ok(tasks) => {
-                        store.loaded(filter, offset + PAGE, tasks.len());
+                        store.loaded(filter, offset + PAGE, &tasks);
                         // Newer than any whole read still on its way, which
                         // must not drop the rows only this one asked for.
                         store.revision += 1;
@@ -1264,6 +1277,8 @@ mod tests {
         store.refresh(0, vec![all]);
         assert_eq!(store.state.tasks.len(), 5000);
         assert_eq!(store.state.pages["notstarted"], None);
+        assert_eq!(store.state.page_order["notstarted"]["r4999"], 4999);
+        assert_eq!(store.state.page_order["notstarted"]["r0"], 0);
         assert!(matches!(
             window(&api, "scheduled".into(), 50).await,
             Err(Error::Http(403, _))
