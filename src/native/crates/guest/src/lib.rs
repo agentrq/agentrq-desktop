@@ -149,12 +149,13 @@ pub struct CardInsets {
 }
 
 impl CardInsets {
-    /// Align panel edges with the adjacent native card and tab strip.
-    pub const fn new(compact: bool, tabs: bool) -> Self {
+    /// Align panel edges with the adjacent native card. Under a title bar the
+    /// app draws itself, both start right where the bar ends.
+    pub const fn new(compact: bool, title_bar: bool) -> Self {
         // Compact windows reserve the floating menu below the whole row.
         let bottom = if compact { 0. } else { CARD_GAP };
         Self {
-            top: if tabs { 0. } else { bottom },
+            top: if title_bar { 0. } else { bottom },
             bottom,
         }
     }
@@ -176,6 +177,7 @@ pub struct Panel {
     query: Entity<Field>,
     url: String,
     loading: bool,
+    presented: bool,
     error: Option<String>,
     closed: bool,
     visible: bool,
@@ -301,6 +303,7 @@ impl Panel {
             query,
             url,
             loading: false,
+            presented: false,
             error: None,
             visible: false,
             prompt: None,
@@ -541,6 +544,7 @@ impl Panel {
             }
             Event::Ready(url) => {
                 self.next_history = Instant::now();
+                self.presented = true;
                 self.loading = false;
                 if let Some(page) = policy::web_url(&url) {
                     if self.login.is_none() && !self.attachment() && can_restore(&page) {
@@ -556,6 +560,7 @@ impl Panel {
             Event::Crashed => {
                 self.dismiss();
                 self.child = None;
+                self.presented = false;
                 self.loading = false;
                 self.error = Some("The page stopped responding.".into())
             }
@@ -661,7 +666,8 @@ impl Panel {
                 return;
             }
         }
-        let visible = !self.covered
+        let visible = (self.presented || !self.loading)
+            && !self.covered
             && !self.permissions
             && self.error.is_none()
             && self.drag_origin.is_none();
@@ -840,6 +846,33 @@ mod state_tests {
             assert_eq!(panel.address.read(cx).text(), panel.url);
         });
     }
+    #[gpui::test]
+    fn loading_centers_below_the_panel_toolbar(cx: &mut gpui::TestAppContext) {
+        let (panel, win) = cx.add_window_view(|w, cx| {
+            Panel::new(
+                Guest::SidePanel(String::new()),
+                std::env::temp_dir().join("guest-loading-test"),
+                "example".into(),
+                false,
+                w,
+                cx,
+            )
+        });
+        win.update(|w, cx| {
+            panel.update(cx, |p, cx| {
+                p.event(Event::Loading("https://site.test/".into()), w, cx)
+            });
+            w.draw(cx).clear(cx);
+        });
+        let card = win.debug_bounds("guest-card").unwrap();
+        let mark = win.debug_bounds("loading-sign").unwrap();
+        let delta = mark.center() - card.center();
+        assert!(
+            delta.x.abs() <= gpui::px(1.) && (delta.y - gpui::px(20.5)).abs() <= gpui::px(1.),
+            "{card:?} {mark:?}"
+        );
+    }
+
     #[gpui::test]
     fn session_and_navigation_events(cx: &mut gpui::TestAppContext) {
         for next in [None, Some("bob")] {

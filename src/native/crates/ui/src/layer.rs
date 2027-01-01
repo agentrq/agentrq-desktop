@@ -19,7 +19,35 @@ pub enum Layer {
 
 const MARKER: &str = "agentrq-layer";
 
+// Window-local, shared by all surfaces including dialogs inside page views.
+// All prepaints finish before paint, so the caption follows this frame even
+// when the last dialog closes or another one opens in its place.
+#[derive(Default)]
+struct Backdrop {
+    present: bool,
+    previous: bool,
+}
+
 impl Layer {
+    /// Notify the native frame only when a window-wide backdrop appears or leaves.
+    pub fn watch_backdrop(covered: bool, change: fn(&Window, bool)) -> impl IntoElement {
+        canvas(
+            |_, _, _| (),
+            move |_, _, w, _| {
+                w.with_element_state(&GlobalElementId::default(), |state: Option<Backdrop>, w| {
+                    let mut state = state.unwrap_or_default();
+                    let present = std::mem::take(&mut state.present) || covered;
+                    if present != state.previous {
+                        change(w, present);
+                        state.previous = present;
+                    }
+                    ((), state)
+                });
+            },
+        )
+        .absolute()
+    }
+
     /// Keep the child's layout in its parent, but paint it outside the parent's clip.
     pub fn wrap(self, child: impl IntoElement) -> impl IntoElement {
         Surface {
@@ -108,6 +136,13 @@ impl Element for Surface {
         w: &mut Window,
         _: &mut App,
     ) {
+        if matches!(self.layer, Layer::Dialog | Layer::Confirmation) {
+            w.with_element_state(&GlobalElementId::default(), |state: Option<Backdrop>, _| {
+                let mut state = state.unwrap_or_default();
+                state.present = true;
+                ((), state)
+            });
+        }
         w.defer_draw(
             self.child.take().unwrap(),
             w.element_offset(),

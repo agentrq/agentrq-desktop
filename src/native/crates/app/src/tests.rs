@@ -8,6 +8,108 @@ use super::*;
 mod panels;
 use gpui::{TestAppContext, size};
 
+// The Linux CI image supplies a software renderer. AppKit requires a main thread.
+#[cfg(target_os = "linux")]
+pub(super) fn editor_focus_pixels(
+    path: &str,
+    label: &str,
+    dark: bool,
+    field: impl FnOnce(&Desktop) -> Entity<ui::editor::Editor>,
+) {
+    use gpui::{Keystroke, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
+    let mut cx = ui::headless::context();
+    let window = cx
+        .open_window(size(px(1200.), px(800.)), |_, cx| {
+            cx.new(|_| Desktop::new(path.into(), true, dark))
+        })
+        .unwrap();
+    cx.simulate_window_scale_factor_change(window.into(), 1.);
+    cx.run_until_parked();
+    cx.update_window(window.into(), |view, w, cx| {
+        let app = view.downcast::<Desktop>().ok().unwrap();
+        w.draw(cx).clear(cx);
+        let editor = field(app.read(cx));
+        let handle = editor.focus_handle(cx);
+        let bounds = editor.read(cx).text_bounds();
+        if label == "Instructions" {
+            assert!(handle.is_focused(w), "initial focus");
+        }
+        w.blur(cx);
+        w.draw(cx).clear(cx);
+        let position = bounds.center();
+        w.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        w.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        w.draw(cx).clear(cx);
+        assert!(handle.is_focused(w), "click {label}");
+        let clicked = w.render_to_image().unwrap();
+        w.focus_prev(cx);
+        w.draw(cx).clear(cx);
+        w.dispatch_keystroke(Keystroke::parse("tab").unwrap(), cx);
+        w.draw(cx).clear(cx);
+        assert!(handle.is_focused(w), "Tab {label}");
+        let tabbed = w.render_to_image().unwrap();
+        editor.update(cx, |e, cx| e.select_all(cx));
+        w.dispatch_keystroke(Keystroke::parse("x").unwrap(), cx);
+        w.draw(cx).clear(cx);
+        assert_eq!(editor.read(cx).value(), "x");
+        assert!(handle.is_focused(w) && w.last_input_was_keyboard());
+        let focused = w.render_to_image().unwrap();
+        w.blur(cx);
+        w.draw(cx).clear(cx);
+        let blurred = w.render_to_image().unwrap();
+        let x = f32::from(bounds.left()) as u32;
+        let y = f32::from(bounds.top()) as u32;
+        let right = f32::from(bounds.right()) as u32;
+        let bottom = f32::from(bounds.bottom()) as u32;
+        // The caret can be on the left edge before typing.
+        for row in y..bottom {
+            assert_eq!(clicked[(right - 1, row)], blurred[(right - 1, row)]);
+            assert_eq!(tabbed[(right - 1, row)], blurred[(right - 1, row)]);
+            for col in [x, x + 1, right - 2, right - 1] {
+                assert_eq!(
+                    focused[(col, row)],
+                    blurred[(col, row)],
+                    "{label} at {col},{row}"
+                );
+            }
+        }
+        assert!(
+            (x..right).any(|col| focused[(col, y + 5)] != blurred[(col, y + 5)]),
+            "missing caret on {label}"
+        );
+        if label == "Instructions" {
+            // One border pixel plus the 16 px left padding.
+            let edge = (x - 17, y + 20);
+            let expected = if dark {
+                [255, 255, 255, 255]
+            } else {
+                [16, 24, 40, 255]
+            };
+            for image in [&clicked, &tabbed, &focused] {
+                assert_eq!(image[edge].0, expected);
+            }
+            assert_ne!(focused[edge], blurred[edge]);
+        }
+    })
+    .unwrap();
+}
+
 const ROUTE: &str = "/tasks/active/w3/t3";
 
 #[gpui::test]

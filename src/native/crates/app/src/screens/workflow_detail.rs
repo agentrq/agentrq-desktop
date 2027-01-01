@@ -646,7 +646,7 @@ fn text_reload_does_not_reopen_a_stale_draft() {
 
 fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
     if wait_for_text(o.busy, o.fields.contains_key("workflow-text")) {
-        return o.note("Loading workflow text…");
+        return ui::loading::pending(&o.route, o.p);
     }
     let Some(initial) = o.data["text"].as_str().map(str::to_owned) else {
         return o.card().child("Workflow text didn’t load.").child(o.action(
@@ -770,7 +770,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
         .child(line().flex_none().child(discard).child(save)))
         .when(!o.error.is_empty() && o.panel.is_empty(), |d|d.child(text(o.error.clone(),12.,18.,0xfb2c36).id("workflow-error").role(Role::Alert).aria_label(o.error.clone())))
         .child(div().id("workflow-source").bg(rgb(o.p.stage)).border_1().border_color(rgb(if o.p.stage == ui::theme::DARK.stage {o.p.rail} else {o.p.line}))
-            .in_focus(move |d| d.border_color(rgb(focus))).rounded(px(8.)).py(px(8.)).px(px(12.)).child(field))
+            .rounded(px(8.)).py(px(8.)).px(px(12.)).child(field.clone()).map(|d| ui::editor::Frame(d, field, ui::editor::Feedback::Ring(focus))))
 }
 fn dead_ends(data: &Value) -> Vec<String> {
     let steps = list(&data["steps"]);

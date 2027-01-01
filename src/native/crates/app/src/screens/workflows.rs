@@ -175,6 +175,12 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     }),
             ),
     );
+    if o.data.is_null() {
+        return page
+            .flex_1()
+            .gap_0()
+            .child(ui::loading::pending(&o.route, p));
+    }
     if !list(&o.data["workflows"]).is_empty() {
         page = page.child(line().justify_end().child(o.search("workflows", cx)))
     }

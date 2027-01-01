@@ -173,7 +173,6 @@ pub(in crate::screens) fn properties(
                 weight: FontWeight::NORMAL,
             });
         });
-        let ring = p.p.ring;
         b = b.child(
             col()
                 .gap(px(6.))
@@ -187,8 +186,8 @@ pub(in crate::screens) fn properties(
                         .border_1()
                         .border_color(rgb(p.p.rail))
                         .bg(rgb(if p.dark { 0x09090b } else { p.p.stage }))
-                        .in_focus(move |d| d.shadow(ui::theme::ring(ring, 2.)))
-                        .child(field),
+                        .child(field.clone())
+                        .map(|d| ui::editor::Frame(d, field, ui::editor::Feedback::Field(p.dark))),
                 )
                 .when(editing, |d| {
                     d.child(

@@ -379,6 +379,7 @@ mod workflow_detail;
 mod workflows;
 
 pub(crate) fn page(
+    reads: &crate::navigation::Reads,
     key: &'static str,
     handoff: Option<(String, String)>,
     signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
@@ -414,6 +415,7 @@ pub(crate) fn page(
         let focus = cx.focus_handle();
         w.focus(&focus, cx);
         let mut page = Ops {
+            reads: reads.clone(),
             profile: profile.to_owned(),
             route: path.to_owned(),
             token_url: hook_url(handoff, key, &id),
@@ -495,6 +497,10 @@ pub(crate) fn page(
                 }
             }).detach();
         }
+        if !demo && let Some(data) = reads.get(path, "operations") {
+            page.data = data;
+            page.quiet = true;
+        }
         page.reload(cx);
         if demo && key=="V006" && crate::screens::account::query(path,"demo")=="target"{
             page.tab="Triggers".into();
@@ -568,6 +574,7 @@ fn embedded_launch_keeps_its_completion_callback() {
 }
 
 struct Ops {
+    reads: crate::navigation::Reads,
     profile: String,
     route: String,
     token_url: Option<String>,
@@ -826,6 +833,16 @@ impl Ops {
                         }
                     }
                 }
+                if quiet
+                    && matches!(
+                        &result,
+                        Err(client::api::Error::Expired
+                            | client::api::Error::Http(401 | 403 | 404, _))
+                    )
+                {
+                    o.reads.remove(&o.route, "operations");
+                    o.data = Value::Null;
+                }
                 match result {
                     Ok(data) if quiet && unchanged_poll(o.key, &o.data, &data) => return,
                     // The next poll asks again, which an error would stop.
@@ -962,10 +979,13 @@ impl Ops {
             self.request(
                 cx,
                 move |api| async move { load(key, api, &id).await },
-                |o, d, _| {
+                |o, d, cx| {
                     if o.key == "V024" {
                         session_terminal::apply_read(&mut o.data, d)
-                    } else {
+                    } else if o.data.is_null()
+                        || (o.panel.is_empty() && !o.workflow_dirty(cx) && o.drag.is_none())
+                    {
+                        o.reads.put(&o.route, "operations", &d);
                         o.data = d;
                     }
                 },
@@ -1177,6 +1197,13 @@ impl Render for Ops {
                 .px(px(if self.narrow { 8. } else { 16. }))
                 .pb(px(if self.narrow { 48. } else { 16. }));
         }
+        if self.data.is_null() && self.busy {
+            page = if matches!(self.key, "V007" | "V012" | "V018" | "V030") {
+                page.pb_0()
+            } else {
+                page.py_0().mb_0()
+            };
+        }
         if !self.error.is_empty()
             && !(self.key == "V029"
                 && self.tab == "Text"
@@ -1216,7 +1243,9 @@ impl Render for Ops {
             self.panel.as_str(),
             "New event" | "New workflow" | "Edit workflow"
         ) && !self.fields.contains_key("name");
-        if !self.data.is_null() {
+        if !self.data.is_null()
+            || (self.busy && matches!(self.key, "V007" | "V012" | "V018" | "V030"))
+        {
             page = page.child(match self.key {
                 // Draw page
                 "V024" => session_terminal::render(self, cx),
@@ -1232,22 +1261,7 @@ impl Render for Ops {
                 _ => unreachable!(),
             })
         } else if self.busy {
-            page = page.child(
-                self.note(if self.key == "V018" {
-                    "Loading machines…"
-                } else {
-                    "Loading…"
-                })
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(ui::motion::spinner(self.p.muted))
-                .py(px(64.))
-                .id("operation-loading")
-                .role(Role::Status)
-                .aria_label("Loading…")
-                .text_center(),
-            )
+            page = page.child(ui::loading::pending(&self.route, self.p))
         }
         let panel = self.modal.take();
         let scope = self.navigation.dialog(panel.is_some(), window, cx);

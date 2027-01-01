@@ -155,7 +155,7 @@ impl BlockerList {
     }
 }
 impl Render for BlockerList {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
         let dark = p.stage == ui::theme::DARK.stage;
         let query = self.field.read(cx).value().to_owned();
@@ -240,7 +240,13 @@ impl Render for BlockerList {
                     .py(px(6.))
                     .rounded(px(6.))
                     .border_1()
-                    .border_color(rgb(p.muted))
+                    .border_color(rgb(if self.field.focus_handle(cx).is_focused(w) {
+                        p.muted
+                    } else if dark {
+                        p.rail
+                    } else {
+                        p.line
+                    }))
                     .bg(rgb(if dark { p.line } else { p.hover }))
                     .child(self.field.clone()),
             )

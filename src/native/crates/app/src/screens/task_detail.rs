@@ -719,11 +719,10 @@ impl Desktop {
                 ),
                 Some(DetailRead::Failed(error)) => ("The task didn't load", error, true),
                 _ => {
-                    let label = if self.connection.offline {
-                        "The server is not available right now. Trying again…"
-                    } else {
-                        "Loading task…"
-                    };
+                    if !self.connection.offline {
+                        return panel.child(ui::loading::pending(&self.path, p));
+                    }
+                    let label = "The server is not available right now. Trying again…";
                     return panel.child(
                         text(label, 14., 21., p.quiet)
                             .id("task-loading")
@@ -1028,7 +1027,7 @@ impl Desktop {
                         .flex_1()
                         .min_w_0()
                         .border_b_1()
-                        .border_color(rgb(p.accent))
+                        .border_color(rgb(if self.dark { 0xffffff } else { p.ink }))
                         .id("editing-title")
                         .on_mouse_down_out(cx.listener(|t, _, _, cx| t.finish_title(cx)))
                         .capture_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {

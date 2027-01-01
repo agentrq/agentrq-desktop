@@ -650,7 +650,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         },
         cx,
     ) else {
-        return t.workspace_pending("Loading settings…", p);
+        return t.workspace_pending(p);
     };
     let extra = &data["extra"];
     match tab {
@@ -947,11 +947,11 @@ fn tab_available(t: &Desktop, key: &str) -> bool {
 }
 
 fn check_git(t: &mut Desktop, cx: &mut Cx) {
-    if t.demo || !t.connection.signed || t.work.git_enabled.is_some() {
+    if t.demo || !t.connection.signed || t.work.git_enabled.is_some() || t.work.checking_git {
         return;
     }
     let session = t.work.session.clone();
-    t.work.git_enabled = Some(false);
+    t.work.checking_git = true;
     boards::run(
         t.profile.clone(),
         cx,
@@ -964,6 +964,7 @@ fn check_git(t: &mut Desktop, cx: &mut Cx) {
         },
         move |t, result, _| {
             if Rc::ptr_eq(&session, &t.work.session) {
+                t.work.checking_git = false;
                 t.work.git_enabled = Some(result.unwrap_or(false));
             }
         },
@@ -1011,8 +1012,12 @@ pub(super) fn render(
     // A bookmarked tab cannot enable an integration disabled by the server.
     let mut panel = if t.demo || tab_available(t, tab) {
         custom.unwrap_or_else(|| panel(t, &id, tab, p, cx))
+    } else if (tab == "git" && t.work.checking_git)
+        || (tab == organization::TAB && t.work.places.is_none() && t.work.places_revision.is_some())
+    {
+        ui::loading::pending(&t.path, p)
     } else {
-        div()
+        hint("This setting is unavailable in this workspace.", p)
     };
     let parent = t
         .board
@@ -1112,6 +1117,7 @@ pub(super) fn render(
     }
 
     let content = card(p)
+        .debug_selector(|| "settings-panel".into())
         .rounded(px(3.))
         .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
         .min_h(px(500.))

@@ -552,7 +552,7 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 .gap(px(20.))
                 .child(link("← Skills", s.route("", ""), p, cx));
             if t.work.error.is_empty() {
-                return d.child(hint("Loading skill…", p));
+                return d.child(t.pending(p));
             }
             return d.child(chip("Try again", false, p, cx, |t, _, _| t.work.refresh()));
         }

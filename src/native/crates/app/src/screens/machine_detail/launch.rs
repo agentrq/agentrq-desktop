@@ -502,7 +502,7 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
                             cx.notify()
                         }),
                     )
-                    .child(field),
+                    .child(field.clone()),
             )
             .capture_key_down(cx.listener(move |o, event: &KeyDownEvent, w, cx| {
                 match event.keystroke.key.as_str() {
@@ -527,7 +527,8 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
                 cx.stop_propagation();
                 cx.notify()
             }))
-            .child(ui::Layer::Popup.at(area.origin, menu)),
+            .child(ui::Layer::Popup.at(area.origin, menu))
+            .map(|d| ui::editor::Frame(d, field, ui::editor::Feedback::Field(dark))),
     )
 }
 pub(in super::super) fn attach_picker(

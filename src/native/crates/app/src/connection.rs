@@ -68,6 +68,7 @@ pub(super) struct Connection {
     pub team_loaded: bool,
     pub team_spaces: Vec<Space>,
     pub team_id: String,
+    previous_teams: HashMap<String, (Vec<Task>, Vec<Space>)>,
     pub last_team: String,
     pub last_pages: HashMap<String, String>,
     pub shares: HashMap<String, Vec<client::routes::TeamWorkspace>>,
@@ -143,6 +144,12 @@ impl Desktop {
         self.cancel_voice();
         self.request += 1;
         self.work.leave();
+        if matches!(
+            router::resolve(&self.path).main,
+            "V020" | "V021" | "AV014" | "AV015"
+        ) {
+            self.pages.refresh();
+        }
         self.blockers = None;
         self.preview = None;
         self.trajectory = false;
@@ -151,11 +158,24 @@ impl Desktop {
             self.connection.last_team.clone_from(&team);
         }
         if team != self.connection.team_id {
-            self.connection.team_id = team.clone();
-            self.connection.team_tasks.clear();
-            self.connection.team_loaded = false;
-            self.connection.team_error.clear();
-            self.connection.team_spaces.clear();
+            let c = &mut self.connection;
+            if c.team_loaded
+                && c.team_error.is_empty()
+                && c.teams.iter().any(|(id, _)| id == &c.team_id)
+            {
+                c.previous_teams.insert(
+                    c.team_id.clone(),
+                    (
+                        std::mem::take(&mut c.team_tasks),
+                        std::mem::take(&mut c.team_spaces),
+                    ),
+                );
+            }
+            c.team_id = team.clone();
+            let previous = c.previous_teams.remove(&team);
+            c.team_loaded = previous.is_some();
+            (c.team_tasks, c.team_spaces) = previous.unwrap_or_default();
+            c.team_error.clear();
             self.dispatch(Command::Team(team));
         }
         let r = router::resolve(&self.path);
@@ -324,7 +344,6 @@ impl Desktop {
                     self.connection.invited = false;
                     self.connection.region_step = Default::default();
                 }
-                self.connection.live.clear();
                 self.connection.profiles = profiles;
                 self.connection.locked = locked;
                 // Profiles can arrive after the first frame has already mounted the form.
@@ -345,9 +364,16 @@ impl Desktop {
                 }
             }
             Update::Picture(key, image) => self.connection.pictures.ready(key, image, cx),
+            Update::Identity(..) | Update::ProfileExpired(_) if self.connection.leaving => {}
+            Update::ProfileExpired(id) => {
+                self.connection.live.remove(&id);
+            }
             Update::Identity(id, account) => {
                 if let Some(row) = self.connection.profiles.iter_mut().find(|p| p.id == id) {
                     row.account = Some(account);
+                    if id == self.profile && self.connection.signed {
+                        self.account = profiles::title(row).to_owned();
+                    }
                     self.connection.live.insert(id);
                 }
             }
@@ -368,6 +394,10 @@ impl Desktop {
             }
             Update::Signed(user, name, api, id, drafts, landing, addons, linked) => {
                 self.connection.invitation_origin = None;
+                self.reads = Default::default();
+                self.connection.previous_teams.clear();
+                self.connection.team_loaded = false;
+                self.page_generation += 1;
                 self.connection.user = user;
                 self.connection.offline = false;
                 self.connection.secret = None;
@@ -511,12 +541,15 @@ impl Desktop {
                 if let Some(titles) = self.connection.titles.take() {
                     titles.close();
                 }
+                self.reads = Default::default();
+                self.connection.previous_teams.clear();
                 self.connection.leaving = false;
                 self.banners = Default::default();
                 self.maintenance = None;
                 self.toasts.clear();
                 self.disconnects.clear();
                 self.toast = None;
+                self.connection.live.clear();
                 self.connection.pictures.clear(cx);
                 self.connection.user.clear();
                 self.connection.people.clear();
@@ -711,6 +744,9 @@ impl Desktop {
                 }
             }
             Update::TeamLost(id) => {
+                self.reads = Default::default();
+                self.pages.forget_team(&id);
+                self.connection.previous_teams.remove(&id);
                 self.history.forget_team(&id);
                 let notice = self
                     .connection
@@ -1697,6 +1733,13 @@ fn late_results_cannot_restore_removed_profiles_or_overwrite_clock_changes(
         let account = d.connection.profiles[0].account.clone().unwrap();
         d.receive(Update::Identity(id.clone(), account.clone()), cx);
         assert_eq!(d.connection.profiles[1].account.as_ref(), Some(&account));
+        d.receive(Update::ProfileExpired(id.clone()), cx);
+        assert!(!d.connection.live.contains(&id));
+        assert_eq!(d.connection.profiles[1].account.as_ref(), Some(&account));
+        d.connection.leaving = true;
+        d.receive(Update::Identity(id.clone(), account.clone()), cx);
+        assert!(!d.connection.live.contains(&id));
+        d.connection.leaving = false;
         d.receive(Update::Removed(id.clone()), cx);
         d.receive(Update::Identity(id.clone(), account), cx);
         assert!(!d.connection.live.contains(&id));

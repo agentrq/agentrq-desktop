@@ -10,12 +10,15 @@ pub(super) const TAB: &str = "addon-authn-organization";
 const LABEL: &str = "Move workspace";
 
 pub(super) fn check(t: &mut Desktop, cx: &mut Cx) {
-    if !t.has_addon("authn") || !t.connection.signed || t.work.places.is_some() {
+    if !t.has_addon("authn")
+        || !t.connection.signed
+        || t.work.places_revision == Some(t.work.revision)
+    {
         return;
     }
     let session = t.work.session.clone();
     let revision = t.work.revision;
-    t.work.places = Some(Vec::new());
+    t.work.places_revision = Some(revision);
     boards::run(
         t.profile.clone(),
         cx,

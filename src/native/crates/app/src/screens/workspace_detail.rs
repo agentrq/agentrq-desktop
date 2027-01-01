@@ -157,6 +157,114 @@ fn task_path(team: &str, key: &Key, status: &str, path: &str) -> String {
     }
     to
 }
+
+fn terminal(data: &Value) -> Option<String> {
+    data["session"]["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("/sessions/{s}"))
+}
+
+impl Desktop {
+    pub(in crate::shell) fn session_options(&self, compact: bool, p: Palette, cx: &Cx) -> Div {
+        let id = segment(&self.path, "workspaces");
+        let mut menu = column().flex_none();
+        if self
+            .work
+            .data
+            .as_ref()
+            .is_some_and(|data| data["workspace"]["archivedAt"].is_string())
+        {
+            return menu;
+        }
+        if compact {
+            for (label, to) in [
+                ("Open terminal", self.work.data.as_ref().and_then(terminal)),
+                ("Settings", Some(format!("/workspaces/{id}/settings"))),
+            ] {
+                if let Some(to) = to {
+                    menu = menu.child(
+                        button(label, label, p, cx, move |t, _, _| {
+                            t.dismiss();
+                            t.visit(to.clone())
+                        })
+                        .role(Role::MenuItem)
+                        .p(px(8.))
+                        .child(caption(label, p)),
+                    );
+                }
+            }
+        }
+        let Some(space) = self.board.space(&id).filter(|s| s.connected) else {
+            return menu;
+        };
+        for a in space.agents.iter().filter(|a| a.modes.len() > 1) {
+            menu = menu.child(caps(&a.name, p.muted).p(px(8.)));
+            for (mode, name) in &a.modes {
+                let active = mode == &a.mode;
+                let (ws, agent, mode) = (id.clone(), a.id.clone(), mode.clone());
+                let note = a.mode_notes.get(&mode).filter(|s| !s.is_empty()).cloned();
+                let label = format!("{} · {name}", a.name);
+                menu = menu.child(
+                    button(
+                        SharedString::from(format!("mode-{agent}-{mode}")),
+                        label,
+                        p,
+                        cx,
+                        move |t, _, cx| {
+                            t.dismiss();
+                            if active
+                                || !t.board.space(&ws).is_some_and(|s| {
+                                    s.connected
+                                        && s.current(&agent).is_some_and(|a| {
+                                            a.mode != mode
+                                                && a.modes.len() > 1
+                                                && a.modes.iter().any(|m| m.0 == mode)
+                                        })
+                                })
+                            {
+                                return;
+                            }
+                            let body = r::PostWorkspacesIdAgentModeBody {
+                                agent: Some(agent.clone()),
+                                mode: Some(mode.clone()),
+                                ..Default::default()
+                            };
+                            t.save(
+                                call!(r::post_workspaces_id_agent_mode(&ws, &body)),
+                                |_, _, _| {},
+                                cx,
+                            )
+                        },
+                    )
+                    .role(Role::MenuItem)
+                    .aria_selected(active)
+                    .when_some(note.clone(), |d, n| d.aria_description(n))
+                    .p(px(8.))
+                    .gap(px(8.))
+                    .items_start()
+                    .child(div().flex_none().size(px(16.)).when(active, |d| {
+                        d.child(icon(
+                            r#"<path stroke-width="2.5" d="m5 12 4 4L19 6"/>"#,
+                            16.,
+                            p.accent,
+                        ))
+                    }))
+                    .child(
+                        column()
+                            .min_w_0()
+                            .flex_1()
+                            .gap(px(2.))
+                            .child(caption(name.clone(), p))
+                            .when_some(note, |d, n| d.child(hint(n, p))),
+                    ),
+                );
+            }
+        }
+        menu
+    }
+}
+
 pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &mut Cx) -> Div {
     let id = segment(&t.path, "workspaces");
     let team = segment(&t.path, "teams");
@@ -179,7 +287,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
         .cloned()
         .unwrap_or(demo);
     let Some(data) = t.load(demo, move |api| read(api, i, s, f, limit), cx) else {
-        return t.workspace_pending("Loading workspace context…", p);
+        return t.workspace_pending(p);
     };
     let ws = &data["workspace"];
     let owned = t.board.space(&id).cloned();
@@ -203,7 +311,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                 }
             });
         });
-        return hint("Loading workspace context…", p);
+        return ui::loading::pending(&t.path, p);
     }
     let asking = team.is_empty() && space.map_or(ws["agentAsking"] == true, |s| s.asking);
     let question = asking && !t.work.task_question(&id);
@@ -369,6 +477,87 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
         tools = tools.child(mobile);
     }
     if team.is_empty() {
+        let session = terminal(&data);
+        let agents = space
+            .filter(|_| connected && !readonly)
+            .map_or(&[][..], |s| &s.agents);
+        let modes = agents
+            .iter()
+            .filter(|a| a.modes.len() > 1)
+            .map(|a| {
+                let current = a
+                    .modes
+                    .iter()
+                    .find(|m| m.0 == a.mode)
+                    .map_or(&a.mode, |m| &m.1);
+                format!("{} · {current}", a.name)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        // Keep the title and view tabs at their original width on tight layouts.
+        let compact = !readonly
+            && (session.is_some() || !modes.is_empty())
+            && (t.guest.is_some() || width - if t.collapsed { 82. } else { 274. } < 800.);
+        let tool = |d: Stateful<Div>, svg| {
+            d.size(px(32.))
+                .justify_center()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
+                .bg(rgb(p.stage))
+                .shadow(theme::shadow_sm())
+                .child(icon(svg, 14., p.quiet))
+        };
+        if !compact && let Some(to) = session {
+            tools = tools.child(tool(
+                button("terminal", "Open terminal", p, cx, move |t, _, _| {
+                    t.visit(to.clone())
+                })
+                .tooltip(ui::tooltip::title("Open terminal")),
+                TERMINAL,
+            ));
+        }
+        if compact || !modes.is_empty() {
+            let (label, svg) = if compact {
+                (
+                    "Workspace actions",
+                    r#"<path stroke-width="3.5" d="M5 12h.01M12 12h.01M19 12h.01"/>"#,
+                )
+            } else {
+                (
+                    "Agent mode",
+                    r#"<path stroke-width="1.8" d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle stroke-width="1.8" cx="11" cy="7" r="2"/><circle stroke-width="1.8" cx="15" cy="17" r="2"/>"#,
+                )
+            };
+            let tip = if modes.is_empty() {
+                label.to_owned()
+            } else {
+                format!("{label} · {modes}")
+            };
+            let anchor = Rc::new(std::cell::Cell::new(gpui::Point::default()));
+            let point = anchor.clone();
+            tools = tools.child(tool(
+                button(label, label, p, cx, move |t, _, _| {
+                    t.popup = Some(Popup::SessionActions(point.get(), compact));
+                })
+                .opener(
+                    matches!(t.popup, Some(Popup::SessionActions(..))),
+                    cx.listener(Desktop::close_menu),
+                )
+                .aria_description(tip.clone())
+                .tooltip(ui::tooltip::title(tip))
+                .relative()
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| anchor.set(bounds.bottom_right()),
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                ),
+                svg,
+            ));
+        }
         for (label, svg, to) in [
             ("Analytics", STATS, format!("{home}/analytics")),
             (
@@ -383,23 +572,17 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
             ),
             ("Settings", SETTINGS, format!("/workspaces/{id}/settings")),
         ] {
-            if readonly && label != "Analytics"
+            if compact && label == "Settings"
+                || readonly && label != "Analytics"
                 || label == "Start an agent" && (!small || connected)
             {
                 continue;
             }
-            tools = tools.child(
+            tools = tools.child(tool(
                 button(label, label, p, cx, move |t, _, _| t.visit(to.clone()))
-                    .size(px(32.))
-                    .justify_center()
-                    .rounded(px(8.))
-                    .tooltip(ui::tooltip::title(label))
-                    .border_1()
-                    .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
-                    .bg(rgb(p.stage))
-                    .shadow(ui::theme::shadow_sm())
-                    .child(icon(svg, 14., p.quiet)),
-            )
+                    .tooltip(ui::tooltip::title(label)),
+                svg,
+            ))
         }
     }
     if !readonly {
@@ -516,54 +699,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                 rgba(0xfefce8ff)
             }),
         );
-    } else if let Some(sid) = data["session"]["id"].as_str().filter(|s| !s.is_empty()) {
-        page = page.child(link("Open terminal", format!("/sessions/{sid}"), p, cx))
-    }
-    if connected
-        && !readonly
-        && team.is_empty()
-        && let Some(space) = t.board.space(&id)
-    {
-        for a in space.agents.iter().filter(|a| a.modes.len() > 1) {
-            let mut modes = actions().child(caption(format!("{} · Mode", a.name), p));
-            for (mode, name) in &a.modes {
-                let active = mode == &a.mode;
-                let (ws, agent, mode) = (id.clone(), a.id.clone(), mode.clone());
-                modes = modes.child(chip(name.clone(), active, p, cx, move |t, _, cx| {
-                    if active
-                        || !t.board.space(&ws).is_some_and(|s| {
-                            s.connected
-                                && s.current(&agent).is_some_and(|a| {
-                                    a.modes.len() > 1 && a.modes.iter().any(|m| m.0 == mode)
-                                })
-                        })
-                    {
-                        return;
-                    }
-                    let body = r::PostWorkspacesIdAgentModeBody {
-                        agent: Some(agent.clone()),
-                        mode: Some(mode.clone()),
-                        ..Default::default()
-                    };
-                    t.save(
-                        call!(r::post_workspaces_id_agent_mode(&ws, &body)),
-                        |_, _, _| {},
-                        cx,
-                    )
-                }))
-            }
-            page =
-                page.child(modes.id(gpui::SharedString::from(format!("session-modes-{}", a.id))));
-            if let Some(note) = a.mode_notes.get(&a.mode) {
-                page = page.child(hint(note.clone(), p))
-            }
-        }
     }
     if !connected && !question {
         page = page.children(terminal_text::last_screen(t, p, cx));
     }
     let wide = !small && !split;
     let mut feed = scroll(&t.path)
+        .mx(px(-8.))
+        .debug_selector(|| "workspace-feed".into())
         .track_scroll(t.scrolls.entry(t.path.clone()).or_default())
         .gap(px(16.));
 
@@ -746,7 +889,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                         .min_w_0()
                         .flex_1()
                         .when(open, |d| {
-                            d.h(px(48.)).justify_end().pr(px(28.)).child(actions())
+                            d.h(px(48.)).justify_end().pr(px(36.)).child(actions())
                         })
                         .when(!open, |d| {
                             d.child(task_list::task_line(
@@ -770,7 +913,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                             })
                             .occlude()
                             .absolute()
-                            .right_0()
+                            .right(px(8.))
                             .bg(rgb(p.stage))
                             .p(px(5.))
                             .opener(
@@ -792,7 +935,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                 && !readonly
                 && t.board.space(&task.key.space).is_some_and(|w| w.connected)
             {
-                section = section.child(task_list::answer_row(task, review, p, cx));
+                section = section.child(task_list::answer_row(task, review, p, cx).mx(px(8.)));
             }
 
             section.into_any_element()

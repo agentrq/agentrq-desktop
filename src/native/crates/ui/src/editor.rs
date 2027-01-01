@@ -119,12 +119,68 @@ pub struct Editor {
     mac: bool,
     manual_scroll: bool,
 }
+
+/// Shared by the task card and Pano composer.
+pub fn card_edge(p: Palette, focused: bool) -> u32 {
+    match (focused, p.stage == DARK.stage) {
+        (true, true) => 0xffffff,
+        (true, false) => p.ink,
+        (false, true) => p.rail,
+        (false, false) => p.line,
+    }
+}
+
+/// Apply focus feedback to the padded container. GPUI's in_focus checks
+/// ancestors, so it cannot follow a child editor. Keep a single tab stop.
+#[derive(IntoElement)]
+pub struct Frame<D: Styled + IntoElement + 'static>(pub D, pub Entity<Editor>, pub Feedback);
+
+#[derive(Clone, Copy)]
+pub enum Feedback {
+    Border(u32),
+    Ring(u32),
+    Field(bool),
+    Search(Palette),
+}
+
+impl<D: Styled + IntoElement + 'static> Styled for Frame<D> {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.0.style()
+    }
+}
+
+impl<D: Styled + IntoElement + 'static> RenderOnce for Frame<D> {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.0
+            .when(self.1.focus_handle(cx).is_focused(w), |d| match self.2 {
+                Feedback::Border(color) => d.border_color(rgb(color)),
+                Feedback::Search(p) => d.border_color(rgb(if p.stage == DARK.stage {
+                    0x52525c
+                } else {
+                    p.muted
+                })),
+                Feedback::Ring(color) => d.shadow(crate::theme::ring((color << 8) | 255, 2.)),
+                Feedback::Field(dark) => d
+                    .border_color(rgb(if dark { 0xd4d4d8 } else { 0x101828 }))
+                    .shadow(crate::theme::ring(
+                        if dark { 0xffffff1a } else { 0x1018281a },
+                        2.,
+                    )),
+            })
+    }
+}
+
 impl Focusable for Editor {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.handle.clone()
     }
 }
 impl Editor {
+    #[cfg(feature = "test-support")]
+    pub fn text_bounds(&self) -> Bounds<Pixels> {
+        self.bounds
+    }
+
     /// Create a focusable editor with an accessible label and the requested input mode.
     pub fn new(mode: Mode, label: impl Into<String>, p: Palette, cx: &mut Context<Self>) -> Self {
         Self {
@@ -887,12 +943,6 @@ impl Render for Editor {
                 d.aria_description("Disabled")
                     .a11y_synthetic_children(crate::rows::disabled)
             })
-            // The outer field already paints its focus border. A shadow on
-            // the transparent text canvas fills it with the focus colour.
-            .when(
-                self.inline.is_some() && !self.compact && !self.leading_icon && !self.on_field,
-                |d| d.bg(rgb(p.stage)).focus_visible(crate::rows::focus_ring),
-            )
             .aria_value(display)
             .when(!self.disabled, |d| {
                 d.key_context("NativeEditor")
@@ -1031,7 +1081,7 @@ impl Render for Editor {
                     .px(px(if composer { 14. } else { 12. }))
                     .pt(px(if composer { 12. } else { 10. }))
                     .pb(px(if composer { 6. } else { 10. }))
-                    .when(borderless, |d| d.p_0())
+                    .when(borderless && !composer, |d| d.p_0())
                     .when(self.leading_icon, |d| d.pl(px(40.)))
                     .child(field),
             );
