@@ -320,6 +320,7 @@ pub(crate) fn page(
             quiet: false,
             error: String::new(),
             tab: match path.split_once("#").map(|(_, v)| v) {
+                Some("sessions") => "Sessions",
                 Some("info") => "Machine Info",
                 Some("settings") => "Settings",
                 Some("custom-agents") => "Custom Agents",
@@ -687,6 +688,10 @@ impl Ops {
         });
     }
     fn close(&mut self) {
+        if self.panel == "Remove custom agent" {
+            machine_detail::dismiss_removal(self);
+            return;
+        }
         self.agent_panel = None;
         self.target = None;
         self.agent_login = None;
@@ -809,10 +814,15 @@ impl Ops {
                     e
                 });
                 let named = key == "name";
+                let machine_field = self.key == "V017" && matches!(key, "name" | "id" | "command" | "program");
+                let gateway = key == "program";
                 cx.subscribe(&editor, move |o, _, event, cx| match event {
                     EditorEvent::Changed => {
                         o.selected = 0;
                         cx.notify()
+                    }
+                    EditorEvent::Submit(_) if machine_field && !o.busy && !o.navigation.has_dialog() => {
+                        machine_detail::submit_field(o, gateway, cx)
                     }
                     // Enter in the name sends the form, as on the web.
                     EditorEvent::Submit(_) if named && !o.busy => match o.panel.as_str() {

@@ -500,6 +500,46 @@ fn custom_field(
             },
         ))
 }
+pub(super) fn submit_field(o: &mut Ops, gateway_field: bool, cx: &mut Cx) {
+    if o.tab == "Custom Agents" {
+        if gateway_field {
+            let value = o.val("program", cx);
+            if value != s(&o.data["gateway"]["program"]) {
+                gateway(o, value, cx);
+            }
+        } else {
+            save_custom(o, cx)
+        }
+    }
+}
+
+// The agent editor and gateway form are independent. A removal dialog
+// may be opened over either draft, including while editing a different row.
+fn edit_agent(o: &mut Ops, agent: Value) {
+    o.error.clear();
+    o.item = agent;
+    o.panel = if o.item.is_null() {
+        String::new()
+    } else {
+        "Edit agent".into()
+    };
+    for key in ["id", "name", "command"] {
+        o.fields.remove(key);
+    }
+}
+
+pub(super) fn dismiss_removal(o: &mut Ops) {
+    o.error.clear();
+    o.panel = if id(&o.item).is_empty() {
+        String::new()
+    } else {
+        "Edit agent".into()
+    };
+    if let Some(item) = o.item.as_object_mut() {
+        item.remove("removing");
+    }
+}
+
 fn save_custom(o: &mut Ops, cx: &mut Cx) {
     let key = o.val("id", cx);
     if !valid_id(&key) {
@@ -517,25 +557,40 @@ fn save_custom(o: &mut Ops, cx: &mut Cx) {
         o,
         cx,
         put_machines_id_custom_agents_agent(&o.id, &key, &body),
-        Ops::saved
+        |o, data, _| {
+            if !o.demo {
+                o.data["custom"] = data;
+            }
+            edit_agent(o, Value::Null);
+        }
     )
 }
 fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
     let p = o.p;
     let dark = p.stage == ui::theme::DARK.stage;
     let data = o.data.clone();
-    if o.panel == "Delete" {
-        return o.form(
+    if let Some(key) = o.item["removing"].as_str() {
+        let key = key.to_owned();
+        o.form(
             "Remove custom agent",
-            o.note(format!("Remove {} from this machine?", id(&o.item))),
+            o.note(format!("Remove {key} from this machine? Sessions running it now keep running until they end.")),
             "Remove",
             cx,
-            |o, cx| {
+            move |o, cx| {
                 save!(
                     o,
                     cx,
-                    delete_machines_id_custom_agents_agent(&o.id, &id(&o.item)),
-                    Ops::saved
+                    delete_machines_id_custom_agents_agent(&o.id, &key),
+                    |o, data, _| {
+                        if !o.demo {
+                            o.data["custom"] = data;
+                        }
+                        if o.item["removing"] == o.item["id"] {
+                            edit_agent(o, Value::Null);
+                        } else {
+                            dismiss_removal(o);
+                        }
+                    }
                 )
             },
         );
@@ -561,6 +616,7 @@ fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
         }
         for v in list(&data["custom"]["agents"]) {
             let agent = v.clone();
+            let remove_id = id(v);
             let command = command_line(&v["command"]);
             let label = if name(v).is_empty() { id(v) } else { name(v) };
             let action = |d: Row| {
@@ -601,12 +657,23 @@ fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
                     )
                     .child(action(
                         o.action(format!("edit-{}", id(v)), "", cx, move |o, _| {
-                            o.open("Edit agent", agent.clone())
+                            edit_agent(o, agent.clone())
                         })
-                        .aria_label("Edit")
+                        .aria_label(format!("Edit {}", id(v)))
+                        .tooltip(ui::tooltip::title("Edit"))
                         .child(icon(PENCIL, 14., p.muted)),
                     ))
-                    .child(action(o.delete(v, cx))),
+                    .child(action(
+                        o.action(format!("delete-{}", id(v)), "", cx, move |o, _| {
+                            o.dialog_scroll = Default::default();
+                            o.panel = "Remove custom agent".into();
+                            o.item["removing"] = json!(remove_id);
+                        })
+                        .aria_label(format!("Remove {}", id(v)))
+                        .tooltip(ui::tooltip::title("Remove"))
+                        .w(px(32.))
+                        .child(icon(BIN, 14., p.muted)),
+                    )),
             );
         }
         card = card.child(agents);
@@ -658,7 +725,9 @@ fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
                     line()
                         .justify_end()
                         .when(!editing.is_empty(), |d| {
-                            d.child(o.action("cancel-edit", "Cancel", cx, |o, _| o.close()))
+                            d.child(o.action("cancel-edit", "Cancel", cx, |o, _| {
+                                edit_agent(o, Value::Null)
+                            }))
                         })
                         .child(
                             o.action("primary-save-custom", "", cx, save_custom)
@@ -740,7 +809,12 @@ fn gateway(o: &mut Ops, program: String, cx: &mut Cx) {
                 ..Default::default()
             }
         ),
-        Ops::saved
+        |o, data, _| {
+            if !o.demo {
+                o.data["gateway"] = data;
+            }
+            o.fields.remove("program");
+        }
     )
 }
 fn machine_key(o: &Ops) -> String {

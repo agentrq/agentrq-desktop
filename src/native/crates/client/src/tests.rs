@@ -318,3 +318,49 @@ async fn pinned_guest_transfer() {
     );
     reopened.sign_out().await.unwrap();
 }
+
+// Exercise each action through the HTTP client twice. A refusal must surface
+// intact and neither a denial nor a successful write may trigger a replay.
+macro_rules! action {
+    ($name:ident, $request:expr, $method:literal, $path:literal, $body:tt, $response:tt) => {
+        #[tokio::test]
+        async fn $name() {
+            let response = json!($response);
+            let server = TestServer::start(move |r| {
+                if r.header("x-agentrq-page-account") == Some("denied") {
+                    return reply("403 Forbidden", &[], r#"{"error":"Permission denied"}"#);
+                }
+                if response.is_null() {
+                    reply("204 No Content", &[], "")
+                } else {
+                    reply("200 OK", &[], &response.to_string())
+                }
+            }).await;
+            let api = Api::new(&server.url).unwrap();
+            let result = $request.send(&api).await.unwrap();
+            assert_eq!(json!(result), json!($response));
+            let denied = $request.account("denied").send(&api).await;
+            assert!(matches!(denied, Err(Error::Http(403, ref v)) if v["error"] == "Permission denied"), "{denied:?}");
+            let requests = server.requests();
+            assert_eq!(requests.len(), 2);
+            for r in requests {
+                assert_eq!(r.method, $method);
+                assert_eq!(r.target, concat!("/api/v1/", $path));
+                if json!($body).is_null() {
+                    assert!(r.body.is_empty());
+                } else {
+                    assert_eq!(serde_json::from_slice::<serde_json::Value>(&r.body).unwrap(), json!($body));
+                }
+            }
+        }
+    };
+}
+
+action!(machine_custom_list, get_machines_id_custom_agents("m"), "GET", "machines/m/custom-agents", null, {"agents":[]});
+action!(machine_custom_save, put_machines_id_custom_agents_agent("m","sky",&SaveMachineCustomAgentRequest {
+    name: Some("Sky".into()), command: Some(vec!["/opt/my agent".into(),"--stdio".into()]), ..Default::default()
+}), "PUT", "machines/m/custom-agents/sky", {"name":"Sky","command":["/opt/my agent","--stdio"]}, {"agents":[{"id":"sky","name":"Sky","command":["/opt/my agent","--stdio"]}]});
+action!(machine_custom_remove, delete_machines_id_custom_agents_agent("m","sky"), "DELETE", "machines/m/custom-agents/sky", null, {"agents":[]});
+action!(machine_gateway_read, get_machines_id_acp_gateway("m"), "GET", "machines/m/acp-gateway", null, {"default":"/local/gateway"});
+action!(machine_gateway_save, put_machines_id_acp_gateway("m",&SetMachineAcpGatewayRequest {program:Some("/opt/gateway".into()),..Default::default()}), "PUT", "machines/m/acp-gateway", {"program":"/opt/gateway"}, {"program":"/opt/gateway"});
+action!(machine_gateway_clear, put_machines_id_acp_gateway("m",&SetMachineAcpGatewayRequest {program:Some(String::new()),..Default::default()}), "PUT", "machines/m/acp-gateway", {"program":""}, {"default":"/local/gateway"});
