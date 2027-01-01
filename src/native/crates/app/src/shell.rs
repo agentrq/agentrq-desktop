@@ -2070,6 +2070,7 @@ impl Render for Desktop {
                         .opacity(inset / 280.),
                 );
             }
+            let mut panel_inset = inset;
             // Compact layouts already reserve the floating menu below the whole row.
             let card = guest::CardInsets {
                 top: if compact || tabs { 0. } else { 16. },
@@ -2234,7 +2235,10 @@ impl Render for Desktop {
                         .child(page.flex_1().min_h_0());
                 }
                 if !compact && route.chat.is_some() {
-                    page = self.with_board_chat(page, p, w, cx);
+                    // Only the board and the browser share the remaining width.
+                    let chat_width = self.chat_width(width);
+                    panel_inset += chat_width;
+                    page = self.with_board_chat(page, chat_width, card, p, w, cx);
                 }
                 if !self.team().is_empty() && self.team_page_enabled() {
                     let top = width < 768.;
@@ -2263,10 +2267,10 @@ impl Render for Desktop {
             let fraction =
                 ui::motion::transition("guest-motion", f32::from(open), ui::motion::PANEL, w, cx);
             if let Some(panel) = &self.guest {
-                self.panel_width = panel.read(cx).layout_width((width - inset).max(0.));
+                self.panel_width = panel.read(cx).layout_width((width - panel_inset).max(0.));
                 panel.update(cx, |panel, cx| {
                     panel.layout(
-                        inset,
+                        panel_inset,
                         card,
                         self.popup.is_some()
                             || self.maintenance.is_some()

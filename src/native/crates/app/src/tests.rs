@@ -900,7 +900,18 @@ fn panel_tracks_card_edges(cx: &mut TestAppContext) {
             let content = edges(view.debug_bounds("content-card").unwrap());
             assert_eq!(content, (px(top), px(bottom)), "{path} at {width}");
             if path.starts_with("/pano") {
-                assert_eq!(edges(view.debug_bounds("pano-chat-card").unwrap()), content);
+                let chat = view.debug_bounds("pano-chat-card").unwrap();
+                let board = view.debug_bounds("content-card").unwrap();
+                let browser = view.debug_bounds("guest-card").unwrap();
+                assert_eq!(edges(chat), content);
+                assert_eq!(chat.size.width, px(464.));
+                assert_eq!(board.size.width, px(464.));
+                assert_eq!(board.left(), chat.right() + px(16.));
+                assert_eq!(browser.left(), board.right() + px(16.));
+                assert_eq!(
+                    view.debug_bounds("chat-grip").unwrap().center().y,
+                    view.debug_bounds("panel-grip").unwrap().center().y
+                );
             }
             for full in [false, true, false] {
                 view.update(|w, cx| {

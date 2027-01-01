@@ -246,7 +246,7 @@ fn chat_leaves_space_for_the_board() {
 }
 
 impl Desktop {
-    fn chat_width(&self, window: f32) -> f32 {
+    pub(super) fn chat_width(&self, window: f32) -> f32 {
         split_width(
             self.pages.chat_width.unwrap_or(480.),
             window - if self.collapsed { 64. } else { 256. },
@@ -265,13 +265,14 @@ impl Desktop {
     pub(super) fn with_board_chat(
         &mut self,
         page: Div,
+        width: f32,
+        card: guest::CardInsets,
         p: Palette,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, canvas};
         let room = ui::scale::units(w.viewport_size().width);
-        let width = self.chat_width(room);
         let handle = row()
             .id("chat-splitter")
             .role(Role::Slider)
@@ -303,10 +304,19 @@ impl Desktop {
             .flex_none()
             .w(px(16.))
             .h_full()
+            // Center both grips on the window row even when tabs lift the cards.
+            .pt(px(card.bottom - card.top))
             .justify_center()
             .cursor_col_resize()
             .tooltip(ui::tooltip::title("Drag to resize · double-click to reset"))
-            .child(div().w(px(4.)).h(px(40.)).rounded_full().bg(rgb(p.rail)))
+            .child(
+                div()
+                    .debug_selector(|| "chat-grip".into())
+                    .w(px(4.))
+                    .h(px(40.))
+                    .rounded_full()
+                    .bg(rgb(p.rail)),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |t, e: &MouseDownEvent, _, cx| {
