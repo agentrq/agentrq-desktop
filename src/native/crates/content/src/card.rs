@@ -889,11 +889,15 @@ impl Card {
                     .border_color(rgb(colors.edge))
                     .bg(rgb(colors.fill))
                     .text_color(rgb(colors.ink))
-                    .when(chosen, |b| {
-                        b.child(ui::rows::text("✓", 10., 15., colors.ink))
-                    })
                     .when(pending, |b| {
-                        b.child(ui::rows::text("…", 10., 15., colors.ink))
+                        b.child(ui::motion::spinner(colors.ink).size(px(12.)).flex_none())
+                    })
+                    .when(chosen && !pending, |b| {
+                        b.child(ui::icons::icon(
+                            r#"<path stroke-width="2.75" d="M5 12.5l4.5 4.5L19 7.5"/>"#,
+                            12.,
+                            colors.ink,
+                        ))
                     })
                     .children(face);
                 d = div().child(
