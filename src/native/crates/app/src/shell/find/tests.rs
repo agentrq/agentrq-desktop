@@ -155,6 +155,40 @@ fn find_floats_below_the_plan_without_moving_the_task(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn finding_the_end_of_a_long_title_keeps_the_header_on_one_line(cx: &mut gpui::TestAppContext) {
+    let key = Key::from_path(PATH).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new(PATH.into(), true, false);
+        let task = d
+            .board
+            .tasks
+            .iter_mut()
+            .find(|task| task.key == key)
+            .unwrap();
+        task.title = format!("{}quartz", "observations ".repeat(12));
+        d
+    });
+    cx.simulate_resize(gpui::size(px(390.), px(820.)));
+    settle(cx);
+    let geometry = |cx: &mut gpui::VisualTestContext| {
+        ["task-title", "plan-bar", "task-composer"].map(|id| cx.debug_bounds(id).unwrap())
+    };
+    let before = geometry(cx);
+    cx.simulate_keystrokes(OPEN);
+    cx.simulate_keystrokes("q u a r t z");
+    settle(cx);
+    assert_eq!(geometry(cx), before);
+    cx.update(|_, cx| {
+        let f = app.read(cx).find.as_ref().unwrap();
+        assert_eq!(f.status(), "1 of 1");
+        assert!(f.horizontal.offset().x < px(0.));
+    });
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert_eq!(geometry(cx), before);
+}
+
+#[gpui::test]
 fn first_match_has_room_below_find_even_in_a_short_thread(cx: &mut gpui::TestAppContext) {
     let key = Key::from_path(PATH).unwrap();
     let (_, cx) = cx.add_window_view(|_, _| {

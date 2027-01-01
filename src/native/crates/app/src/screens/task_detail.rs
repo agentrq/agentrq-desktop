@@ -1097,7 +1097,9 @@ impl Desktop {
                         // glyphs; any other title keeps the plain layout.
                         .map(|d| {
                             if !title_hits.hits.is_empty() {
-                                d.child(title_hits.title(title))
+                                // The normal ASCII heading uses SpacedLine's rounded height.
+                                d.when(title.is_ascii(), |d| d.h(px(title_style.line).round()))
+                                    .child(title_hits.title(title))
                             } else if title.is_ascii() {
                                 d.child(ui::rows::letterspaced(&title, spacing))
                             } else {

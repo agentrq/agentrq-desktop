@@ -245,11 +245,11 @@ impl Find {
         };
         t.chat.map.cancel_jump();
         t.list.pause_following_tail();
+        self.horizontal = ScrollHandle::new();
         if index == TITLE {
             return;
         }
         self.reveal = Rc::new(Cell::new(true));
-        self.horizontal = ScrollHandle::new();
         if index == 0 {
             t.body_folded = false;
             return;

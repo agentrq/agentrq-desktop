@@ -127,8 +127,40 @@ impl Highlights {
         }
         root
     }
-    pub fn title(&self, title: String) -> StyledText {
-        StyledText::new(title.clone()).with_highlights(self.styles(Source::Plain("title"), &title))
+    /// Reveal a match beyond the ellipsis without wrapping the heading or moving the feed.
+    pub fn title(&self, title: String) -> AnyElement {
+        let text = StyledText::new(title.clone())
+            .with_highlights(self.styles(Source::Plain("title"), &title));
+        let (Some(i), Some(handle)) = (self.active, &self.horizontal) else {
+            return text.into_any_element();
+        };
+        let scroll = handle.clone();
+        let range = self.hits[i].range.clone();
+        let layout = text.layout().clone();
+        div()
+            .w_full()
+            .whitespace_nowrap()
+            .on_children_prepainted(move |_, w, _| {
+                let bounds = scroll.bounds();
+                let Some(start) = layout.position_for_index(range.start) else {
+                    return;
+                };
+                let end = layout.position_for_index(range.end).unwrap_or(start);
+                let right = end.x.min(start.x + bounds.size.width);
+                let dx =
+                    (bounds.left() - start.x).max(px(0.)) - (right - bounds.right()).max(px(0.));
+                if dx.abs() >= px(1.) {
+                    let mut offset = scroll.offset();
+                    offset.x += dx;
+                    scroll.set_offset(offset);
+                    w.request_animation_frame();
+                }
+            })
+            .id("find-title")
+            .overflow_x_scroll()
+            .track_scroll(handle)
+            .child(text)
+            .into_any_element()
     }
 
     fn styles<'a>(
