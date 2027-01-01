@@ -38,13 +38,13 @@ impl Vault {
     }
 
     /// `MAGIC`, a fresh nonce, then the ciphertext and its tag.
-    pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
-        let nonce: [u8; NONCE_LEN] = random();
+    pub fn seal(&self, plain: &[u8]) -> io::Result<Vec<u8>> {
+        let nonce: [u8; NONCE_LEN] = random()?;
         let sealed = self
             .cipher
             .encrypt(&XNonce::from(nonce), plain)
-            .expect("an in-memory buffer always encrypts");
-        [MAGIC, &nonce, &sealed].concat()
+            .map_err(|_| io::Error::other("cannot seal session cookies"))?;
+        Ok([MAGIC, &nonce, &sealed].concat())
     }
 
     /// `None` for anything this vault did not seal, or that was changed since.
@@ -59,13 +59,13 @@ impl Vault {
 /// A key nobody stored, for a test's vault.
 #[cfg(test)]
 pub fn random_key() -> [u8; KEY_LEN] {
-    random()
+    random().unwrap()
 }
 
-pub(crate) fn random<const N: usize>() -> [u8; N] {
+fn random<const N: usize>() -> io::Result<[u8; N]> {
     let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).expect("the OS random source is available");
-    bytes
+    getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(bytes)
 }
 
 /// The key in `path`, or a new one written there, readable by this user only.
@@ -83,7 +83,7 @@ pub fn load_key(path: &Path) -> io::Result<[u8; KEY_LEN]> {
         // A failed read says nothing about the existing key's validity.
         Err(error) => return Err(error),
     }
-    let key = random();
+    let key = random()?;
     write_private(path, &key)?;
     Ok(key)
 }
@@ -111,13 +111,13 @@ mod tests {
     #[test]
     fn opens_what_it_sealed_and_nothing_else() {
         let vault = Vault::new(&random_key());
-        let sealed = vault.seal(b"at=1");
+        let sealed = vault.seal(b"at=1").unwrap();
         assert!(sealed.starts_with(MAGIC));
         assert!(!sealed.windows(4).any(|w| w == b"at=1"));
         assert_eq!(vault.open(&sealed).as_deref(), Some(&b"at=1"[..]));
 
         // A fresh nonce every time.
-        assert_ne!(vault.seal(b"at=1"), sealed);
+        assert_ne!(vault.seal(b"at=1").unwrap(), sealed);
 
         let mut changed = sealed.clone();
         *changed.last_mut().unwrap() ^= 1;

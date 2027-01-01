@@ -70,11 +70,18 @@ impl ProfileJar {
             return;
         };
         let mut json = Vec::new();
-        // Writing JSON to memory only fails on a cookie serde cannot encode,
-        // and then the jar on disk keeps its previous contents.
-        // A jar that cannot be written stays in memory: signed in until quit.
-        let _ = cookie_store::serde::json::save(store, &mut json)
-            .map(|()| write_private(&self.file, &vault.seal(&json)));
+        // Failed persistence keeps the previous file intact. Never include
+        // cookie contents or the profile path in diagnostics.
+        if cookie_store::serde::json::save(store, &mut json).is_err() {
+            eprintln!("[sign-in] could not encode session cookies");
+            return;
+        }
+        if let Err(error) = vault
+            .seal(&json)
+            .and_then(|bytes| write_private(&self.file, &bytes))
+        {
+            eprintln!("[sign-in] could not save session cookies: {}", error.kind());
+        }
     }
 
     /// Keep a cookie read from a sign-in webview, as if `server` had set it.
@@ -256,7 +263,7 @@ mod tests {
         assert!(other_key.cookies(&server()).is_none());
 
         let vault = Vault::new(&KEY);
-        fs::write(dir.path().join("jar"), vault.seal(b"not json")).unwrap();
+        fs::write(dir.path().join("jar"), vault.seal(b"not json").unwrap()).unwrap();
         assert!(jar_in(&dir).cookies(&server()).is_none());
     }
 
