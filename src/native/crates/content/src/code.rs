@@ -222,7 +222,7 @@ impl Page<'_> {
             let send = v.send.clone();
             let language = lang.to_owned();
             let source = raw.text.clone();
-            expand = Some(v.button(
+            let button = v.button(
                 ("preview", i),
                 if drawing.is_some() || show_raw {
                     "Expand"
@@ -239,7 +239,21 @@ impl Page<'_> {
                         cx,
                     )
                 },
-            ));
+            );
+            // The web's arrows, drawn before the word.
+            let arrows = ui::icons::icon(
+                r#"<path stroke-width="2" d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>"#,
+                14.,
+                p.quiet,
+            );
+            expand = Some(
+                button
+                    .flex()
+                    .flex_row_reverse()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(arrows),
+            );
         }
         if formatted.is_some() {
             let selection = v.selection.clone();
