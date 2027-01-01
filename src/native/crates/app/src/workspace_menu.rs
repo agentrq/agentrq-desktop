@@ -594,7 +594,11 @@ impl Desktop {
                     }))
             });
         }
-        div().absolute().left(left).top(top).child(menu)
+        div()
+            .absolute()
+            .left(left)
+            .top(top)
+            .child(ui::overlay::menu(menu, width))
     }
 }
 
@@ -801,7 +805,7 @@ impl Desktop {
             .bg(rgba(0x10182899))
             .items_center()
             .justify_center()
-            .child(card)
+            .child(ui::overlay::dialog(card))
     }
 }
 

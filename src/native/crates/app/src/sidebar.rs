@@ -508,6 +508,16 @@ impl Desktop {
         for (parent, mut children) in self.board.families() {
             let path = format!("/workspaces/{}", parent.id);
             let folded = self.folded.contains(&parent.id);
+            let target = f32::from(!folded);
+            let reveal = if let Some(tween) = self.folding.get_mut(&parent.id) {
+                let value = tween.advance(target, ui::motion::FADE, window, cx);
+                if value == target {
+                    self.folding.remove(&parent.id);
+                }
+                value
+            } else {
+                target
+            };
             let height = if children.len() > 1 { 38. } else { 28. };
             let name = sidebar_name(&parent.name);
             let nested_task = children.iter().any(|(space, task, _)| {
@@ -592,6 +602,9 @@ impl Desktop {
                             p,
                             cx,
                             move |t, _, cx| {
+                                t.folding
+                                    .entry(id.clone())
+                                    .or_insert_with(|| ui::motion::Tween::new(f32::from(!folded)));
                                 if !t.folded.remove(&id) {
                                     t.folded.insert(id.clone());
                                 }
@@ -633,11 +646,13 @@ impl Desktop {
                 if w.id == parent.id {
                     task.is_some_and(|t| matches!(t.status.as_str(), "blocked" | "ongoing"))
                 } else {
-                    !folded
+                    reveal > 0.
                 }
             });
             for (i, (w, task, tone)) in children.iter().enumerate() {
-                let height = if i == 0 { 30. } else { 29. };
+                let fraction = if w.id == parent.id { 1. } else { reveal };
+                let full = if i == 0 { 30. } else { 29. };
+                let height = full * fraction;
                 y += height;
                 if y < top - 48. || y - height > bottom {
                     skipped += height;
@@ -697,7 +712,17 @@ impl Desktop {
                 } else {
                     Self::workspace_row(member, w, fork.then_some(4.), phone, p, cx)
                 };
-                nav = nav.child(member.mt(px(if i == 0 { 2. } else { 1. })))
+                let member = member.mt(px(if i == 0 { 2. } else { 1. }));
+                nav = nav.child(if fraction == 1. {
+                    member
+                } else {
+                    div()
+                        .flex_none()
+                        .h(ui::motion::height(px(full), fraction))
+                        .overflow_hidden()
+                        .opacity(fraction)
+                        .child(member)
+                });
             }
             skipped += 6.;
             y += 6.;

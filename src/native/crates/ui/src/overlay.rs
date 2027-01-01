@@ -3,7 +3,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Mount an Overlay as the last child of a window-sized root. Drop it on Outcome.
-use crate::scale::px;
+use crate::{motion, scale::px};
+
+/// Animate the surface itself. The backdrop and focus scope cover the
+/// window from the opening click, even while the card is transparent.
+pub fn dialog(card: Stateful<Div>) -> impl IntoElement {
+    card.with_animation("modal-rise", motion::MODAL.animation(), |d, t| {
+        d.relative()
+            .top(motion::slide(12., t))
+            .w(relative(motion::mix(0.96, 1., t)))
+    })
+}
+
+pub fn menu(card: Stateful<Div>, width: Pixels) -> impl IntoElement {
+    card.with_animation("menu-show", motion::MENU.animation(), move |d, t| {
+        d.relative()
+            .top(motion::slide(4., t))
+            .w(motion::zoom(width, 0.95, t))
+            .opacity(t)
+    })
+}
+
+pub fn fade<E: IntoElement + Styled + 'static>(el: E) -> impl IntoElement {
+    el.with_animation("modal-fade", motion::FADE.animation(), |d, t| d.opacity(t))
+}
+
 use crate::{
     Next, Previous,
     editor::{Editor, EditorEvent, Mode},
@@ -271,6 +295,7 @@ impl Render for Overlay {
             .flex_col()
             .max_h((viewport.height - px(32.)).max(px(1.)))
             .overflow_y_scroll();
+        let mut placement = None;
         card = match kind {
             Kind::Menu(anchor) => {
                 let area = place(
@@ -280,6 +305,7 @@ impl Render for Overlay {
                     None,
                     false,
                 );
+                placement = Some(area);
                 card.absolute()
                     .left(area.left())
                     .top(area.top())
@@ -420,7 +446,46 @@ impl Render for Overlay {
                 actions = actions.child(action(self, pos, w, cx));
             }
         }
-        backdrop.child(card.child(actions))
+        let card = card.child(actions);
+        match kind {
+            Kind::Menu(_) => {
+                let area = placement.unwrap();
+                backdrop
+                    .child(
+                        card.with_animation("menu", motion::MENU.animation(), move |d, t| {
+                            d.opacity(t)
+                                .top(area.top() + motion::slide(4., t))
+                                .w(motion::zoom(area.size.width, 0.95, t))
+                        }),
+                    )
+                    .into_any_element()
+            }
+            Kind::Palette => backdrop
+                .child(card)
+                .with_animation("palette-show", motion::PALETTE.animation(), |d, t| {
+                    d.opacity(t)
+                })
+                .into_any_element(),
+            Kind::Drawer => fade(backdrop.child(card.with_animation(
+                "drawer",
+                motion::PANEL.animation(),
+                |d, t| d.right(-motion::slide(420., t)),
+            )))
+            .into_any_element(),
+            _ => {
+                let width = (viewport.width - px(32.)).max(px(0.)).min(px(448.));
+                fade(backdrop.child(card.with_animation(
+                    "rise",
+                    motion::MODAL.animation(),
+                    move |d, t| {
+                        d.relative()
+                            .top(motion::slide(12., t))
+                            .w(motion::zoom(width, 0.96, t))
+                    },
+                )))
+                .into_any_element()
+            }
+        }
     }
 }
 
@@ -436,6 +501,7 @@ impl Render for Tooltip {
             .px(px(8.))
             .py(px(4.))
             .child(text(self.0.clone(), 11., 16., 0xffffff))
+            .with_animation("tip-in", motion::MENU.animation(), |d, t| d.opacity(t))
     }
 }
 pub fn toast(
@@ -443,7 +509,7 @@ pub fn toast(
     w: &Window,
     p: Palette,
     dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> impl IntoElement {
     let narrow = w.viewport_size().width <= px(640.);
     let margin = px(if narrow { 12. } else { 24. });
     div()
@@ -469,6 +535,9 @@ pub fn toast(
         .items_center()
         .child(text(label.to_owned(), 13., 20., 0x131314).flex_1())
         .child(button("dismiss", "Dismiss", p, dismiss).child(text("×", 16., 20., 0x131314)))
+        .with_animation("toast-in", motion::PANEL.animation(), move |d, t| {
+            d.opacity(t).bottom(margin - motion::slide(12., t))
+        })
 }
 
 #[cfg(test)]

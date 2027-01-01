@@ -1161,7 +1161,7 @@ impl Ops {
         }
         self.modal.replace(Some(
             div()
-                .child(
+                .child(ui::overlay::dialog(
                     dialog.child(
                         line()
                             .flex_none()
@@ -1235,7 +1235,7 @@ impl Ops {
                                 ),
                             ),
                     ),
-                )
+                ))
                 .flex()
                 .justify_center()
                 .w_full()
@@ -1421,8 +1421,12 @@ impl Render for Ops {
                 }))
                 .child(panel);
             page = page.child(
-                deferred(anchored().position(point(px(0.), px(0.))).child(backdrop))
-                    .with_priority(2),
+                deferred(
+                    anchored()
+                        .position(point(px(0.), px(0.)))
+                        .child(ui::overlay::fade(backdrop)),
+                )
+                .with_priority(2),
             );
         }
         page

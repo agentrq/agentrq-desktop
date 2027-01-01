@@ -5,6 +5,7 @@
 //! V026 • Only visible messages are laid out. Each task retains its editor and
 //! list anchor when the user moves to another route.
 use super::*;
+use gpui::AnimationExt;
 #[path = "task_detail/links.rs"]
 mod links;
 #[path = "task_detail/minimap.rs"]
@@ -45,6 +46,9 @@ impl Render for Tip {
             .px(px(8.))
             .py(px(4.))
             .rounded(px(4.))
+            .with_animation("tooltip-show", ui::motion::MENU.animation(), |d, t| {
+                d.opacity(t)
+            })
     }
 }
 
@@ -671,11 +675,18 @@ impl Desktop {
                 view.media = media_names(m);
                 let fold = format!("pinned:{}", m.id);
                 let collapsed = thread.chat.collapsed.contains(&fold);
+                let limit = ui::motion::transition(
+                    fold.clone(),
+                    if collapsed { 92. } else { 210. },
+                    ui::motion::FADE,
+                    w,
+                    cx,
+                );
                 pinned = Some(
                     column()
                         .id("pinned-card")
                         .mx(px(pad))
-                        .max_h(px(if collapsed { 92. } else { 210. }))
+                        .max_h(px(limit))
                         .overflow_hidden()
                         .child(
                             row()

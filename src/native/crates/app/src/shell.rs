@@ -9,9 +9,9 @@ use crate::{
     screens::{self, Outlet, Screen},
 };
 use gpui::{
-    ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, PathPromptOptions, Role, ScrollHandle, SharedString, Stateful, Window, div, list,
-    prelude::*, rgb, rgba,
+    AnimationExt, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, PathPromptOptions, Role, ScrollHandle, SharedString, Stateful,
+    Window, div, list, prelude::*, rgb, rgba,
 };
 use std::collections::{HashMap, HashSet};
 use ui::scale::px;
@@ -117,6 +117,9 @@ pub struct Desktop {
     collapsed: bool,
     titlebar: titlebar::TitleBar,
     folded: HashSet<String>,
+    folding: HashMap<String, ui::motion::Tween>,
+    panel_width: f32,
+    last_toast: Option<String>,
     focus: Option<FocusHandle>,
     navigation: keyboard::Navigation,
     popup: Option<Popup>,
@@ -379,6 +382,9 @@ impl Render for Tooltip {
             .px(px(8.))
             .py(px(4.))
             .rounded(px(4.))
+            .with_animation("tooltip-show", ui::motion::MENU.animation(), |d, t| {
+                d.opacity(t)
+            })
     }
 }
 fn button(
@@ -518,6 +524,9 @@ impl Desktop {
                 ..Default::default()
             },
             folded: HashSet::new(),
+            folding: HashMap::new(),
+            panel_width: 0.,
+            last_toast: None,
             focus: None,
             navigation: Default::default(),
             popup: None,
@@ -1056,7 +1065,7 @@ impl Desktop {
                     .items_end()
                     .pr(px(if card { 92. } else { 12. }))
                     .pt(px(42.))
-                    .child(
+                    .child(ui::overlay::menu(
                         panel
                             .w(px(288.))
                             .rounded(px(6.))
@@ -1067,7 +1076,8 @@ impl Desktop {
                             } else {
                                 self.window_menu(p, w, cx)
                             }),
-                    );
+                        px(288.),
+                    ));
             }
             Popup::Profile => {
                 return column()
@@ -1081,7 +1091,7 @@ impl Desktop {
                     }))
                     .pb(px(60.))
                     .pt(px(8.))
-                    .child(
+                    .child(ui::overlay::menu(
                         panel
                             .p(px(4.))
                             .gap_0()
@@ -1098,7 +1108,8 @@ impl Desktop {
                             ])
                             .rounded(px(12.))
                             .child(self.account_menu(p, cx)),
-                    );
+                        px(if self.menu { 248. } else { 224. }),
+                    ));
             }
             Popup::RemoveProfile => {
                 return column()
@@ -1109,11 +1120,13 @@ impl Desktop {
                     .p(px(16.))
                     .occlude()
                     .bg(rgba(0x10182899))
-                    .child(panel.p_0().rounded(px(4.)).w(px(448.)).child(
-                        self.remove_confirmation(
-                            p,
-                            ui::scale::units(w.viewport_size().width) < 640.,
-                            cx,
+                    .child(ui::overlay::dialog(
+                        panel.p_0().rounded(px(4.)).max_w(px(448.)).child(
+                            self.remove_confirmation(
+                                p,
+                                ui::scale::units(w.viewport_size().width) < 640.,
+                                cx,
+                            ),
                         ),
                     ));
             }
@@ -1275,7 +1288,16 @@ impl Desktop {
             .px(px(12.))
             .bg(rgba(0x00000044))
             .occlude()
-            .child(panel)
+            .child(
+                if matches!(
+                    popup,
+                    Popup::Help | Popup::Delete | Popup::Rename | Popup::Move
+                ) {
+                    ui::overlay::dialog(panel.max_w(px(400.))).into_any_element()
+                } else {
+                    ui::overlay::menu(panel, px(400.)).into_any_element()
+                },
+            )
     }
 }
 impl Desktop {
@@ -1538,8 +1560,43 @@ impl Render for Desktop {
         if let Some(body) = body {
             frame = frame.child(body);
         } else {
+            // A breakpoint change is a new layout, not a request to open the
+            // menu. Do not leave offscreen navigation in the tab order.
+            let target = if compact && sidebar {
+                280.
+            } else {
+                sidebar_width
+            };
+            let inset = ui::motion::transition(
+                ("sidebar-motion", usize::from(compact)),
+                target,
+                ui::motion::PANEL,
+                w,
+                cx,
+            );
             if sidebar {
-                frame = frame.child(self.sidebar(p, w, cx))
+                // The phone menu takes input across its full width at once.
+                let content = self.sidebar(p, w, cx);
+                frame = frame.child(if compact {
+                    content.opacity(inset / target)
+                } else {
+                    div()
+                        .flex_none()
+                        .h_full()
+                        .overflow_hidden()
+                        .w(px(inset))
+                        .child(content)
+                });
+            } else if inset > 0. {
+                frame = frame.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .w(px(inset))
+                        .h_full()
+                        .bg(rgb(p.stage))
+                        .opacity(inset / 280.),
+                );
             }
             if (!compact || !self.menu) && !self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
                 let mut page = div()
@@ -1701,10 +1758,14 @@ impl Render for Desktop {
                         .child(page),
                 )
             }
+            let open = self.guest.is_some();
+            let fraction =
+                ui::motion::transition("guest-motion", f32::from(open), ui::motion::PANEL, w, cx);
             if let Some(panel) = &self.guest {
+                self.panel_width = panel.read(cx).layout_width((width - inset).max(0.));
                 panel.update(cx, |panel, cx| {
                     panel.layout(
-                        sidebar_width,
+                        inset,
                         self.popup.is_some()
                             || self.menu
                             || self.commands.is_some()
@@ -1712,7 +1773,25 @@ impl Render for Desktop {
                         cx,
                     );
                 });
-                frame = frame.child(panel.clone());
+                // Let the guest measure its real slot. Never clip an embedded
+                // OS window with a GPUI mask or retain it after dismissal.
+                frame = frame.child(
+                    div()
+                        .flex()
+                        .h_full()
+                        .flex_none()
+                        .w(px(self.panel_width * fraction))
+                        .child(panel.clone()),
+                );
+            } else if fraction > 0. {
+                frame = frame.child(
+                    div()
+                        .flex_none()
+                        .w(px(self.panel_width * fraction))
+                        .h_full()
+                        .bg(rgb(p.stage))
+                        .opacity(fraction),
+                );
             }
             if compact && self.menu {
                 frame = frame.child(div().flex_1().h_full().bg(rgba(0x000000b3)).on_mouse_down(
@@ -1845,9 +1924,37 @@ impl Render for Desktop {
             );
         }
         if let (Some(popup), Some(scope)) = (self.popup, scope) {
-            frame = frame.child(self.overlay(popup, &scope, p, w, cx))
+            let layer = self.overlay(popup, &scope, p, w, cx);
+            frame = if matches!(
+                popup,
+                Popup::RemoveProfile
+                    | Popup::Merge
+                    | Popup::Fork
+                    | Popup::Report
+                    | Popup::Help
+                    | Popup::Delete
+                    | Popup::Rename
+                    | Popup::Move
+            ) {
+                frame.child(ui::overlay::fade(layer))
+            } else {
+                frame.child(layer)
+            }
         }
+        let showing = self.toast.is_some();
+        let amount = ui::motion::transition(
+            "toast-motion",
+            f32::from(showing),
+            if showing {
+                ui::motion::PANEL
+            } else {
+                ui::motion::FADE
+            },
+            w,
+            cx,
+        );
         if let Some(s) = &self.toast {
+            self.last_toast = Some(s.clone());
             frame = frame.child(
                 button("toast", format!("Dismiss, {s}"), p, cx, |this, _, _| {
                     this.toast = None
@@ -1855,12 +1962,30 @@ impl Render for Desktop {
                 .a11y_synthetic_children(ui::rows::announce)
                 .absolute()
                 .right(px(16.))
-                .top(height + px(16.))
+                .top(height + px(16.) + ui::motion::slide(12., amount))
+                .opacity(amount)
                 .p(px(12.))
                 .bg(rgb(p.stage))
                 .shadow(ui::theme::shadow_md())
                 .child(s.clone()),
             )
+        } else if amount > 0. {
+            if let Some(s) = &self.last_toast {
+                frame = frame.child(
+                    div()
+                        .absolute()
+                        .top(height + px(16.))
+                        .right(px(16.) - ui::motion::slide(24., amount))
+                        .opacity(amount)
+                        .p(px(12.))
+                        .rounded(px(6.))
+                        .bg(rgb(p.stage))
+                        .shadow(ui::theme::shadow_md())
+                        .child(s.clone()),
+                );
+            }
+        } else {
+            self.last_toast = None;
         }
         frame.children(self.commands.clone())
     }

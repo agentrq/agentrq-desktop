@@ -301,7 +301,7 @@ impl Desktop {
             .items_center()
             .bg(rgba(0x10182899))
             .occlude()
-            .child(card)
+            .child(ui::overlay::dialog(card))
     }
 }
 
