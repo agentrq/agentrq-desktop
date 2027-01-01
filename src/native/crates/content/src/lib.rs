@@ -289,12 +289,17 @@ impl Page<'_> {
                 runs.push(TextRun {
                     len: y - x,
                     font: font.clone(),
-                    color: rgb(s.colors.map_or(color, |pair| {
-                        pair[usize::from(self.view.palette.stage == ui::theme::DARK.stage)]
-                    }))
+                    // Selected text is black on yellow in either theme, as in the web.
+                    color: rgb(if sel.contains(&x) {
+                        0x000000
+                    } else {
+                        s.colors.map_or(color, |pair| {
+                            pair[usize::from(self.view.palette.stage == ui::theme::DARK.stage)]
+                        })
+                    })
                     .into(),
                     background_color: if sel.contains(&x) {
-                        Some(rgba(0x569aff66).into())
+                        Some(rgb(0xfef08a).into())
                     } else if s.mono && s.colors.is_none() {
                         Some(rgb(self.view.palette.hover).into())
                     } else {
