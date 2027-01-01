@@ -863,6 +863,7 @@ impl Desktop {
                         self.preview = None;
                     }
                 }
+                "tab" if matches!(self.popup, Some(Popup::Status(..))) => self.dismiss(),
                 "tab" if matches!(self.popup, Some(Popup::Projects | Popup::ProTeam)) => {
                     self.popup = None;
                     if k.modifiers.shift {
@@ -1586,6 +1587,28 @@ impl Desktop {
             Popup::Status(at, narrow) => {
                 let width = px(if narrow { 48. } else { 160. });
                 let pad = px(if narrow { 4. } else { 8. });
+                let choices = [
+                    ("notstarted", Tone::NotStarted),
+                    ("ongoing", Tone::Ongoing),
+                    ("completed", Tone::Completed),
+                    ("rejected", Tone::Blocked),
+                ];
+                let task_key = Key::from_path(&self.path);
+                let selected = task_key
+                    .as_ref()
+                    .and_then(|key| self.board.task(key))
+                    .and_then(|task| {
+                        choices
+                            .iter()
+                            .position(|(status, _)| *status == task.status)
+                    })
+                    .unwrap_or(0);
+                // Only the current status is a tab stop. The menu owns focus
+                // movement between all four choices while it is open.
+                let handles = w.use_keyed_state(("task-status", selected), cx, move |_, cx| {
+                    std::array::from_fn::<_, 4, _>(|i| cx.focus_handle().tab_stop(i == selected))
+                });
+                let targets = handles.read(cx).clone();
                 panel = panel
                     .role(Role::Menu)
                     .w(width)
@@ -1594,19 +1617,24 @@ impl Desktop {
                     .rounded(px(16.))
                     .shadow(theme::shadow_xl())
                     .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-                    .on_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {
-                        if matches!(e.keystroke.key.as_str(), "up" | "down") {
-                            t.navigation.step(e.keystroke.key == "up", w, cx);
-                            cx.stop_propagation();
-                        }
-                    }));
-                if let Some(key) = Key::from_path(&self.path) {
-                    for (status, tone) in [
-                        ("notstarted", Tone::NotStarted),
-                        ("ongoing", Tone::Ongoing),
-                        ("completed", Tone::Completed),
-                        ("rejected", Tone::Blocked),
-                    ] {
+                    .on_key_down(move |e: &KeyDownEvent, w, cx| {
+                        let i = targets
+                            .iter()
+                            .position(|f| f.is_focused(w))
+                            .unwrap_or(selected);
+                        let n = targets.len();
+                        let next = match e.keystroke.key.as_str() {
+                            "up" => (i + n - 1) % n,
+                            "down" => (i + 1) % n,
+                            "home" => 0,
+                            "end" => n - 1,
+                            _ => return,
+                        };
+                        w.focus(&targets[next], cx);
+                        cx.stop_propagation();
+                    });
+                if let Some(key) = task_key {
+                    for (i, (status, tone)) in choices.into_iter().enumerate() {
                         let key = key.clone();
                         panel = panel.child(
                             button(status, status, p, cx, move |t, _, _| {
@@ -1623,6 +1651,9 @@ impl Desktop {
                                 }
                             })
                             .role(Role::MenuItem)
+                            .track_focus(&handles.read(cx)[i])
+                            .tab_stop(i == selected)
+                            .aria_selected(i == selected)
                             .w_full()
                             .flex_none()
                             .px(px(12.))

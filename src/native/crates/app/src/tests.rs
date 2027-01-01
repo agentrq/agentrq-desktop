@@ -1688,3 +1688,37 @@ fn status_menu_anchors_to_the_trigger_and_applies_the_choice(cx: &mut TestAppCon
         });
     }
 }
+
+#[gpui::test]
+fn status_menu_keyboard_starts_at_current_and_wraps(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(ROUTE.into(), true, false));
+    cx.simulate_resize(size(px(1280.), px(860.)));
+    click_task_button(cx, "Change Task Status");
+    click_task_button(cx, "rejected");
+    for (keys, expected) in [
+        ("down enter", "notstarted"),
+        ("up enter", "rejected"),
+        ("home enter", "notstarted"),
+        ("end enter", "rejected"),
+        ("tab", "rejected"),
+    ] {
+        click_task_button(cx, "Change Task Status");
+        cx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes(keys);
+        cx.update(|_, cx| {
+            let t = app.read(cx);
+            assert!(t.popup.is_none(), "{keys}");
+            assert_eq!(
+                t.board
+                    .task(&Key::from_path(ROUTE).unwrap())
+                    .unwrap()
+                    .status,
+                expected,
+                "{keys}"
+            );
+        });
+    }
+}
