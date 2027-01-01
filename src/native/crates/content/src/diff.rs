@@ -108,12 +108,22 @@ impl Patch {
 
     /// Render the patch in split or unified mode.
     pub fn view(&self, id: &str, split: bool, p: Palette, dark: bool) -> Div {
-        let header = |s: String| {
+        // The web's greys: the file's name, its lines and the bands between.
+        let (path_ink, path_fill, line_ink) = if dark {
+            (0xd4d4d8, rgba(0x27272acc), 0xe4e4e7)
+        } else {
+            (0x364153, rgba(0xf9fafbff), 0x1e2939)
+        };
+        let band = rgba(if dark { 0x18181b99 } else { 0xf9fafb99 });
+        let blank = rgb(if dark { 0x18181b } else { 0xf9fafb });
+        let header = move |s: String| {
             div()
                 .px(px(8.))
-                .py(px(2.))
-                .bg(rgb(p.hover))
-                .text_color(rgb(p.quiet))
+                .py(px(4.))
+                .border_b_1()
+                .border_color(rgb(p.line))
+                .bg(path_fill)
+                .text_color(rgb(path_ink))
                 .child(s)
         };
         div()
@@ -123,6 +133,7 @@ impl Patch {
             .text_size(px(10.))
             .line_height(px(15.))
             .font_family(ui::fonts::system_mono())
+            .text_color(rgb(line_ink))
             .children(self.0.iter().enumerate().map(|(i, file)| {
                 let layout = file.layout(split);
                 let rows = layout.rows.clone();
@@ -140,14 +151,14 @@ impl Patch {
                     let shade = |l: Option<&Line>| match l.map(|l| l.sign) {
                         Some('+') => rgb(if dark { 0x13322d } else { 0xecfdf5 }),
                         Some('-') => rgb(if dark { 0x391f22 } else { 0xfef2f2 }),
-                        None => rgb(p.hover),
+                        None => blank,
                         _ => rgba(0),
                     };
                     match &rows[index] {
                         DiffRow::Header(h) => div()
                             .px(px(8.))
                             .py(px(2.))
-                            .bg(rgb(p.hover))
+                            .bg(band)
                             .text_color(rgb(p.muted))
                             .child(h.clone()),
                         DiffRow::Pair(a, b) => {
@@ -229,7 +240,6 @@ impl Patch {
                     .overflow_hidden()
                     .child(
                         header(short_path(&file.path).into())
-                            .py(px(4.))
                             .truncate()
                             .id(format!("patch-path-{id}-{i}"))
                             .tooltip(ui::tooltip::title(file.path.clone())),
