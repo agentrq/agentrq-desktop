@@ -199,7 +199,9 @@ impl Render for Page {
             return (self.draw)(self, cx);
         }
         let id = crate::router::resolve(&self.path).main;
-        if !matches!(id, "V019" | "V015" | "V002" | "V016") {
+        if id == "AV001" && !self.demo && !cx.has_global::<terminal::SessionClient>() {
+            self.data["public"] = json!(true);
+        } else if !matches!(id, "V019" | "V015" | "V002" | "V016") {
             let demo = if self.demo && self.query("demo") == "core" {
                 json!({"id":"root","name":"Root"})
             } else {
@@ -532,7 +534,7 @@ pub(crate) fn query(path: &str, key: &str) -> String {
         .map(|(_, v)| v.into_owned())
         .unwrap_or_default()
 }
-fn explain(error: Error) -> String {
+pub(super) fn explain(error: Error) -> String {
     match error {
         Error::Http(code, body) => body
             .pointer("/error/message")
@@ -582,6 +584,13 @@ impl Page {
         let Some(api) = cx
             .try_global::<terminal::SessionClient>()
             .map(|v| v.0.clone())
+            .or_else(|| {
+                if self.data["public"] != true {
+                    return None;
+                }
+                let d = self.desktop.upgrade()?;
+                Api::new(&d.read(cx).invitation_server(cx)).ok()
+            })
         else {
             self.error = "Sign in again to continue.".into();
             return;
@@ -643,6 +652,15 @@ impl Page {
             .retain(|k, _| k == "user");
     }
     fn failed(&mut self, error: Error) {
+        if crate::router::resolve(&self.path).main == "AV001" {
+            self.mode = if matches!(error, Error::Http(410, _)) {
+                "gone"
+            } else {
+                "load-error"
+            }
+            .into();
+            return;
+        }
         if crate::router::resolve(&self.path).main == "AV009"
             && let Error::Http(status, body) = &error
             && let Some(title) = super::invitation_accept::refusal(*status as u16, body)
@@ -1318,6 +1336,11 @@ impl Page {
                 .desktop
                 .update(cx, |d, _| d.dispatch(crate::worker::Command::Device(prefs)));
         }
+    }
+    pub(super) fn invitation_login(&self, token: &str, cx: &mut Context<Self>) {
+        let _ = self
+            .desktop
+            .update(cx, |d, cx| d.invitation_login(token, cx));
     }
     pub fn sign_out(&self, cx: &mut Context<Self>) {
         let _ = self

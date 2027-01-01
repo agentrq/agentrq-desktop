@@ -413,6 +413,18 @@ fn provider_request(
     mut request: client::sign_in::Start,
     token: &str,
 ) -> Result<client::sign_in::Start> {
+    // The consent cookie must be set in the same temporary browser store
+    // as the provider redirect. Never put the private token in a query.
+    if let Some(fragment) = token.strip_prefix("invitation#").filter(|f| !f.is_empty()) {
+        request
+            .url
+            .path_segments_mut()
+            .map_err(|_| Error::Invalid("Invalid login URL"))?
+            .pop()
+            .push("organization-invitation");
+        request.url.set_fragment(Some(fragment));
+        return Ok(request);
+    }
     // Only paths on the selected server are valid provider destinations.
     let (provider, region) = token.split_once('?').unwrap_or((token, ""));
     if !provider.is_empty() {
@@ -447,6 +459,11 @@ fn provider_routes_are_bound_to_the_server() {
     assert_eq!(
         provider_request(request.clone(), "").unwrap().url,
         request.url
+    );
+    let invite = provider_request(request.clone(), "invitation#private").unwrap();
+    assert_eq!(
+        invite.url.as_str(),
+        "https://server.test/organization-invitation#private"
     );
     for provider in client::auth::OAUTH_PROVIDERS {
         let route = provider_request(request.clone(), provider).unwrap();

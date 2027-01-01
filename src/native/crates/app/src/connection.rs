@@ -387,7 +387,9 @@ impl Desktop {
                 self.list_rows.clear();
                 self.workspace_writes.clear();
                 self.history = History::default();
-                self.path = "/tasks/active".into();
+                if router::resolve(&self.path).main != "AV001" || !self.path.contains('#') {
+                    self.path = "/tasks/active".into();
+                }
                 self.client = client::Client::default();
                 self.connection.addons.clear();
                 self.connection.linked_addons = None;
@@ -736,6 +738,18 @@ impl Desktop {
             }
             Update::Preview(k, request, display) => self.show_file(&k, request, display),
             Update::Notice(error) => self.toast = Some(error),
+        }
+    }
+    pub(crate) fn invitation_server(&self, cx: &gpui::App) -> String {
+        self.connection
+            .address
+            .as_ref()
+            .map(|a| a.read(cx).value().trim().to_owned())
+            .unwrap_or_default()
+    }
+    pub(crate) fn invitation_login(&mut self, token: &str, cx: &mut Context<Self>) {
+        if !self.connection.signed && !token.is_empty() {
+            self.login(Some(&format!("invitation#{token}")), cx)
         }
     }
     fn login(&mut self, provider: Option<&str>, cx: &mut Context<Self>) {

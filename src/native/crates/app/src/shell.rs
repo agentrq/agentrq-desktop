@@ -1812,6 +1812,20 @@ impl Render for Desktop {
             }
             if let Some(panel) = &self.guest {
                 Some(div().size_full().child(panel.clone()))
+            } else if route.main == "AV001"
+                && self.path.contains('#')
+                && !self.invitation_server(cx).is_empty()
+                && let Outlet::Account(draw) = screens::renderer(route.main)
+            {
+                Some(screens::account::mount(
+                    draw,
+                    &self.path,
+                    &self.profile,
+                    false,
+                    self.dark,
+                    w,
+                    cx,
+                ))
             } else if self.connection.config.is_none() {
                 Some(self.server_form(p, cx))
             } else {
