@@ -500,7 +500,15 @@ impl Render for Panel {
             .when(!self.attachment(), |d| {
                 d.rounded(px(4.)).border_1().border_color(rgb(p.line))
             })
-            .bg(rgb(p.stage))
+            .bg(rgb(
+                if matches!(&self.guest, Guest::Attachment(file) if file.black_canvas())
+                    && self.error.is_none()
+                {
+                    0
+                } else {
+                    p.stage
+                },
+            ))
             .overflow_hidden()
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 let k = &e.keystroke;

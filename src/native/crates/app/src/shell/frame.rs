@@ -412,8 +412,13 @@ impl Render for Desktop {
                 )
             }
             let open = self.guest.is_some();
-            let fraction =
-                ui::motion::transition("guest-motion", f32::from(open), ui::motion::PANEL, w, cx);
+            // An attachment replaces the page. Skip the browser tween entirely
+            // so there is no residual panel to draw on the first frame after close.
+            let fraction = if attachment {
+                1.
+            } else {
+                ui::motion::transition("guest-motion", f32::from(open), ui::motion::PANEL, w, cx)
+            };
             if let Some(panel) = &self.guest {
                 self.panel_width = panel.read(cx).layout_width((width - panel_inset).max(0.));
                 panel.update(cx, |panel, cx| {
@@ -657,6 +662,7 @@ impl Desktop {
             frame = frame.child(
                 column()
                     .id("preview-dialog")
+                    .debug_selector(|| "preview-dialog".into())
                     .role(Role::Dialog)
                     .aria_label(name.clone())
                     .when_some(scope.filter(|_| self.popup.is_none()), |d, focus| {

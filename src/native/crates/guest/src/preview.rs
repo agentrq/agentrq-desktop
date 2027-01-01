@@ -133,9 +133,19 @@ impl Attachment {
             .body(Cow::Owned(if ok { self.body.to_vec() } else { Vec::new() }))
             .expect("fixed response status and allowlisted MIME and policy headers")
     }
+    pub(crate) fn black_canvas(&self) -> bool {
+        self.media || self.display_type.starts_with("image/")
+    }
+
     /// Register this file as the only document in a private viewer.
     pub fn configure<'a>(&self, builder: WebViewBuilder<'a>) -> WebViewBuilder<'a> {
         let file = self.clone();
+        // Match the generated media document before the first decoded frame.
+        let builder = if self.black_canvas() {
+            builder.with_background_color((0, 0, 0, 255))
+        } else {
+            builder
+        };
         // The built-in Linux PDF viewer needs its own scripts to paint pages.
         let builder = if self.linux_pdf() || self.media {
             builder

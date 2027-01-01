@@ -451,3 +451,41 @@ fn floating_menu_stays_clear_of_the_native_panel(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[gpui::test]
+fn preview_has_final_bounds_on_first_draw_and_disappears_on_close(cx: &mut TestAppContext) {
+    let (events, _inbox) = system::channel();
+    cx.update(|cx| cx.set_global(events));
+    let (app, view) = cx.add_window_view(|_, _| Desktop::new(ROUTE.into(), true, false));
+    view.simulate_resize(size(px(1280.), px(720.)));
+    view.update(|w, cx| {
+        cx.set_reduce_motion(false);
+        w.draw(cx).clear(cx);
+    });
+    let page = view.debug_bounds("content-card").unwrap();
+    for (name, selector) in [("image.png", "guest-card"), ("note.md", "preview-dialog")] {
+        view.update(|w, cx| {
+            app.update(cx, |d, cx| {
+                d.present_file(crate::attachment::open(
+                    name.into(),
+                    "",
+                    b"preview".to_vec(),
+                ));
+                cx.notify();
+            });
+            w.draw(cx).clear(cx);
+        });
+        let file = view.debug_bounds(selector).unwrap();
+        assert_eq!((file.left(), file.right()), (px(0.), px(1280.)));
+        view.update(|w, cx| {
+            app.update(cx, |d, cx| {
+                d.preview = None;
+                d.close_guest(cx);
+                cx.notify();
+            });
+            w.draw(cx).clear(cx);
+        });
+        assert!(view.debug_bounds(selector).is_none());
+        assert_eq!(view.debug_bounds("content-card").unwrap(), page);
+    }
+}
