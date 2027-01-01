@@ -284,12 +284,20 @@ pub fn task_dot(tone: Tone, p: Palette) -> Div {
         .flex_none()
         .size(px(6.))
         .rounded_full()
-        .bg(rgb(color))
-        .shadow(vec![
-            BoxShadow::new(px(0.), px(0.), rgba((color << 8) | 0x20).into())
-                .blur_radius(px(4.))
-                .spread_radius(px(3.)),
-        ])
+        .when_else(
+            tone == Tone::Ongoing,
+            |d| d.child(crate::motion::pulse_dot(6., color)),
+            |d| d.bg(rgb(color)),
+        )
+        .when(
+            matches!(tone, Tone::Ongoing | Tone::Blocked | Tone::Pending),
+            |d| {
+                d.shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), rgba((color << 8) | 0x66).into())
+                        .blur_radius(px(4.)),
+                ])
+            },
+        )
 }
 
 /// The renderer's generic dashed border is almost continuous at a width of 1px.

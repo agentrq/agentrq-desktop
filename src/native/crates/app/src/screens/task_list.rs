@@ -653,6 +653,9 @@ impl Desktop {
                         .child(
                             ui::typography::Style::Task
                                 .text(task.title.clone(), p)
+                                .when(task.status != "completed", |d| {
+                                    d.group_hover("task-row", move |d| d.text_color(rgb(p.accent)))
+                                })
                                 .id("full-title")
                                 .tooltip(ui::tooltip::title(task.title.clone()))
                                 .flex_1()
@@ -741,7 +744,7 @@ impl Desktop {
                                 button(
                                     path.clone(),
                                     task.title.clone(),
-                                    p.on(theme::Interaction::task(&task.status)),
+                                    p.on(theme::Interaction::TaskRow),
                                     cx,
                                     move |t, _, _| t.visit(path.clone()),
                                 )

@@ -111,23 +111,7 @@ pub enum Interaction {
     Danger,
     Violet,
     Card,
-    Running,
-    Blocked,
-    Completed,
-    Scheduled,
-    Waiting,
-}
-
-impl Interaction {
-    pub fn task(status: &str) -> Self {
-        match status {
-            "ongoing" => Self::Running,
-            "blocked" => Self::Blocked,
-            "completed" => Self::Completed,
-            "cron" => Self::Scheduled,
-            _ => Self::Waiting,
-        }
-    }
+    TaskRow,
 }
 
 impl Palette {
@@ -142,7 +126,6 @@ impl Palette {
         use Interaction::*;
         let dark = self.stage == DARK.stage;
         let pair = |light, night| if dark { night } else { light };
-        let status = |light, night| if dark { (night, 0.20) } else { (light, 1.) };
         match self.interaction {
             Button if self.hover != pair(LIGHT.hover, DARK.hover) => (self.hover, 1.),
             // A translucent neutral on unclassified buttons leaves a colored
@@ -167,11 +150,7 @@ impl Palette {
                     (0xf5f3ff, 1.)
                 }
             }
-            Running => status(0xfefce8, 0x733e0a),
-            Blocked => status(0xfef2f2, 0x82181a),
-            Scheduled => status(0xf0f9ff, 0x024a70),
-            Completed => (pair(0xf3f4f6, 0x27272a), if dark { 0.8 } else { 1. }),
-            Waiting => (self.stage, if dark { 0.8 } else { 1. }),
+            TaskRow => (pair(0xf9fafb, 0x27272a), if dark { 0.5 } else { 1. }),
         }
     }
     pub fn hover_ink(self) -> u32 {
@@ -369,11 +348,11 @@ impl Tone {
         }
     }
     // Tailwind pulse uses ease-in-out, with a half-opacity keyframe at 50%.
-    // Only the turning arc opts out under prefers-reduced-motion.
+    // The desktop preference also stops the stalled pulse.
     pub fn frame(self, ms: u32, reduced: bool) -> (f32, f32) {
         match self {
             Ongoing if !reduced => (360. * (ms % SPIN_MS) as f32 / SPIN_MS as f32, 1.),
-            Stalled => {
+            Stalled if !reduced => {
                 let phase = (ms % PULSE_MS) as f32 / (PULSE_MS / 2) as f32;
                 let x = 1. - (1. - phase).abs();
                 // Invert cubic-bezier(0.4, 0, 0.6, 1).
@@ -450,7 +429,10 @@ mod tests {
         assert_eq!(Ongoing.frame(250, true), (0., 1.));
         for reduced in [true, false] {
             for (time, opacity) in [(0, 1.), (500, 0.75), (1000, 0.5), (1500, 0.75), (2000, 1.)] {
-                assert_eq!(Stalled.frame(time, reduced), (0., opacity));
+                assert_eq!(
+                    Stalled.frame(time, reduced),
+                    (0., if reduced { 1. } else { opacity })
+                );
             }
             for tone in TONES {
                 assert!(!tone.label().is_empty());
@@ -468,22 +450,13 @@ mod tests {
 #[test]
 fn hover_surfaces_keep_status_and_selection() {
     use Interaction::*;
-    for (status, kind) in [
-        ("ongoing", Running),
-        ("blocked", Blocked),
-        ("cron", Scheduled),
-        ("completed", Completed),
-        ("not_started", Waiting),
-    ] {
-        assert_eq!(Interaction::task(status), kind);
-    }
+    assert_eq!(DARK.on(TaskRow).hover_layer(), (0x27272a, 0.5));
     for p in [LIGHT, DARK] {
         assert_eq!(p.on(Selected).hover_layer().1, 0.);
         assert_eq!(p.on(Tab).hover_layer().1, 0.);
         assert_eq!(p.on(Selected).hover_ink(), p.accent);
         assert_eq!(p.on(Danger).press_ink(), 0xe7000b);
         assert_eq!(p.on(Navigation).press_ink(), p.ink);
-        assert_ne!(p.on(Running).hover_layer(), p.on(Blocked).hover_layer());
         assert_ne!(p.on(Violet).hover_ink(), p.on(Danger).hover_ink());
         assert_ne!(p.on(Tab).hover_ink(), p.on(Navigation).hover_ink());
         assert_ne!(p.selected_fill(), p.focus_edge());
@@ -495,10 +468,7 @@ fn hover_surfaces_keep_status_and_selection() {
             .hover_layer(),
             (0xfead02, 1.)
         );
-        for kind in [
-            Button, Row, Menu, Navigation, Danger, Violet, Card, Running, Blocked, Completed,
-            Scheduled, Waiting,
-        ] {
+        for kind in [Button, Row, Menu, Navigation, Danger, Violet, Card, TaskRow] {
             let (c, a) = p.on(kind).hover_layer();
             assert!(c <= 0xffffff && a > 0. && a <= 1.);
         }
