@@ -324,6 +324,7 @@ impl Desktop {
             .size_full()
             .child(
                 div()
+                    .debug_selector(|| "pano-chat-card".into())
                     .w(px(width - 16.))
                     .flex_none()
                     .h_full()

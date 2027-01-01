@@ -858,6 +858,87 @@ fn minimap_jumps_and_resumes_on_a_narrow_thread(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn panel_tracks_card_edges(cx: &mut TestAppContext) {
+    let (events, _inbox) = system::channel();
+    cx.update(|cx| cx.set_global(events));
+    for dark in [false, true] {
+        for (path, mac, width, attachment, top, bottom) in [
+            (ROUTE, true, 1280., false, 40., 704.),
+            ("/tasks/active", true, 1280., false, 56., 704.),
+            (ROUTE, false, 1280., true, 40., 704.),
+            (ROUTE, true, 1280., true, 40., 704.),
+            ("/pano/chat/w3/t3", true, 1680., false, 40., 704.),
+            ("/pano/chat/w3/t3", false, 1680., false, 40., 704.),
+            (ROUTE, false, 900., false, 24., 679.),
+            (ROUTE, false, 420., false, 24., 679.),
+            (ROUTE, true, 420., false, 40., 679.),
+        ] {
+            let (app, view) = cx.add_window_view(|_, _| {
+                let mut desktop = Desktop::new(path.into(), true, dark);
+                desktop.titlebar.mac = mac;
+                desktop.panel = true;
+                if attachment {
+                    desktop.present_file(crate::attachment::open(
+                        "note.txt".into(),
+                        "text/plain",
+                        b"Preview".to_vec(),
+                    ));
+                    assert!(desktop.preview.is_some());
+                }
+                desktop
+            });
+            view.simulate_resize(size(px(width), px(720.)));
+            let edges = |b: gpui::Bounds<gpui::Pixels>| (b.top(), b.bottom());
+            view.update(|w, cx| {
+                cx.set_reduce_motion(true);
+                w.draw(cx).clear(cx);
+                w.draw(cx).clear(cx);
+            });
+            let content = edges(view.debug_bounds("content-card").unwrap());
+            assert_eq!(content, (px(top), px(bottom)), "{path} at {width}");
+            if path.starts_with("/pano") {
+                assert_eq!(edges(view.debug_bounds("pano-chat-card").unwrap()), content);
+            }
+            for full in [false, true, false] {
+                view.update(|w, cx| {
+                    let panel = app.read(cx).guest.clone().unwrap();
+                    panel.update(cx, |panel, cx| {
+                        panel.full = full;
+                        cx.notify();
+                    });
+                    w.draw(cx).clear(cx);
+                });
+                assert_eq!(view.debug_bounds("content-card").is_none(), full);
+                assert_eq!(
+                    edges(view.debug_bounds("guest-card").unwrap()),
+                    content,
+                    "{path} at {width}, full={full}, dark={dark}, attachment={attachment}"
+                );
+            }
+            if attachment {
+                // HTML replaces both columns with a single full-window document.
+                view.update(|w, cx| {
+                    app.update(cx, |desktop, cx| {
+                        desktop.present_file(crate::attachment::open(
+                            "note.html".into(),
+                            "text/html",
+                            b"Preview".to_vec(),
+                        ));
+                        cx.notify();
+                    });
+                    w.draw(cx).clear(cx);
+                });
+                assert!(view.debug_bounds("content-card").is_none());
+                assert_eq!(
+                    edges(view.debug_bounds("guest-card").unwrap()),
+                    (px(if mac { 40. } else { 24. }), px(720.))
+                );
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn floating_menu_stays_clear_of_the_native_panel(cx: &mut TestAppContext) {
     let (app, cx) = cx.add_window_view(|_, _| {
         let mut desktop = Desktop::new(ROUTE.into(), true, false);

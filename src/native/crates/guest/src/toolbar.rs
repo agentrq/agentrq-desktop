@@ -400,6 +400,7 @@ impl Render for Panel {
         }
         let mut panel = div()
             .id("guest-panel")
+            .debug_selector(|| "guest-card".into())
             .role(Role::Group)
             .aria_label(if matches!(self.guest, Guest::Attachment(_)) {
                 "Attachment preview"
@@ -546,7 +547,9 @@ impl Render for Panel {
             .debug_selector(|| "guest-panel".into())
             .w(px(width))
             .h_full()
-            .when(!self.attachment(), |d| d.py(px(16.)).pr(px(16.)))
+            .when(!self.attachment(), |d| {
+                d.pt(px(self.card.top)).pb(px(self.card.bottom)).pr(px(16.))
+            })
             .font_family(ui::fonts::SANS)
             .text_size(px(12.))
             .line_height(px(16.))

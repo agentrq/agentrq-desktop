@@ -2065,8 +2065,14 @@ impl Render for Desktop {
                         .opacity(inset / 280.),
                 );
             }
+            // Compact layouts already reserve the floating menu below the whole row.
+            let card = guest::CardInsets {
+                top: if compact || tabs { 0. } else { 16. },
+                bottom: if compact { 0. } else { 16. },
+            };
             if (!compact || !self.menu) && !self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
                 let mut page = div()
+                    .debug_selector(|| "content-card".into())
                     .flex()
                     .size_full()
                     .overflow_hidden()
@@ -2242,9 +2248,9 @@ impl Render for Desktop {
                 frame = frame.child(
                     fill()
                         .h_full()
-                        .when(!compact, |d| {
-                            d.pb(px(16.)).pr(px(16.)).when(!tabs, |d| d.pt(px(16.)))
-                        })
+                        .pt(px(card.top))
+                        .pb(px(card.bottom))
+                        .when(!compact, |d| d.pr(px(16.)))
                         .child(page),
                 )
             }
@@ -2256,6 +2262,7 @@ impl Render for Desktop {
                 panel.update(cx, |panel, cx| {
                     panel.layout(
                         inset,
+                        card,
                         self.popup.is_some()
                             || self.maintenance.is_some()
                             || self.menu

@@ -81,6 +81,13 @@ pub struct Download(pub String, pub std::sync::Arc<[u8]>);
 impl EventEmitter<Download> for Panel {}
 impl EventEmitter<Closed> for Panel {}
 
+/// Vertical space shared by the page and the embedded card.
+#[derive(Clone, Copy, PartialEq)]
+pub struct CardInsets {
+    pub top: f32,
+    pub bottom: f32,
+}
+
 /// One panel per owning window. Closing drops the engine even if someone still holds the entity.
 pub struct Panel {
     pub downloading: bool,
@@ -112,6 +119,7 @@ pub struct Panel {
     focus: FocusHandle,
     close_focus: FocusHandle,
     inset: f32,
+    card: CardInsets,
     dragging: bool,
     invalid: bool,
     next_history: Instant,
@@ -229,6 +237,10 @@ impl Panel {
             focus: cx.focus_handle(),
             close_focus: cx.focus_handle().tab_stop(true),
             inset: 0.,
+            card: CardInsets {
+                top: 16.,
+                bottom: 16.,
+            },
             dragging: false,
             invalid: false,
             next_history: Instant::now(),
@@ -258,8 +270,9 @@ impl Panel {
             policy::width(self.width, room)
         }
     }
-    pub fn layout(&mut self, inset: f32, covered: bool, cx: &mut Context<Self>) {
-        if self.inset != inset || self.covered != covered {
+    pub fn layout(&mut self, inset: f32, card: CardInsets, covered: bool, cx: &mut Context<Self>) {
+        if self.inset != inset || self.card != card || self.covered != covered {
+            self.card = card;
             self.inset = inset;
             self.covered = covered;
             cx.notify()
