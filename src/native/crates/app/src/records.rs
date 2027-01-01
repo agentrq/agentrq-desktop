@@ -311,27 +311,102 @@ pub fn slash(name: &str) -> String {
     format!("/{}", name.trim_start_matches('/'))
 }
 
+/// Set `value` at a JSON Pointer as the web does: a path may leave out the
+/// first slash, parents that are missing become objects, a list grows at its
+/// end and null removes what is there.
 pub fn assign(root: &mut Value, path: &str, value: Value) {
-    if path.is_empty() || path == "/" {
-        *root = value;
-        return;
-    }
-    if let Some(ptr) = root.pointer_mut(path) {
-        *ptr = value;
-        return;
-    }
-    let Some(rest) = path.strip_prefix('/') else {
+    let tokens: Vec<String> = match path {
+        "" | "/" => vec![],
+        _ => path
+            .strip_prefix('/')
+            .unwrap_or(path)
+            .split('/')
+            .map(|t| t.replace("~1", "/").replace("~0", "~"))
+            .collect(),
+    };
+    let Some((last, parents)) = tokens.split_last() else {
+        *root = if value.is_null() { json!({}) } else { value };
         return;
     };
-    let mut dest = root;
-    for name in rest.split('/').take(64) {
-        if !dest.is_object() && !dest.is_null() {
-            return;
-        }
-        dest = &mut dest[name.replace("~1", "/").replace("~0", "~")];
+    // As deep as a card's model is ever read.
+    if parents.len() >= 64 {
+        return;
     }
-    *dest = value
+    if !root.is_object() && !root.is_array() {
+        *root = json!({});
+    }
+    let mut dest = root;
+    for name in parents {
+        let Some(next) = entry(dest, name) else {
+            return;
+        };
+        if !next.is_object() && !next.is_array() {
+            *next = json!({});
+        }
+        dest = next;
+    }
+    if !value.is_null() {
+        if let Some(slot) = entry(dest, last) {
+            *slot = value;
+        }
+    } else if let Value::Object(map) = dest {
+        map.remove(last);
+    } else if let Value::Array(items) = dest
+        && let Some(i) = index(last).filter(|i| *i < items.len())
+    {
+        items.remove(i);
+    }
 }
+fn index(token: &str) -> Option<usize> {
+    token
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| token.parse().ok())?
+}
+/// The place named `token` in a container, made if missing. A list takes one
+/// more at its end; the web's gaps would be empty rows, and a huge number all
+/// of the memory.
+fn entry<'a>(dest: &'a mut Value, token: &str) -> Option<&'a mut Value> {
+    match dest {
+        Value::Object(map) => Some(map.entry(token).or_insert(Value::Null)),
+        Value::Array(items) => {
+            let i = index(token)?;
+            if i == items.len() {
+                items.push(Value::Null);
+            }
+            items.get_mut(i)
+        }
+        _ => None,
+    }
+}
+#[test]
+fn a_model_changes_as_the_web_changes_it() {
+    let mut model = json!({"items":["a","b"],"name":"x","a/b":1});
+    for (path, value) in [
+        ("/items/2", json!("c")),
+        ("items/0", json!("A")),
+        ("/items/1", Value::Null),
+        ("/items/9", json!("far")),
+        ("/items/9", Value::Null),
+        ("/items/4294967295", json!("huge")),
+        ("/items/no", json!("name")),
+        ("/name", Value::Null),
+        ("/gone", Value::Null),
+        ("/a~1b", json!(2)),
+        ("/new/deep", json!(true)),
+    ] {
+        assign(&mut model, path, value);
+    }
+    assert_eq!(
+        model,
+        json!({"items":["A","c"],"a/b":2,"new":{"deep":true}})
+    );
+    assign(&mut model, "/a~1b/inside", json!(3));
+    assert_eq!(model["a/b"], json!({"inside":3}));
+    assign(&mut model, "/", Value::Null);
+    assert_eq!(model, json!({}));
+}
+
 pub fn surface(meta: &Value) -> Option<Surface> {
     if meta["type"] != "a2ui" && meta["mode"] != "a2ui" {
         return None;
