@@ -7,541 +7,499 @@
 use super::{NotificationSettings, Preset};
 use crate::api::Request;
 use http::Method;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 record!(GitLabConnection {
-    host: String = "host",
-    enabled: bool = "enabled",
-    authorize_url: String = "authorizeUrl",
-    username: String = "username",
-    can_write: bool = "canWrite",
-    write_authorize_url: String = "writeAuthorizeUrl",
+    host: String,
+    enabled: bool,
+    authorize_url: String,
+    username: String,
+    can_write: bool,
+    write_authorize_url: String,
 });
 record!(GitSyncRepositoriesItem {
-    provider: String = "provider",
-    repo: String = "repo",
+    provider: String,
+    repo: String,
 });
 record!(GitSync {
-    enabled: bool = "enabled",
-    provider: String = "provider",
-    repo: String = "repo",
-    branch: String = "branch",
-    last_synced_at: String = "lastSyncedAt",
-    last_commit: String = "lastCommit",
-    last_url: String = "lastUrl",
-    last_error: String = "lastError",
-    repositories: Vec<GitSyncRepositoriesItem> = "repositories",
+    enabled: bool,
+    provider: String,
+    repo: String,
+    branch: String,
+    last_synced_at: String,
+    last_commit: String,
+    last_url: String,
+    last_error: String,
+    repositories: Vec<GitSyncRepositoriesItem>,
 });
 record!(GitHubConnectionInstallationsItem {
-    installation_id: i64 = "installationId",
-    account: String = "account",
-    account_type: String = "accountType",
-    created_at: String = "createdAt",
+    installation_id: i64,
+    account: String,
+    account_type: String,
+    created_at: String,
 });
 record!(GitHubConnection {
-    enabled: bool = "enabled",
-    install_url: String = "installUrl",
-    installations: Vec<GitHubConnectionInstallationsItem> = "installations",
+    enabled: bool,
+    install_url: String,
+    installations: Vec<GitHubConnectionInstallationsItem>,
 });
 
 record!(WorkspaceAgentModels {
-    config_id: String = "configId",
-    current_model: String = "currentModel",
-    can_set: bool = "canSet",
-    models: Vec<AgentModel> = "models",
+    config_id: String,
+    current_model: String,
+    can_set: bool,
+    models: Vec<AgentModel>,
 });
 record!(WorkspaceAgentEffortEffortsItem {
-    id: String = "id",
-    name: String = "name",
-    description: String = "description",
+    id: String,
+    name: String,
+    description: String,
 });
 record!(WorkspaceAgentEffort {
-    config_id: String = "configId",
-    current_effort: String = "currentEffort",
-    can_set: bool = "canSet",
-    efforts: Vec<WorkspaceAgentEffortEffortsItem> = "efforts",
+    config_id: String,
+    current_effort: String,
+    can_set: bool,
+    efforts: Vec<WorkspaceAgentEffortEffortsItem>,
 });
 record!(WorkspaceForkOf {
-    id: String = "id",
-    name: String = "name",
+    id: String,
+    name: String,
 });
 record!(WorkspaceTeamTextsItem {
-    team_id: String = "teamId",
-    team_name: String = "teamName",
-    team_workspace_id: String = "teamWorkspaceId",
-    name: String = "name",
-    mission: String = "mission",
-    self_learning_loop_note: String = "selfLearningLoopNote",
-    mission_in_use: bool = "missionInUse",
-    self_learning_loop_note_in_use: bool = "selfLearningLoopNoteInUse",
+    team_id: String,
+    team_name: String,
+    team_workspace_id: String,
+    name: String,
+    mission: String,
+    self_learning_loop_note: String,
+    mission_in_use: bool,
+    self_learning_loop_note_in_use: bool,
 });
 record!(Workspace {
-    id: String = "id",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    name: String = "name",
-    description: String = "description",
-    archived_at: String = "archivedAt",
-    icon: String = "icon",
-    notification_settings: NotificationSettings = "notificationSettings",
-    agent_connected: bool = "agentConnected",
-    agent_asking: bool = "agentAsking",
-    no_answer_since: String = "noAnswerSince",
-    no_answer_session_id: String = "noAnswerSessionId",
-    no_answer_task_ids: Vec<String> = "noAnswerTaskIds",
-    agent_supports_stop: bool = "agentSupportsStop",
-    agent_ends_turns: bool = "agentEndsTurns",
-    agent_models: WorkspaceAgentModels = "agentModels",
-    agent_effort: WorkspaceAgentEffort = "agentEffort",
-    mcp_url: String = "mcpUrl",
-    mcp_token: String = "mcpToken",
-    auto_allowed_tools: Vec<String> = "autoAllowedTools",
-    allow_all_commands: bool = "allowAllCommands",
-    clear_context_default: bool = "clearContextDefault",
-    self_learning_loop_note: String = "selfLearningLoopNote",
-    input_send_delay_seconds: i64 = "inputSendDelaySeconds",
-    working_directory: String = "workingDirectory",
-    slack: SlackConfig = "slack",
-    fork_of_id: String = "forkOfId",
-    fork_of: WorkspaceForkOf = "forkOf",
-    fork_count: i64 = "forkCount",
-    unfinished_tasks: i64 = "unfinishedTasks",
-    team_texts: Vec<WorkspaceTeamTextsItem> = "teamTexts",
+    id: String,
+    created_at: String,
+    updated_at: String,
+    name: String,
+    description: String,
+    archived_at: String,
+    icon: String,
+    notification_settings: NotificationSettings,
+    agent_connected: bool,
+    agent_asking: bool,
+    no_answer_since: String,
+    no_answer_session_id: String,
+    no_answer_task_ids: Vec<String>,
+    agent_supports_stop: bool,
+    agent_ends_turns: bool,
+    agent_models: WorkspaceAgentModels,
+    agent_effort: WorkspaceAgentEffort,
+    mcp_url: String,
+    mcp_token: String,
+    auto_allowed_tools: Vec<String>,
+    allow_all_commands: bool,
+    clear_context_default: bool,
+    self_learning_loop_note: String,
+    input_send_delay_seconds: i64,
+    working_directory: String,
+    slack: SlackConfig,
+    fork_of_id: String,
+    fork_of: WorkspaceForkOf,
+    fork_count: i64,
+    unfinished_tasks: i64,
+    team_texts: Vec<WorkspaceTeamTextsItem>,
 });
 record!(AgentModels {
-    config_id: String = "configId",
-    current_model: String = "currentModel",
-    can_set: bool = "canSet",
-    models: Vec<AgentModel> = "models",
+    config_id: String,
+    current_model: String,
+    can_set: bool,
+    models: Vec<AgentModel>,
 });
 record!(AgentModel {
-    id: String = "id",
-    name: String = "name",
-    description: String = "description",
-    current: bool = "current",
-    group: String = "group",
+    id: String,
+    name: String,
+    description: String,
+    current: bool,
+    group: String,
 });
 record!(AgentEffortEffortsItem {
-    id: String = "id",
-    name: String = "name",
-    description: String = "description",
+    id: String,
+    name: String,
+    description: String,
 });
 record!(AgentEffort {
-    config_id: String = "configId",
-    current_effort: String = "currentEffort",
-    can_set: bool = "canSet",
-    efforts: Vec<AgentEffortEffortsItem> = "efforts",
+    config_id: String,
+    current_effort: String,
+    can_set: bool,
+    efforts: Vec<AgentEffortEffortsItem>,
 });
 record!(SlackConfig {
-    enabled: bool = "enabled",
-    installed: bool = "installed",
-    channel_id: String = "channelId",
-    channel_name: String = "channelName",
-    auto_created: bool = "autoCreated",
-    client_id: String = "clientId",
-    auth_url: String = "authUrl",
+    enabled: bool,
+    installed: bool,
+    channel_id: String,
+    channel_name: String,
+    auto_created: bool,
+    client_id: String,
+    auth_url: String,
 });
 
 record!(Memory {
-    id: String = "id",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    workspace_id: String = "workspaceId",
-    name: String = "name",
-    size_bytes: i64 = "sizeBytes",
-    content: String = "content",
+    id: String,
+    created_at: String,
+    updated_at: String,
+    workspace_id: String,
+    name: String,
+    size_bytes: i64,
+    content: String,
 });
 
 record!(PanoDoc {
-    id: String = "id",
-    title: String = "title",
-    excerpt: String = "excerpt",
-    markdown: String = "markdown",
-    created_by_workspace_id: String = "createdByWorkspaceId",
-    updated_by_workspace_id: String = "updatedByWorkspaceId",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    ttl_days: i64 = "ttlDays",
-    expires_at: String = "expiresAt",
-    color: String = "color",
-    checklist_done: i64 = "checklistDone",
-    checklist_total: i64 = "checklistTotal",
-    version: i64 = "version",
-    files: Vec<PanoFile> = "files",
-    attachments: Vec<PanoFile> = "attachments",
-    comments: Vec<PanoComment> = "comments",
-    tasks: Vec<PanoDocTask> = "tasks",
+    id: String,
+    title: String,
+    excerpt: String,
+    markdown: String,
+    created_by_workspace_id: String,
+    updated_by_workspace_id: String,
+    created_at: String,
+    updated_at: String,
+    ttl_days: i64,
+    expires_at: String,
+    color: String,
+    checklist_done: i64,
+    checklist_total: i64,
+    version: i64,
+    files: Vec<PanoFile>,
+    attachments: Vec<PanoFile>,
+    comments: Vec<PanoComment>,
+    tasks: Vec<PanoDocTask>,
 });
 record!(PanoDocTask {
-    task_id: String = "taskId",
-    workspace_id: String = "workspaceId",
-    status: String = "status",
+    task_id: String,
+    workspace_id: String,
+    status: String,
 });
 record!(PanoFile {
-    id: String = "id",
-    filename: String = "filename",
-    mime_type: String = "mimeType",
-    size: i64 = "size",
-    url: String = "url",
-    workspace_id: String = "workspaceId",
-    created_at: String = "createdAt",
+    id: String,
+    filename: String,
+    mime_type: String,
+    size: i64,
+    url: String,
+    workspace_id: String,
+    created_at: String,
 });
 record!(PanoComment {
-    id: String = "id",
-    workspace_id: String = "workspaceId",
-    body: String = "body",
-    created_at: String = "createdAt",
+    id: String,
+    workspace_id: String,
+    body: String,
+    created_at: String,
 });
 record!(PanoUpload {
-    filename: String = "filename",
-    mime_type: String = "mimeType",
-    data: String = "data",
+    filename: String,
+    mime_type: String,
+    data: String,
 });
 record!(SavePanoDocRequest {
-    version: i64 = "version",
-    title: String = "title",
-    markdown: String = "markdown",
-    ttl_days: i64 = "ttlDays",
-    color: String = "color",
-    files: Vec<PanoUpload> = "files",
+    version: i64,
+    title: String,
+    markdown: String,
+    ttl_days: i64,
+    color: String,
+    files: Vec<PanoUpload>,
 });
-record!(PanoDocResponse {
-    doc: PanoDoc = "doc",
-});
+record!(PanoDocResponse { doc: PanoDoc });
 record!(Skill {
-    id: String = "id",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    name: String = "name",
-    description: String = "description",
-    source_type: String = "sourceType",
-    source_repo: String = "sourceRepo",
-    source_ref: String = "sourceRef",
-    source_commit: String = "sourceCommit",
-    source_path: String = "sourcePath",
-    locally_modified: bool = "locallyModified",
-    file_count: i64 = "fileCount",
-    total_bytes: i64 = "totalBytes",
-    enabled: bool = "enabled",
-    workspace_ids: Vec<String> = "workspaceIds",
-    workspace_enabled: bool = "workspaceEnabled",
-    files: Vec<SkillFile> = "files",
+    id: String,
+    created_at: String,
+    updated_at: String,
+    name: String,
+    description: String,
+    source_type: String,
+    source_repo: String,
+    source_ref: String,
+    source_commit: String,
+    source_path: String,
+    locally_modified: bool,
+    file_count: i64,
+    total_bytes: i64,
+    enabled: bool,
+    workspace_ids: Vec<String>,
+    workspace_enabled: bool,
+    files: Vec<SkillFile>,
 });
 record!(SkillFile {
-    path: String = "path",
-    size_bytes: i64 = "sizeBytes",
-    updated_at: String = "updatedAt",
-    content: String = "content",
-    url: String = "url",
-    version: i64 = "version",
+    path: String,
+    size_bytes: i64,
+    updated_at: String,
+    content: String,
+    url: String,
+    version: i64,
 });
 record!(SkillImportReportImportedItem {
-    name: String = "name",
-    file_count: i64 = "fileCount",
-    total_bytes: i64 = "totalBytes",
+    name: String,
+    file_count: i64,
+    total_bytes: i64,
 });
 record!(SkillImportReportSkippedItem {
-    name: String = "name",
-    path: String = "path",
-    reason: String = "reason",
+    name: String,
+    path: String,
+    reason: String,
 });
 record!(SkillImportReportCandidatesItem {
-    name: String = "name",
-    path: String = "path",
-    size_bytes: i64 = "sizeBytes",
-    reason: String = "reason",
+    name: String,
+    path: String,
+    size_bytes: i64,
+    reason: String,
 });
 record!(SkillImportReport {
-    imported: Vec<SkillImportReportImportedItem> = "imported",
-    skipped: Vec<SkillImportReportSkippedItem> = "skipped",
-    candidates: Vec<SkillImportReportCandidatesItem> = "candidates",
-    source_repo: String = "sourceRepo",
-    source_ref: String = "sourceRef",
-    source_commit: String = "sourceCommit",
+    imported: Vec<SkillImportReportImportedItem>,
+    skipped: Vec<SkillImportReportSkippedItem>,
+    candidates: Vec<SkillImportReportCandidatesItem>,
+    source_repo: String,
+    source_ref: String,
+    source_commit: String,
 });
 record!(TerminalText {
-    question_session_id: String = "questionSessionId",
-    question: String = "question",
-    screen_session_id: String = "screenSessionId",
-    screen: String = "screen",
-    screen_at: String = "screenAt",
+    question_session_id: String,
+    question: String,
+    screen_session_id: String,
+    screen: String,
+    screen_at: String,
 });
 record!(WorkspaceStatsSummary {
-    tasks_completed: i64 = "tasksCompleted",
-    tasks_scheduled: i64 = "tasksScheduled",
-    messages: i64 = "messages",
-    manual_approvals: i64 = "manualApprovals",
-    auto_approvals: i64 = "autoApprovals",
-    denies: i64 = "denies",
+    tasks_completed: i64,
+    tasks_scheduled: i64,
+    messages: i64,
+    manual_approvals: i64,
+    auto_approvals: i64,
+    denies: i64,
 });
 record!(WorkspaceStatsTimeseries {
-    tasks_completed: Vec<DailyStat> = "tasksCompleted",
-    messages: Vec<DailyStat> = "messages",
+    tasks_completed: Vec<DailyStat>,
+    messages: Vec<DailyStat>,
 });
 record!(WorkspaceStatsHeatmap {
-    granularity: String = "granularity",
-    range_start: i64 = "rangeStart",
-    range_end: i64 = "rangeEnd",
-    tasks_completed: Vec<HeatmapStat> = "tasksCompleted",
-    messages: Vec<HeatmapStat> = "messages",
+    granularity: String,
+    range_start: i64,
+    range_end: i64,
+    tasks_completed: Vec<HeatmapStat>,
+    messages: Vec<HeatmapStat>,
 });
 record!(WorkspaceStats {
-    summary: WorkspaceStatsSummary = "summary",
-    timeseries: WorkspaceStatsTimeseries = "timeseries",
-    heatmap: WorkspaceStatsHeatmap = "heatmap",
+    summary: WorkspaceStatsSummary,
+    timeseries: WorkspaceStatsTimeseries,
+    heatmap: WorkspaceStatsHeatmap,
 });
 record!(UserStatsSummary {
-    tasks_completed: i64 = "tasksCompleted",
-    tasks_scheduled: i64 = "tasksScheduled",
-    messages: i64 = "messages",
-    manual_approvals: i64 = "manualApprovals",
-    auto_approvals: i64 = "autoApprovals",
-    denies: i64 = "denies",
+    tasks_completed: i64,
+    tasks_scheduled: i64,
+    messages: i64,
+    manual_approvals: i64,
+    auto_approvals: i64,
+    denies: i64,
 });
 record!(UserStatsTimeseries {
-    tasks_completed: Vec<DailyStat> = "tasksCompleted",
-    messages: Vec<DailyStat> = "messages",
+    tasks_completed: Vec<DailyStat>,
+    messages: Vec<DailyStat>,
 });
 record!(UserStatsHeatmap {
-    granularity: String = "granularity",
-    range_start: i64 = "rangeStart",
-    range_end: i64 = "rangeEnd",
-    tasks_completed: Vec<HeatmapStat> = "tasksCompleted",
-    messages: Vec<HeatmapStat> = "messages",
+    granularity: String,
+    range_start: i64,
+    range_end: i64,
+    tasks_completed: Vec<HeatmapStat>,
+    messages: Vec<HeatmapStat>,
 });
 record!(UserStats {
-    summary: UserStatsSummary = "summary",
-    timeseries: UserStatsTimeseries = "timeseries",
-    heatmap: UserStatsHeatmap = "heatmap",
-    workspaces: Vec<WorkspaceStatsBreakdown> = "workspaces",
+    summary: UserStatsSummary,
+    timeseries: UserStatsTimeseries,
+    heatmap: UserStatsHeatmap,
+    workspaces: Vec<WorkspaceStatsBreakdown>,
 });
 record!(TaskLatencyValue {
-    seconds: i64 = "seconds",
-    count: i64 = "count",
+    seconds: i64,
+    count: i64,
 });
 record!(TaskLatencySummaryStartToClose {
-    seconds: i64 = "seconds",
-    count: i64 = "count",
+    seconds: i64,
+    count: i64,
 });
 record!(TaskLatencySummary {
-    closed: i64 = "closed",
-    start_to_close: TaskLatencySummaryStartToClose = "startToClose",
-    worked: TaskLatencyValue = "worked",
-    blocked: TaskLatencyValue = "blocked",
-    needs_input: TaskLatencyValue = "needsInput",
+    closed: i64,
+    start_to_close: TaskLatencySummaryStartToClose,
+    worked: TaskLatencyValue,
+    blocked: TaskLatencyValue,
+    needs_input: TaskLatencyValue,
 });
 record!(TaskLatencyPointStartToClose {
-    seconds: i64 = "seconds",
-    count: i64 = "count",
+    seconds: i64,
+    count: i64,
 });
 record!(TaskLatencyPoint {
-    period_start: i64 = "periodStart",
-    closed: i64 = "closed",
-    start_to_close: TaskLatencyPointStartToClose = "startToClose",
-    worked: TaskLatencyValue = "worked",
-    blocked: TaskLatencyValue = "blocked",
-    needs_input: TaskLatencyValue = "needsInput",
+    period_start: i64,
+    closed: i64,
+    start_to_close: TaskLatencyPointStartToClose,
+    worked: TaskLatencyValue,
+    blocked: TaskLatencyValue,
+    needs_input: TaskLatencyValue,
 });
 record!(TaskLatencyStats {
-    granularity: String = "granularity",
-    aggregate: String = "aggregate",
-    range_start: i64 = "rangeStart",
-    range_end: i64 = "rangeEnd",
-    points: Vec<TaskLatencyPoint> = "points",
-    summary: TaskLatencySummary = "summary",
+    granularity: String,
+    aggregate: String,
+    range_start: i64,
+    range_end: i64,
+    points: Vec<TaskLatencyPoint>,
+    summary: TaskLatencySummary,
 });
 record!(WorkspaceStatsBreakdown {
-    workspace_id: String = "workspaceId",
-    name: String = "name",
-    tasks_completed: i64 = "tasksCompleted",
-    messages: i64 = "messages",
+    workspace_id: String,
+    name: String,
+    tasks_completed: i64,
+    messages: i64,
 });
 record!(DailyStat {
-    date: String = "date",
-    count: i64 = "count",
+    date: String,
+    count: i64,
 });
 record!(HeatmapStat {
-    bucket: String = "bucket",
-    count: i64 = "count",
+    bucket: String,
+    count: i64,
 });
 pub type TaskStatus = String;
 
 record!(GetWorkspacesReply {
-    workspaces: Vec<Workspace> = "workspaces",
+    workspaces: Vec<Workspace>,
 });
 record!(PostWorkspacesBody {
-    workspace: Workspace = "workspace",
+    workspace: Workspace,
 });
 record!(PostWorkspacesReply {
-    workspace: Workspace = "workspace",
+    workspace: Workspace,
 });
 record!(PostWorkspacesSupervisorReply {
-    workspace: Workspace = "workspace",
+    workspace: Workspace,
 });
 record!(GetWorkspacesIdReply {
-    workspace: Workspace = "workspace",
-    updates_keep_omitted: bool = "updatesKeepOmitted",
+    workspace: Workspace,
+    updates_keep_omitted: bool,
 });
 record!(PatchWorkspacesIdBody {
-    workspace: Workspace = "workspace",
+    workspace: Workspace,
 });
 record!(PatchWorkspacesIdReply {
-    workspace: Workspace = "workspace",
+    workspace: Workspace,
 });
-record!(GetWorkspacesIdTokenReply {
-    token: String = "token",
-});
-record!(PostWorkspacesIdArchiveReply {
-    status: String = "status",
-});
-record!(PostWorkspacesIdForksBody {
-    name: String = "name",
-});
+record!(GetWorkspacesIdTokenReply { token: String });
+record!(PostWorkspacesIdArchiveReply { status: String });
+record!(PostWorkspacesIdForksBody { name: String });
 record!(PostWorkspacesIdForksReply {
-    workspace: Workspace = "workspace",
+    workspace: Workspace,
 });
 record!(PostWorkspacesIdMergeBody {
-    delete_folder: bool = "deleteFolder",
+    delete_folder: bool,
 });
 record!(PostWorkspacesIdMergeReply {
-    parent_id: String = "parentId",
-    moved_tasks: i64 = "movedTasks",
+    parent_id: String,
+    moved_tasks: i64,
 });
-record!(PostWorkspacesIdUnarchiveReply {
-    status: String = "status",
-});
+record!(PostWorkspacesIdUnarchiveReply { status: String });
 record!(PostWorkspacesIdResetIdBody {
-    skip_uncopied_files: bool = "skipUncopiedFiles",
+    skip_uncopied_files: bool,
 });
-record!(PostWorkspacesIdResetIdReply { id: String = "id" });
+record!(PostWorkspacesIdResetIdReply { id: String });
 record!(GetWorkspacesIdMemoriesReply {
-    memories: Vec<Memory> = "memories",
+    memories: Vec<Memory>,
 });
-record!(GetWorkspacesIdMemoriesNameReply {
-    memory: Memory = "memory",
-});
+record!(GetWorkspacesIdMemoriesNameReply { memory: Memory });
 
 record!(PutWorkspacesIdGitSyncBody {
-    provider: String = "provider",
-    repo: String = "repo",
-    branch: String = "branch",
+    provider: String,
+    repo: String,
+    branch: String,
 });
 record!(GetWorkspacesIdPresetsReply {
-    presets: Vec<Preset> = "presets",
+    presets: Vec<Preset>,
 });
 record!(PostWorkspacesIdPresetsBody {
-    name: String = "name",
-    body: String = "body",
+    name: String,
+    body: String,
 });
-record!(PostWorkspacesIdPresetsReply {
-    preset: Preset = "preset",
-});
+record!(PostWorkspacesIdPresetsReply { preset: Preset });
 record!(PutWorkspacesIdPresetsNameBody {
-    name: String = "name",
-    body: String = "body",
+    name: String,
+    body: String,
 });
-record!(PutWorkspacesIdPresetsNameReply {
-    preset: Preset = "preset",
-});
+record!(PutWorkspacesIdPresetsNameReply { preset: Preset });
 record!(GetWorkspacesIdSkillsReply {
-    skills: Vec<Skill> = "skills",
-    total: i64 = "total",
+    skills: Vec<Skill>,
+    total: i64,
 });
-record!(GetWorkspacesIdSkillsNameReply {
-    skill: Skill = "skill",
-});
-record!(PatchWorkspacesIdSkillsNameBody {
-    enabled: bool = "enabled",
-});
-record!(PatchWorkspacesIdSkillsNameReply {
-    skill: Skill = "skill",
-});
+record!(GetWorkspacesIdSkillsNameReply { skill: Skill });
+record!(PatchWorkspacesIdSkillsNameBody { enabled: bool });
+record!(PatchWorkspacesIdSkillsNameReply { skill: Skill });
 record!(GetWorkspacesIdSkillsNameFilesPathReply {
-    skill: Skill = "skill",
-    file: SkillFile = "file",
+    skill: Skill,
+    file: SkillFile,
 });
 record!(GetPanoReply {
-    docs: Vec<PanoDoc> = "docs",
+    docs: Vec<PanoDoc>,
 });
-record!(PostPanoIdCommentsBody {
-    body: String = "body",
-});
+record!(PostPanoIdCommentsBody { body: String });
 record!(PostPanoIdCommentsReply {
-    comment: PanoComment = "comment",
+    comment: PanoComment,
 });
 record!(PostPanoIdAttachmentsBody {
-    files: Vec<PanoUpload> = "files",
+    files: Vec<PanoUpload>,
 });
 record!(PostPanoIdAttachmentsReply {
-    attachments: Vec<PanoFile> = "attachments",
+    attachments: Vec<PanoFile>,
 });
 record!(GetSkillsReply {
-    skills: Vec<Skill> = "skills",
-    total: i64 = "total",
+    skills: Vec<Skill>,
+    total: i64,
 });
 record!(PostSkillsImportBody {
-    url: String = "url",
-    overwrite: bool = "overwrite",
-    skills: Vec<String> = "skills",
-    workspace_ids: Vec<String> = "workspaceIds",
+    url: String,
+    overwrite: bool,
+    skills: Vec<String>,
+    workspace_ids: Vec<String>,
 });
 record!(PostGitlabConnectionBody {
-    code: String = "code",
-    state: String = "state",
+    code: String,
+    state: String,
 });
 record!(PostGithubInstallationsBody {
-    code: String = "code",
-    state: String = "state",
+    code: String,
+    state: String,
 });
-record!(GetSkillsNameReply {
-    skill: Skill = "skill",
-});
-record!(PatchSkillsNameBody {
-    enabled: bool = "enabled",
-});
-record!(PatchSkillsNameReply {
-    skill: Skill = "skill",
-});
+record!(GetSkillsNameReply { skill: Skill });
+record!(PatchSkillsNameBody { enabled: bool });
+record!(PatchSkillsNameReply { skill: Skill });
 record!(GetSkillsNameFilesPathReply {
-    skill: Skill = "skill",
-    file: SkillFile = "file",
+    skill: Skill,
+    file: SkillFile,
 });
 record!(PutWorkspacesIdSlackBody {
-    channel_id: String = "channelId",
-    channel_name: String = "channelName",
+    channel_id: String,
+    channel_name: String,
 });
-record!(PutWorkspacesIdSlackReply {
-    status: String = "status",
-});
+record!(PutWorkspacesIdSlackReply { status: String });
 record!(PostWorkspacesIdSlackBody {
-    code: String = "code",
-    state: String = "state",
+    code: String,
+    state: String,
 });
-record!(PostWorkspacesIdSlackReply {
-    status: String = "status",
-});
+record!(PostWorkspacesIdSlackReply { status: String });
 record!(PostWorkspacesIdAgentModelBody {
-    model_id: String = "modelId",
-    agent: String = "agent",
+    model_id: String,
+    agent: String,
 });
-record!(PostWorkspacesIdAgentModelReply {
-    requested: String = "requested",
-});
+record!(PostWorkspacesIdAgentModelReply { requested: String });
 record!(PostWorkspacesIdAgentModeBody {
-    mode: String = "mode",
-    agent: String = "agent",
+    mode: String,
+    agent: String,
 });
-record!(PostWorkspacesIdAgentModeReply {
-    requested: String = "requested",
-});
+record!(PostWorkspacesIdAgentModeReply { requested: String });
 record!(PostWorkspacesIdAgentEffortBody {
-    effort: String = "effort",
-    agent: String = "agent",
+    effort: String,
+    agent: String,
 });
-record!(PostWorkspacesIdAgentEffortReply {
-    requested: String = "requested",
-});
+record!(PostWorkspacesIdAgentEffortReply { requested: String });
 
 /// GET /api/v1/workspaces — fetchWorkspaces
 pub fn get_workspaces() -> Request<GetWorkspacesReply> {

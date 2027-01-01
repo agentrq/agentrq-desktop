@@ -7,245 +7,232 @@
 use super::{Task, TaskList};
 use crate::api::Request;
 use http::Method;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 record!(HookInputsItem {
-    name: String = "name",
-    label: String = "label",
-    placeholder: String = "placeholder",
-    r#type: String = "type",
-    items: String = "items",
-    secret: bool = "secret",
-    from_provider: bool = "fromProvider",
-    required: bool = "required",
+    name: String,
+    label: String,
+    placeholder: String,
+    r#type: String,
+    items: String,
+    secret: bool,
+    from_provider: bool,
+    required: bool,
 });
 record!(HookEventsItem {
-    name: String = "name",
-    description: String = "description",
+    name: String,
+    description: String,
 });
 record!(Hook {
-    id: String = "id",
-    built_in: bool = "builtIn",
-    name: String = "name",
-    version: String = "version",
-    description: String = "description",
-    icon: String = "icon",
-    sha256: String = "sha256",
-    size_bytes: i64 = "sizeBytes",
-    abi_version: i64 = "abiVersion",
-    inputs: Vec<HookInputsItem> = "inputs",
-    events: Vec<HookEventsItem> = "events",
-    enabled: bool = "enabled",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
+    id: String,
+    built_in: bool,
+    name: String,
+    version: String,
+    description: String,
+    icon: String,
+    sha256: String,
+    size_bytes: i64,
+    abi_version: i64,
+    inputs: Vec<HookInputsItem>,
+    events: Vec<HookEventsItem>,
+    enabled: bool,
+    created_at: String,
+    updated_at: String,
 });
 record!(HookRegistration {
-    id: String = "id",
-    hook_id: String = "hookId",
-    hook_name: String = "hookName",
-    hook_available: bool = "hookAvailable",
-    name: String = "name",
-    enabled: bool = "enabled",
-    inputs: Value = "inputs",
-    secrets_set: Vec<String> = "secretsSet",
-    routes: Value = "routes",
-    url: String = "url",
-    url_with_token: String = "urlWithToken",
-    allow_all_commands_events: Vec<String> = "allowAllCommandsEvents",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
+    id: String,
+    hook_id: String,
+    hook_name: String,
+    hook_available: bool,
+    name: String,
+    enabled: bool,
+    inputs: Value,
+    secrets_set: Vec<String>,
+    routes: Value,
+    url: String,
+    url_with_token: String,
+    allow_all_commands_events: Vec<String>,
+    created_at: String,
+    updated_at: String,
 });
 record!(HookDelivery {
-    id: String = "id",
-    registration_id: String = "registrationId",
-    received_at: String = "receivedAt",
-    status: String = "status",
-    attempts: i64 = "attempts",
-    event_names: Vec<String> = "eventNames",
-    error: String = "error",
-    duration_ms: i64 = "durationMs",
-    replayable: bool = "replayable",
+    id: String,
+    registration_id: String,
+    received_at: String,
+    status: String,
+    attempts: i64,
+    event_names: Vec<String>,
+    error: String,
+    duration_ms: i64,
+    replayable: bool,
 });
 record!(HookRegistrationRequest {
-    hook_id: String = "hookId",
-    name: String = "name",
-    enabled: bool = "enabled",
-    inputs: Value = "inputs",
-    routes: Value = "routes",
+    hook_id: String,
+    name: String,
+    enabled: bool,
+    inputs: Value,
+    routes: Value,
 });
 record!(Event {
-    id: String = "id",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    name: String = "name",
-    payload_guidelines: String = "payloadGuidelines",
+    id: String,
+    created_at: String,
+    updated_at: String,
+    name: String,
+    payload_guidelines: String,
 });
 record!(EventTrigger {
-    status: String = "status",
-    id: String = "id",
-    created_at: String = "createdAt",
-    event_id: String = "eventId",
-    workspace_id: String = "workspaceId",
-    target_kind: String = "targetKind",
-    target_id: String = "targetId",
-    title: String = "title",
-    body: String = "body",
-    assignee: String = "assignee",
-    cron_schedule: String = "cronSchedule",
-    allow_all_commands: bool = "allowAllCommands",
-    emit_event_id: String = "emitEventId",
+    status: String,
+    id: String,
+    created_at: String,
+    event_id: String,
+    workspace_id: String,
+    target_kind: String,
+    target_id: String,
+    title: String,
+    body: String,
+    assignee: String,
+    cron_schedule: String,
+    allow_all_commands: bool,
+    emit_event_id: String,
 });
 record!(EventTriggerInput {
-    workspace_id: String = "workspaceId",
-    target_kind: String = "targetKind",
-    target_id: String = "targetId",
-    title: String = "title",
-    body: String = "body",
-    assignee: String = "assignee",
-    cron_schedule: String = "cronSchedule",
-    allow_all_commands: bool = "allowAllCommands",
-    emit_event_id: String = "emitEventId",
+    workspace_id: String,
+    target_kind: String,
+    target_id: String,
+    title: String,
+    body: String,
+    assignee: String,
+    cron_schedule: String,
+    allow_all_commands: bool,
+    emit_event_id: String,
 });
 record!(Workflow {
-    id: String = "id",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    name: String = "name",
-    description: String = "description",
-    start_event_id: String = "startEventId",
-    layout: Value = "layout",
+    id: String,
+    created_at: String,
+    updated_at: String,
+    name: String,
+    description: String,
+    start_event_id: String,
+    layout: Value,
 });
 record!(WorkflowStep {
-    id: String = "id",
-    created_at: String = "createdAt",
-    workflow_id: String = "workflowId",
-    event_id: String = "eventId",
-    workspace_id: String = "workspaceId",
-    emit_event_id: String = "emitEventId",
-    title: String = "title",
-    body: String = "body",
-    assignee: String = "assignee",
-    allow_all_commands: bool = "allowAllCommands",
-    status: String = "status",
+    id: String,
+    created_at: String,
+    workflow_id: String,
+    event_id: String,
+    workspace_id: String,
+    emit_event_id: String,
+    title: String,
+    body: String,
+    assignee: String,
+    allow_all_commands: bool,
+    status: String,
 });
 
 record!(GetEventsReply {
-    events: Vec<Event> = "events",
+    events: Vec<Event>,
 });
 record!(PostEventsBody {
-    name: String = "name",
-    payload_guidelines: String = "payloadGuidelines",
+    name: String,
+    payload_guidelines: String,
 });
-record!(PostEventsReply {
-    event: Event = "event",
-});
-record!(GetEventsIdReply {
-    event: Event = "event",
-});
+record!(PostEventsReply { event: Event });
+record!(GetEventsIdReply { event: Event });
 record!(PatchEventsIdBody {
-    payload_guidelines: String = "payloadGuidelines",
+    payload_guidelines: String,
 });
-record!(PatchEventsIdReply {
-    event: Event = "event",
-});
+record!(PatchEventsIdReply { event: Event });
 record!(GetEventsIdTriggersReply {
-    event_triggers: Vec<EventTrigger> = "eventTriggers",
-    updates_keep_omitted: bool = "updatesKeepOmitted",
+    event_triggers: Vec<EventTrigger>,
+    updates_keep_omitted: bool,
 });
 record!(PostEventsIdTriggersReply {
-    event_trigger: EventTrigger = "eventTrigger",
+    event_trigger: EventTrigger,
 });
 record!(PatchEventsIdTriggersTriggerIdBody {
-    workspace_id: String = "workspaceId",
-    target_kind: String = "targetKind",
-    target_id: String = "targetId",
-    title: String = "title",
-    body: String = "body",
-    assignee: String = "assignee",
-    cron_schedule: String = "cronSchedule",
-    allow_all_commands: bool = "allowAllCommands",
-    emit_event_id: String = "emitEventId",
-    keep_omitted: bool = "keepOmitted",
+    workspace_id: String,
+    target_kind: String,
+    target_id: String,
+    title: String,
+    body: String,
+    assignee: String,
+    cron_schedule: String,
+    allow_all_commands: bool,
+    emit_event_id: String,
+    keep_omitted: bool,
 });
 record!(PatchEventsIdTriggersTriggerIdReply {
-    event_trigger: EventTrigger = "eventTrigger",
+    event_trigger: EventTrigger,
 });
 record!(GetEventsIdTasksReply {
-    tasks: Vec<Task> = "tasks",
-    made: Value = "made",
+    tasks: Vec<Task>,
+    made: Value,
 });
 record!(GetHooksReply {
-    hooks: Vec<Hook> = "hooks",
-    allow_user_hooks: bool = "allowUserHooks",
+    hooks: Vec<Hook>,
+    allow_user_hooks: bool,
 });
 record!(GetHooksRegistrationsReply {
-    registrations: Vec<HookRegistration> = "registrations",
+    registrations: Vec<HookRegistration>,
 });
 record!(GetHooksRegistrationsIdDeliveriesReply {
-    deliveries: Vec<HookDelivery> = "deliveries",
+    deliveries: Vec<HookDelivery>,
 });
 record!(GetWorkflowsReply {
-    workflows: Vec<Workflow> = "workflows",
+    workflows: Vec<Workflow>,
 });
 record!(PostWorkflowsBody {
-    name: String = "name",
-    description: String = "description",
-    start_event_id: String = "startEventId",
+    name: String,
+    description: String,
+    start_event_id: String,
 });
-record!(PostWorkflowsReply {
-    workflow: Workflow = "workflow",
-});
-record!(GetWorkflowsIdReply {
-    workflow: Workflow = "workflow",
-});
+record!(PostWorkflowsReply { workflow: Workflow });
+record!(GetWorkflowsIdReply { workflow: Workflow });
 record!(PatchWorkflowsIdBody {
-    name: String = "name",
-    description: String = "description",
-    start_event_id: String = "startEventId",
-    layout: Value = "layout",
+    name: String,
+    description: String,
+    start_event_id: String,
+    layout: Value,
 });
-record!(PatchWorkflowsIdReply {
-    workflow: Workflow = "workflow",
-});
+record!(PatchWorkflowsIdReply { workflow: Workflow });
 record!(GetWorkflowsIdStepsReply {
-    workflow_steps: Vec<WorkflowStep> = "workflowSteps",
-    updates_keep_omitted: bool = "updatesKeepOmitted",
+    workflow_steps: Vec<WorkflowStep>,
+    updates_keep_omitted: bool,
 });
 record!(PostWorkflowsIdStepsBody {
-    event_id: String = "eventId",
-    workspace_id: String = "workspaceId",
-    emit_event_id: String = "emitEventId",
-    title: String = "title",
-    body: String = "body",
-    assignee: String = "assignee",
-    allow_all_commands: bool = "allowAllCommands",
+    event_id: String,
+    workspace_id: String,
+    emit_event_id: String,
+    title: String,
+    body: String,
+    assignee: String,
+    allow_all_commands: bool,
 });
 record!(PostWorkflowsIdStepsReply {
-    workflow_step: WorkflowStep = "workflowStep",
+    workflow_step: WorkflowStep,
 });
 record!(PatchWorkflowsIdStepsStepIdBody {
-    workspace_id: String = "workspaceId",
-    emit_event_id: String = "emitEventId",
-    title: String = "title",
-    body: String = "body",
-    assignee: String = "assignee",
-    allow_all_commands: bool = "allowAllCommands",
+    workspace_id: String,
+    emit_event_id: String,
+    title: String,
+    body: String,
+    assignee: String,
+    allow_all_commands: bool,
 });
 record!(PatchWorkflowsIdStepsStepIdReply {
-    workflow_step: WorkflowStep = "workflowStep",
+    workflow_step: WorkflowStep,
 });
 record!(GetWorkflowsIdTextReply {
-    text: String = "text",
-    version: String = "version",
+    text: String,
+    version: String,
 });
 record!(PutWorkflowsIdTextBody {
-    text: String = "text",
-    version: String = "version",
+    text: String,
+    version: String,
 });
 record!(PutWorkflowsIdTextReply {
-    workflow: Workflow = "workflow",
-    step_count: i64 = "stepCount",
+    workflow: Workflow,
+    step_count: i64,
 });
 
 /// GET /api/v1/events — fetchEvents
@@ -441,52 +428,50 @@ pub fn put_workflows_id_text(
 }
 
 record!(WebhookEventTypesResponse {
-    event_types: Vec<WebhookEventType> = "eventTypes",
+    event_types: Vec<WebhookEventType>,
 });
 record!(WebhookEventType {
-    r#type: String = "type",
-    description: String = "description",
+    r#type: String,
+    description: String,
 });
 record!(ListWebhooksResponse {
-    webhooks: Vec<Webhook> = "webhooks",
+    webhooks: Vec<Webhook>,
 });
 record!(Webhook {
-    id: String = "id",
-    workspace_id: String = "workspaceId",
-    url: String = "url",
-    description: String = "description",
-    events: Vec<String> = "events",
-    enabled: bool = "enabled",
-    disabled_reason: String = "disabledReason",
-    failing_since: String = "failingSince",
-    last_delivery_at: String = "lastDeliveryAt",
-    last_status: String = "lastStatus",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    secret: String = "secret",
-    previous_secret_expires_at: String = "previousSecretExpiresAt",
+    id: String,
+    workspace_id: String,
+    url: String,
+    description: String,
+    events: Vec<String>,
+    enabled: bool,
+    disabled_reason: String,
+    failing_since: String,
+    last_delivery_at: String,
+    last_status: String,
+    created_at: String,
+    updated_at: String,
+    secret: String,
+    previous_secret_expires_at: String,
 });
-record!(WebhookResponse {
-    webhook: Webhook = "webhook",
-});
+record!(WebhookResponse { webhook: Webhook });
 record!(WebhookRequest {
-    url: String = "url",
-    description: String = "description",
-    events: Vec<String> = "events",
-    enabled: bool = "enabled",
+    url: String,
+    description: String,
+    events: Vec<String>,
+    enabled: bool,
 });
 record!(WebhookTest {
-    delivery: WebhookDelivery = "delivery",
+    delivery: WebhookDelivery,
 });
 record!(WebhookDelivery {
-    id: String = "id",
-    message_id: String = "messageId",
-    event_type: String = "eventType",
-    status: i64 = "status",
-    created_at: String = "createdAt",
+    id: String,
+    message_id: String,
+    event_type: String,
+    status: i64,
+    created_at: String,
 });
 record!(ListWebhookDeliveriesResponse {
-    deliveries: Vec<WebhookDelivery> = "deliveries",
+    deliveries: Vec<WebhookDelivery>,
 });
 
 /// GET /api/v1/webhooks/eventTypes — fetchWebhookEventTypes

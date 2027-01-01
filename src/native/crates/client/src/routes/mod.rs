@@ -7,15 +7,18 @@
 //! Optional fields distinguish omitted patches from explicit false or zero.
 //! Extra keys round-trip newer server fields. For open payloads use Request::json.
 macro_rules! record {
-    ($name:ident { $($key:ident: $ty:ty = $wire:literal),* $(,)? }) => {
-        #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
+    ($name:ident { $($key:ident: $ty:ty $(= $wire:literal)?),* $(,)? }) => {
+        #[doc = concat!("Wire fields for `", stringify!($name), "`. Missing fields stay absent on write.")]
+        #[derive(Default, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
         pub struct $name {
             $(
-                #[serde(rename = $wire, default, skip_serializing_if = "Option::is_none")]
+                #[serde($(rename = $wire,)? default, skip_serializing_if = "Option::is_none")]
                 pub $key: Option<$ty>,
             )*
+            /// Unknown fields retained when the record is sent back.
             #[serde(flatten)]
-            pub additional: serde_json::Map<String, Value>,
+            pub additional: serde_json::Map<String, serde_json::Value>,
         }
     };
 }

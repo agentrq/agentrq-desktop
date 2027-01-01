@@ -6,215 +6,208 @@
 
 use crate::api::Request;
 use http::Method;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 record!(MaintenanceNotice {
-    active: bool = "active",
-    message: String = "message",
-    ends_at: String = "endsAt",
+    active: bool,
+    message: String,
+    ends_at: String,
 });
 record!(ListMachinesResponse {
-    machines: Vec<MachineView> = "machines",
+    machines: Vec<MachineView>,
 });
 record!(MachineView {
-    id: String = "id",
-    name: String = "name",
-    hostname: String = "hostname",
-    os: String = "os",
-    arch: String = "arch",
-    version: String = "version",
-    enabled: bool = "enabled",
-    online: bool = "online",
-    last_seen_at: String = "lastSeenAt",
-    created_at: String = "createdAt",
-    available_version: String = "availableVersion",
-    credential_stale: bool = "credentialStale",
-    needs_confirmation: bool = "needsConfirmation",
-    token_not_kept: bool = "tokenNotKept",
-    connected_from: String = "connectedFrom",
-    connected_since: String = "connectedSince",
-    will_need_confirmation: bool = "willNeedConfirmation",
-    needs_update: bool = "needsUpdate",
-    sessions: i64 = "sessions",
-    max_sessions: i64 = "maxSessions",
-    session_limit: i64 = "sessionLimit",
-    session_ceiling: i64 = "sessionCeiling",
-    session_limit_from: String = "sessionLimitFrom",
-    metrics: MachineMetricsView = "metrics",
-    agents: Vec<AgentState> = "agents",
+    id: String,
+    name: String,
+    hostname: String,
+    os: String,
+    arch: String,
+    version: String,
+    enabled: bool,
+    online: bool,
+    last_seen_at: String,
+    created_at: String,
+    available_version: String,
+    credential_stale: bool,
+    needs_confirmation: bool,
+    token_not_kept: bool,
+    connected_from: String,
+    connected_since: String,
+    will_need_confirmation: bool,
+    needs_update: bool,
+    sessions: i64,
+    max_sessions: i64,
+    session_limit: i64,
+    session_ceiling: i64,
+    session_limit_from: String,
+    metrics: MachineMetricsView,
+    agents: Vec<AgentState>,
 });
 record!(MachineMetricsView {
-    mem_total: i64 = "memTotal",
-    mem_available: i64 = "memAvailable",
-    cpu_percent: f64 = "cpuPercent",
-    load_avg: Vec<f64> = "loadAvg",
-    uptime_sec: i64 = "uptimeSec",
-    disks: Vec<MachineDiskView> = "disks",
-    reported_at: String = "reportedAt",
+    mem_total: i64,
+    mem_available: i64,
+    cpu_percent: f64,
+    load_avg: Vec<f64>,
+    uptime_sec: i64,
+    disks: Vec<MachineDiskView>,
+    reported_at: String,
 });
 record!(MachineDiskView {
-    mount: String = "mount",
-    total: i64 = "total",
-    free: i64 = "free",
+    mount: String,
+    total: i64,
+    free: i64,
 });
 record!(AgentState {
-    state: String = "state",
-    paused_until: String = "pausedUntil",
-    machine_id: String = "machineId",
-    model: String = "model",
-    task_id: String = "taskId",
-    last_activity_at: String = "lastActivityAt",
-    no_answer_since: String = "noAnswerSince",
-    terminal: AgentTerminal = "terminal",
+    state: String,
+    paused_until: String,
+    machine_id: String,
+    model: String,
+    task_id: String,
+    last_activity_at: String,
+    no_answer_since: String,
+    terminal: AgentTerminal,
 });
 record!(AgentTerminal {
-    note: String = "note",
-    question: String = "question",
-    last_screen: String = "lastScreen",
-    last_screen_at: String = "lastScreenAt",
+    note: String,
+    question: String,
+    last_screen: String,
+    last_screen_at: String,
 });
 record!(GetMachineResponse {
-    machine: MachineView = "machine",
+    machine: MachineView,
 });
 record!(UpdateMachineResponse {
-    machine: MachineView = "machine",
+    machine: MachineView,
 });
 record!(MachineChanges {
-    name: String = "name",
-    enabled: bool = "enabled",
-    max_sessions: i64 = "maxSessions",
+    name: String,
+    enabled: bool,
+    max_sessions: i64,
 });
 record!(CreateEnrolmentCodeResponse {
-    code: String = "code",
-    expires_at: String = "expiresAt",
+    code: String,
+    expires_at: String,
 });
-record!(Operation {
-    status: String = "status",
-});
-record!(RestartMachine {
-    version: String = "version",
-});
+record!(Operation { status: String });
+record!(RestartMachine { version: String });
 record!(MachineConfirmation {
-    connected_from: String = "connectedFrom",
+    connected_from: String,
 });
 record!(ListSessionsResponse {
-    sessions: Vec<SessionView> = "sessions",
+    sessions: Vec<SessionView>,
 });
 record!(SessionView {
-    id: String = "id",
-    machine_id: String = "machineId",
-    machine_name: String = "machineName",
-    workspace_id: String = "workspaceId",
-    workspace_name: String = "workspaceName",
-    kind: String = "kind",
-    agent: String = "agent",
-    model: String = "model",
-    effort: String = "effort",
-    asking: bool = "asking",
-    status: String = "status",
-    exit_code: i64 = "exitCode",
-    restored: bool = "restored",
-    cols: i64 = "cols",
-    rows: i64 = "rows",
-    started_at: String = "startedAt",
-    ended_at: String = "endedAt",
-    created_at: String = "createdAt",
+    id: String,
+    machine_id: String,
+    machine_name: String,
+    workspace_id: String,
+    workspace_name: String,
+    kind: String,
+    agent: String,
+    model: String,
+    effort: String,
+    asking: bool,
+    status: String,
+    exit_code: i64,
+    restored: bool,
+    cols: i64,
+    rows: i64,
+    started_at: String,
+    ended_at: String,
+    created_at: String,
 });
 record!(AcpAgents {
-    agents: Vec<Value> = "agents",
+    agents: Vec<Value>,
 });
 record!(MachineCustomAgents {
-    agents: Vec<MachineCustomAgent> = "agents",
-    unavailable: String = "unavailable",
-    error: String = "error",
+    agents: Vec<MachineCustomAgent>,
+    unavailable: String,
+    error: String,
 });
 record!(MachineCustomAgent {
-    id: String = "id",
-    name: String = "name",
-    command: Vec<String> = "command",
+    id: String,
+    name: String,
+    command: Vec<String>,
 });
 record!(SaveMachineCustomAgentRequest {
-    name: String = "name",
-    command: Vec<String> = "command",
+    name: String,
+    command: Vec<String>,
 });
 record!(MachineAcpGateway {
-    program: String = "program",
-    default: String = "default",
-    unavailable: String = "unavailable",
-    error: String = "error",
+    program: String,
+    default: String,
+    unavailable: String,
+    error: String,
 });
-record!(SetMachineAcpGatewayRequest {
-    program: String = "program",
-});
+record!(SetMachineAcpGatewayRequest { program: String });
 record!(AgentSignIn {
-    agent: String = "agent",
-    ways: Vec<AgentSignInWay> = "ways",
+    agent: String,
+    ways: Vec<AgentSignInWay>,
 });
 record!(AgentSignInWay {
-    id: String = "id",
-    kind: String = "kind",
-    name: String = "name",
-    key_label: String = "keyLabel",
-    key_link: String = "keyLink",
-    saved: bool = "saved",
+    id: String,
+    kind: String,
+    name: String,
+    key_label: String,
+    key_link: String,
+    saved: bool,
 });
 record!(SaveAgentKeyRequest {
-    agent: String = "agent",
-    way: String = "way",
-    key: String = "key",
+    agent: String,
+    way: String,
+    key: String,
 });
 record!(AcpRegistryAgents {
-    agents: Vec<AcpRegistryAgent> = "agents",
+    agents: Vec<AcpRegistryAgent>,
 });
 record!(AcpRegistryAgent {
-    id: String = "id",
-    name: String = "name",
-    version: String = "version",
-    description: String = "description",
-    runtimes: Vec<String> = "runtimes",
+    id: String,
+    name: String,
+    version: String,
+    description: String,
+    runtimes: Vec<String>,
 });
 record!(WorkspaceSessionResponse {
-    session: SessionView = "session",
-    sessions: Vec<SessionView> = "sessions",
+    session: SessionView,
+    sessions: Vec<SessionView>,
 });
 record!(CreateSessionResponse {
-    session: SessionView = "session",
+    session: SessionView,
 });
 record!(LaunchAgent {
-    machine_id: String = "machineId",
-    kind: String = "kind",
-    model: String = "model",
-    effort: String = "effort",
-    autocompact: String = "autocompact",
-    agent: String = "agent",
-    mode: String = "mode",
-    allow_unverified: bool = "allowUnverified",
-    acp_version: String = "acpVersion",
-    cols: i64 = "cols",
-    rows: i64 = "rows",
+    machine_id: String,
+    kind: String,
+    model: String,
+    effort: String,
+    autocompact: String,
+    agent: String,
+    mode: String,
+    allow_unverified: bool,
+    acp_version: String,
+    cols: i64,
+    rows: i64,
 });
 record!(AcpModels {
-    models: Vec<Value> = "models",
+    models: Vec<Value>,
 });
 record!(StartAgentSignInRequest {
-    machine_id: String = "machineId",
-    agent: String = "agent",
-    way: String = "way",
-    allow_unverified: bool = "allowUnverified",
-    cols: i64 = "cols",
-    rows: i64 = "rows",
+    machine_id: String,
+    agent: String,
+    way: String,
+    allow_unverified: bool,
+    cols: i64,
+    rows: i64,
 });
 record!(GetSessionResponse {
-    session: SessionView = "session",
+    session: SessionView,
 });
 record!(TerminalSize {
-    rows: i64 = "rows",
-    cols: i64 = "cols",
+    rows: i64,
+    cols: i64,
 });
 record!(TerminalTicketResponse {
-    ticket: String = "ticket",
-    expires_in: i64 = "expiresIn",
+    ticket: String,
+    expires_in: i64,
 });
 
 /// GET /api/v1/maintenance — fetchMaintenance

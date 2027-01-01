@@ -9,6 +9,29 @@ use crate::{
 };
 use serde_json::json;
 
+#[test]
+fn wire_records_preserve_omissions_explicit_values_and_extra_keys() {
+    let raw = json!({"self":false, "upstreamAddr":"node", "extra":{"ok":true}});
+    let instance: AdminClusterInstance = serde_json::from_value(raw.clone()).unwrap();
+    assert_eq!(instance.this, Some(false));
+    assert_eq!(instance.upstream_addr.as_deref(), Some("node"));
+    assert_eq!(instance.additional["extra"]["ok"], true);
+    assert_eq!(serde_json::to_value(instance).unwrap(), raw);
+
+    let hook = Hook {
+        size_bytes: Some(0),
+        inputs: Some(vec![HookInputsItem {
+            r#type: Some("text".into()),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    assert_eq!(
+        serde_json::to_value(hook).unwrap(),
+        json!({"sizeBytes":0, "inputs":[{"type":"text"}]})
+    );
+}
+
 #[tokio::test]
 async fn server_failures_and_encoded_routes() {
     let server = TestServer::start(|r| match r.target.as_str() {

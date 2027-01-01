@@ -7,247 +7,232 @@
 use super::Hook;
 use crate::api::Request;
 use http::Method;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 record!(AdminAuthConfig {
-    oidc: AdminOIDCButton = "oidc",
-    closed: bool = "closed",
+    oidc: AdminOIDCButton,
+    closed: bool,
 });
 record!(AdminOIDCButton {
-    name: String = "name",
-    icon: String = "icon",
+    name: String,
+    icon: String,
 });
 record!(LoginResult {
-    token: String = "token",
-    status: String = "status",
+    token: String,
+    status: String,
 });
-record!(AdminSignIn {
-    root_token: String = "rootToken",
-});
+record!(AdminSignIn { root_token: String });
 record!(AdminSession {
-    id: String = "id",
-    role: String = "role",
-    addons: Vec<String> = "addons",
+    id: String,
+    role: String,
+    addons: Vec<String>,
 });
 record!(ListAppAdminsResponse {
-    admins: Vec<AppAdmin> = "admins",
+    admins: Vec<AppAdmin>,
 });
 record!(AppAdmin {
-    id: String = "id",
-    email: String = "email",
-    last_signed_in_at: String = "lastSignedInAt",
-    created_at: String = "createdAt",
-    deleted_at: String = "deletedAt",
+    id: String,
+    email: String,
+    last_signed_in_at: String,
+    created_at: String,
+    deleted_at: String,
 });
-record!(CreateAppAdminRequest {
-    email: String = "email",
-});
+record!(CreateAppAdminRequest { email: String });
 record!(AdminOIDC {
-    enabled: bool = "enabled",
-    name: String = "name",
-    issuer: String = "issuer",
-    client_id: String = "clientId",
-    has_client_secret: bool = "hasClientSecret",
-    scopes: String = "scopes",
-    icon: String = "icon",
-    callback_urls: Vec<String> = "callbackUrls",
+    enabled: bool,
+    name: String,
+    issuer: String,
+    client_id: String,
+    has_client_secret: bool,
+    scopes: String,
+    icon: String,
+    callback_urls: Vec<String>,
 });
 record!(UpdateAdminOIDCRequest {
-    enabled: bool = "enabled",
-    name: String = "name",
-    issuer: String = "issuer",
-    client_id: String = "clientId",
-    client_secret: String = "clientSecret",
-    scopes: String = "scopes",
-    icon: String = "icon",
+    enabled: bool,
+    name: String,
+    issuer: String,
+    client_id: String,
+    client_secret: String,
+    scopes: String,
+    icon: String,
 });
 record!(MaintenanceStatus {
-    phase: String = "phase",
-    message: String = "message",
-    ends_at: String = "endsAt",
-    started_at: String = "startedAt",
-    on_at: String = "onAt",
-    quiet: bool = "quiet",
-    unguarded: Vec<String> = "unguarded",
-    waiting_for: String = "waitingFor",
-    problem: String = "problem",
-    servers: Vec<MaintenanceServer> = "servers",
-    open_tables: Vec<String> = "openTables",
+    phase: String,
+    message: String,
+    ends_at: String,
+    started_at: String,
+    on_at: String,
+    quiet: bool,
+    unguarded: Vec<String>,
+    waiting_for: String,
+    problem: String,
+    servers: Vec<MaintenanceServer>,
+    open_tables: Vec<String>,
 });
 record!(MaintenanceServer {
-    name: String = "name",
-    drained: bool = "drained",
+    name: String,
+    drained: bool,
 });
 record!(MaintenanceChange {
-    message: String = "message",
-    ends_at: String = "endsAt",
+    message: String,
+    ends_at: String,
 });
 record!(ListHooksResponse {
-    hooks: Vec<Hook> = "hooks",
+    hooks: Vec<Hook>,
 });
-record!(SetHookEnabledRequest {
-    enabled: bool = "enabled",
-});
+record!(SetHookEnabledRequest { enabled: bool });
 record!(ListAppConfigurationsResponse {
-    configurations: Vec<AppConfiguration> = "configurations",
+    configurations: Vec<AppConfiguration>,
 });
 record!(AppConfiguration {
-    key: String = "key",
-    value: Value = "value",
-    revision: String = "revision",
-    secrets_renewed: Vec<String> = "secretsRenewed",
-    unused_accounts: i64 = "unusedAccounts",
-    published_encryption_key: bool = "publishedEncryptionKey",
-    env: Value = "env",
-    app_url: String = "appUrl",
-    sign_in_urls: Vec<String> = "signInUrls",
-    default_base_url: String = "defaultBaseUrl",
-    waits_for_restart: Vec<String> = "waitsForRestart",
-    addon: AppConfigurationAddOn = "addon",
+    key: String,
+    value: Value,
+    revision: String,
+    secrets_renewed: Vec<String>,
+    unused_accounts: i64,
+    published_encryption_key: bool,
+    env: Value,
+    app_url: String,
+    sign_in_urls: Vec<String>,
+    default_base_url: String,
+    waits_for_restart: Vec<String>,
+    addon: AppConfigurationAddOn,
 });
 record!(AppConfigurationAddOn {
-    name: String = "name",
-    license: String = "license",
-    license_url: String = "licenseUrl",
-    license_email: String = "licenseEmail",
-    license_subject: String = "licenseSubject",
-    license_field: String = "licenseField",
-    server_licensed: bool = "serverLicensed",
-    enabled_env: String = "enabledEnv",
-    off_reason: String = "offReason",
+    name: String,
+    license: String,
+    license_url: String,
+    license_email: String,
+    license_subject: String,
+    license_field: String,
+    server_licensed: bool,
+    enabled_env: String,
+    off_reason: String,
 });
 record!(EditConfiguration {
-    configuration: AppConfiguration = "configuration",
-    revision: i64 = "revision",
+    configuration: AppConfiguration,
+    revision: i64,
 });
 record!(UpdateAppConfigurationRequest {
-    value: Value = "value",
-    revision: String = "revision",
-    reason: String = "reason",
+    value: Value,
+    revision: String,
+    reason: String,
 });
 record!(ListAppConfigurationHistoriesResponse {
-    current_version: i64 = "currentVersion",
-    histories: Vec<AppConfigurationHistory> = "histories",
+    current_version: i64,
+    histories: Vec<AppConfigurationHistory>,
 });
 record!(AppConfigurationHistory {
-    version: i64 = "version",
-    overridden_at: String = "overriddenAt",
-    overridden_by: String = "overriddenBy",
-    override_reason: String = "overrideReason",
+    version: i64,
+    overridden_at: String,
+    overridden_by: String,
+    override_reason: String,
 });
-record!(RollbackAppConfigurationRequest {
-    reason: String = "reason",
-});
+record!(RollbackAppConfigurationRequest { reason: String });
 record!(AdminMailStatus {
-    set_up: bool = "setUp",
-    failing_since: String = "failingSince",
-    last_failed_at: String = "lastFailedAt",
-    reason: String = "reason",
-    test_address: String = "testAddress",
+    set_up: bool,
+    failing_since: String,
+    last_failed_at: String,
+    reason: String,
+    test_address: String,
 });
-record!(SendTestEmailResponse {
-    sent_to: String = "sentTo",
-});
-record!(SendTestEmailRequest { to: String = "to" });
+record!(SendTestEmailResponse { sent_to: String });
+record!(SendTestEmailRequest { to: String });
 record!(AdminMailings {
-    set_up: bool = "setUp",
-    test_address: String = "testAddress",
-    recipients: i64 = "recipients",
-    news_recipients: i64 = "newsRecipients",
-    per_minute: i64 = "perMinute",
-    mailings: Vec<AdminMailing> = "mailings",
+    set_up: bool,
+    test_address: String,
+    recipients: i64,
+    news_recipients: i64,
+    per_minute: i64,
+    mailings: Vec<AdminMailing>,
 });
 record!(AdminMailing {
-    id: String = "id",
-    kind: String = "kind",
-    subject: String = "subject",
-    started_at: String = "startedAt",
-    stopped_at: String = "stoppedAt",
-    recipients: i64 = "recipients",
-    sent: i64 = "sent",
-    open: i64 = "open",
-    sending: i64 = "sending",
-    failed: i64 = "failed",
-    unsure: i64 = "unsure",
+    id: String,
+    kind: String,
+    subject: String,
+    started_at: String,
+    stopped_at: String,
+    recipients: i64,
+    sent: i64,
+    open: i64,
+    sending: i64,
+    failed: i64,
+    unsure: i64,
 });
 record!(AdminMailingPreview {
-    subject: String = "subject",
-    text: String = "text",
-    html: String = "html",
+    subject: String,
+    text: String,
+    html: String,
 });
 record!(AdminMailingText {
-    kind: String = "kind",
-    subject: String = "subject",
-    body: String = "body",
+    kind: String,
+    subject: String,
+    body: String,
 });
 record!(AdminMailingTested {
-    id: String = "id",
-    sent_to: String = "sentTo",
-    recipients: i64 = "recipients",
+    id: String,
+    sent_to: String,
+    recipients: i64,
 });
-record!(AdminMailingTestRequest { to: String = "to" });
-record!(AdminMailingRate {
-    per_minute: i64 = "perMinute",
-});
+record!(AdminMailingTestRequest { to: String });
+record!(AdminMailingRate { per_minute: i64 });
 record!(AdminCluster {
     this: AdminClusterSelf = "self",
-    now: String = "now",
-    instances: Vec<AdminClusterInstance> = "instances",
-    settings: AdminClusterSettings = "settings",
+    now: String,
+    instances: Vec<AdminClusterInstance>,
+    settings: AdminClusterSettings,
 });
 record!(AdminClusterSelf {
-    instance_id: String = "instanceId",
-    upstream_addr: String = "upstreamAddr",
-    internal_addr: String = "internalAddr",
-    started_at: String = "startedAt",
-    node: AdminClusterNode = "node",
+    instance_id: String,
+    upstream_addr: String,
+    internal_addr: String,
+    started_at: String,
+    node: AdminClusterNode,
 });
 record!(AdminClusterNode {
-    number: i64 = "number",
-    holder: String = "holder",
-    pinned: bool = "pinned",
+    number: i64,
+    holder: String,
+    pinned: bool,
 });
 record!(AdminClusterInstance {
-    id: String = "id",
-    upstream_addr: String = "upstreamAddr",
-    started_at: String = "startedAt",
-    last_seen: String = "lastSeen",
-    draining: bool = "draining",
+    id: String,
+    upstream_addr: String,
+    started_at: String,
+    last_seen: String,
+    draining: bool,
     this: bool = "self",
 });
 record!(AdminClusterSettings {
-    secret_set: bool = "secretSet",
-    secret_previous_set: bool = "secretPreviousSet",
-    trusted_proxies: Vec<String> = "trustedProxies",
-    stores: Vec<AdminClusterStore> = "stores",
+    secret_set: bool,
+    secret_previous_set: bool,
+    trusted_proxies: Vec<String>,
+    stores: Vec<AdminClusterStore>,
 });
 record!(AdminClusterStore {
-    name: String = "name",
-    storage: String = "storage",
+    name: String,
+    storage: String,
 });
 record!(LicenseStatus {
-    edition: String = "edition",
-    setup_required: bool = "setupRequired",
-    status: String = "status",
-    reason: String = "reason",
-    locked: bool = "locked",
-    locks_at: String = "locksAt",
-    key: LicenseKey = "key",
-    accounts: i64 = "accounts",
+    edition: String,
+    setup_required: bool,
+    status: String,
+    reason: String,
+    locked: bool,
+    locks_at: String,
+    key: LicenseKey,
+    accounts: i64,
 });
 record!(LicenseKey {
-    r#type: String = "type",
-    server_name: String = "serverName",
-    subject: String = "subject",
-    addons: Vec<String> = "addons",
-    max_users: i64 = "maxUsers",
-    max_running_agents_per_user: i64 = "maxRunningAgentsPerUser",
-    expires_at: String = "expiresAt",
+    r#type: String,
+    server_name: String,
+    subject: String,
+    addons: Vec<String>,
+    max_users: i64,
+    max_running_agents_per_user: i64,
+    expires_at: String,
 });
-record!(UploadLoginIconResponse {
-    url: String = "url",
-});
+record!(UploadLoginIconResponse { url: String });
 
 /// GET /auth/admin/config
 pub fn get_auth_admin_config() -> Request<AdminAuthConfig> {

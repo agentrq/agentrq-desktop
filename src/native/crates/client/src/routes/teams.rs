@@ -10,427 +10,400 @@ use super::{
 };
 use crate::api::Request;
 use http::Method;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 record!(TeamOwner {
-    user_id: String = "userId",
-    name: String = "name",
-    picture: String = "picture",
+    user_id: String,
+    name: String,
+    picture: String,
 });
 record!(TeammateMemory {
-    user_id: String = "userId",
-    name: String = "name",
-    picture: String = "picture",
-    workspace_id: String = "workspaceId",
-    updated_at: String = "updatedAt",
-    included: bool = "included",
+    user_id: String,
+    name: String,
+    picture: String,
+    workspace_id: String,
+    updated_at: String,
+    included: bool,
 });
 record!(TeamWorkspace {
-    id: String = "id",
-    name: String = "name",
-    shared_name: String = "sharedName",
-    owner: TeamOwner = "owner",
-    fork_of_id: String = "forkOfId",
-    team_workspace_id: String = "teamWorkspaceId",
-    tasks: bool = "tasks",
+    id: String,
+    name: String,
+    shared_name: String,
+    owner: TeamOwner,
+    fork_of_id: String,
+    team_workspace_id: String,
+    tasks: bool,
 });
 record!(TeamTask {
-    id: String = "id",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    workspace_id: String = "workspaceId",
-    created_by: String = "createdBy",
-    assignee: String = "assignee",
-    status: TaskStatus = "status",
-    title: String = "title",
-    body: String = "body",
-    response: String = "response",
-    reply_text: String = "replyText",
-    attachments: Vec<Attachment> = "attachments",
-    metadata: Value = "metadata",
-    messages: Vec<Message> = "messages",
-    tool_calls: Vec<ToolCall> = "toolCalls",
-    tool_call_count: i64 = "toolCallCount",
-    cron_schedule: String = "cronSchedule",
-    missed_at: String = "missedAt",
-    parent_id: String = "parentId",
-    sort_order: f64 = "sortOrder",
-    allow_all_commands: bool = "allowAllCommands",
-    clear_context: bool = "clearContext",
-    event_id: String = "eventId",
-    workflow_id: String = "workflowId",
-    completion_trigger_type: i64 = "completionTriggerType",
-    created_by_workspace_id: String = "createdByWorkspaceId",
-    created_by_user_id: String = "createdByUserId",
-    agent: String = "agent",
-    timing: TaskListTiming = "timing",
-    agent_note: String = "agentNote",
-    waiting_on: i64 = "waitingOn",
-    chosen_agent: String = "chosenAgent",
-    chosen_model: String = "chosenModel",
-    chosen_effort: String = "chosenEffort",
-    chosen_mode: String = "chosenMode",
-    owner: TeamOwner = "owner",
-    shared_name: String = "sharedName",
+    id: String,
+    created_at: String,
+    updated_at: String,
+    workspace_id: String,
+    created_by: String,
+    assignee: String,
+    status: TaskStatus,
+    title: String,
+    body: String,
+    response: String,
+    reply_text: String,
+    attachments: Vec<Attachment>,
+    metadata: Value,
+    messages: Vec<Message>,
+    tool_calls: Vec<ToolCall>,
+    tool_call_count: i64,
+    cron_schedule: String,
+    missed_at: String,
+    parent_id: String,
+    sort_order: f64,
+    allow_all_commands: bool,
+    clear_context: bool,
+    event_id: String,
+    workflow_id: String,
+    completion_trigger_type: i64,
+    created_by_workspace_id: String,
+    created_by_user_id: String,
+    agent: String,
+    timing: TaskListTiming,
+    agent_note: String,
+    waiting_on: i64,
+    chosen_agent: String,
+    chosen_model: String,
+    chosen_effort: String,
+    chosen_mode: String,
+    owner: TeamOwner,
+    shared_name: String,
 });
 record!(TeamTaskDetailPlan {
-    id: String = "id",
-    content: String = "content",
-    version: i64 = "version",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
+    id: String,
+    content: String,
+    version: i64,
+    created_at: String,
+    updated_at: String,
 });
 record!(TeamTaskDetail {
-    task: Task = "task",
-    state_transitions: Vec<TaskStateTransition> = "stateTransitions",
-    timing: TaskTiming = "timing",
-    workspace: TeamWorkspace = "workspace",
-    owner: TeamOwner = "owner",
-    plan: TeamTaskDetailPlan = "plan",
+    task: Task,
+    state_transitions: Vec<TaskStateTransition>,
+    timing: TaskTiming,
+    workspace: TeamWorkspace,
+    owner: TeamOwner,
+    plan: TeamTaskDetailPlan,
 });
 record!(TeamActivity {
-    id: String = "id",
-    action: String = "action",
-    actor: TeamOwner = "actor",
-    target_user: TeamOwner = "targetUser",
-    target_email: String = "targetEmail",
-    target_workspace_id: String = "targetWorkspaceId",
-    details: Value = "details",
-    created_at: String = "createdAt",
+    id: String,
+    action: String,
+    actor: TeamOwner,
+    target_user: TeamOwner,
+    target_email: String,
+    target_workspace_id: String,
+    details: Value,
+    created_at: String,
 });
 record!(TeamConflictResponseError {
-    message: String = "message",
-    code: i64 = "code",
+    message: String,
+    code: i64,
 });
 record!(TeamConflictResponse {
-    error: TeamConflictResponseError = "error",
-    conflict: bool = "conflict",
-    version: i64 = "version",
+    error: TeamConflictResponseError,
+    conflict: bool,
+    version: i64,
 });
 record!(TeamWorkspaceSkill {
-    id: String = "id",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    name: String = "name",
-    description: String = "description",
-    source_type: String = "sourceType",
-    source_repo: String = "sourceRepo",
-    source_ref: String = "sourceRef",
-    source_commit: String = "sourceCommit",
-    source_path: String = "sourcePath",
-    locally_modified: bool = "locallyModified",
-    file_count: i64 = "fileCount",
-    total_bytes: i64 = "totalBytes",
-    enabled: bool = "enabled",
-    workspace_ids: Vec<String> = "workspaceIds",
-    workspace_enabled: bool = "workspaceEnabled",
-    files: Vec<SkillFile> = "files",
-    team_id: String = "teamId",
-    team_workspace_id: String = "teamWorkspaceId",
-    team_workspace_name: String = "teamWorkspaceName",
-    on: bool = "on",
-    clash: bool = "clash",
+    id: String,
+    created_at: String,
+    updated_at: String,
+    name: String,
+    description: String,
+    source_type: String,
+    source_repo: String,
+    source_ref: String,
+    source_commit: String,
+    source_path: String,
+    locally_modified: bool,
+    file_count: i64,
+    total_bytes: i64,
+    enabled: bool,
+    workspace_ids: Vec<String>,
+    workspace_enabled: bool,
+    files: Vec<SkillFile>,
+    team_id: String,
+    team_workspace_id: String,
+    team_workspace_name: String,
+    on: bool,
+    clash: bool,
 });
 record!(TeamWorkspaceRef {
-    id: String = "id",
-    name: String = "name",
-    team_id: String = "teamId",
-    team_name: String = "teamName",
+    id: String,
+    name: String,
+    team_id: String,
+    team_name: String,
 });
 record!(TeamWorkspaceSkillResponse {
-    skill: TeamWorkspaceSkill = "skill",
+    skill: TeamWorkspaceSkill,
 });
 record!(TeamWorkspaceSkillFileResponse {
-    skill: TeamWorkspaceSkill = "skill",
-    file: SkillFile = "file",
+    skill: TeamWorkspaceSkill,
+    file: SkillFile,
 });
 record!(Team {
-    id: String = "id",
-    name: String = "name",
-    version: i64 = "version",
-    member_count: i64 = "memberCount",
-    created_at: String = "createdAt",
+    id: String,
+    name: String,
+    version: i64,
+    member_count: i64,
+    created_at: String,
 });
 record!(TeamNameRequest {
-    name: String = "name",
-    version: i64 = "version",
+    name: String,
+    version: i64,
 });
-record!(TeamVersionRequest {
-    version: i64 = "version",
-});
+record!(TeamVersionRequest { version: i64 });
 record!(ShareWorkspaceRequest {
-    version: i64 = "version",
-    tasks: bool = "tasks",
-    memory: bool = "memory",
-    auto_opt_in_skills: bool = "autoOptInSkills",
-    team_mission: bool = "teamMission",
-    team_self_learning_note: bool = "teamSelfLearningNote",
+    version: i64,
+    tasks: bool,
+    memory: bool,
+    auto_opt_in_skills: bool,
+    team_mission: bool,
+    team_self_learning_note: bool,
 });
 record!(SetTeamWorkspaceRequest {
-    version: i64 = "version",
-    mission: String = "mission",
-    self_learning_loop_note: String = "selfLearningLoopNote",
-    from_workspace_id: String = "fromWorkspaceId",
+    version: i64,
+    mission: String,
+    self_learning_loop_note: String,
+    from_workspace_id: String,
 });
 record!(TeamWorkspaceDetail {
-    id: String = "id",
-    team_id: String = "teamId",
-    name: String = "name",
-    mission: String = "mission",
-    self_learning_loop_note: String = "selfLearningLoopNote",
-    updated_at: String = "updatedAt",
-    version: i64 = "version",
+    id: String,
+    team_id: String,
+    name: String,
+    mission: String,
+    self_learning_loop_note: String,
+    updated_at: String,
+    version: i64,
 });
 record!(TeamMember {
-    user_id: String = "userId",
-    name: String = "name",
-    email: String = "email",
-    picture: String = "picture",
-    joined_at: String = "joinedAt",
-    you: bool = "you",
+    user_id: String,
+    name: String,
+    email: String,
+    picture: String,
+    joined_at: String,
+    you: bool,
 });
 record!(TeamInvitationImported {
-    id: String = "id",
-    name: String = "name",
-    email: String = "email",
-    work: String = "work",
+    id: String,
+    name: String,
+    email: String,
+    work: String,
 });
 record!(TeamInvitation {
-    id: String = "id",
-    team_id: String = "teamId",
-    team_name: String = "teamName",
-    email: String = "email",
-    invited_by: String = "invitedBy",
-    invited_by_name: String = "invitedByName",
-    created_at: String = "createdAt",
-    expires_at: String = "expiresAt",
-    imported: TeamInvitationImported = "imported",
+    id: String,
+    team_id: String,
+    team_name: String,
+    email: String,
+    invited_by: String,
+    invited_by_name: String,
+    created_at: String,
+    expires_at: String,
+    imported: TeamInvitationImported,
 });
 record!(TeamImportedMember {
-    id: String = "id",
-    name: String = "name",
-    email: String = "email",
-    work: String = "work",
+    id: String,
+    name: String,
+    email: String,
+    work: String,
 });
 record!(CreateTeamInvitationRequest {
-    email: String = "email",
-    version: i64 = "version",
+    email: String,
+    version: i64,
 });
 record!(CreateTeamInvitationResponse {
-    invitation: TeamInvitation = "invitation",
-    email_sent: bool = "emailSent",
-    link: String = "link",
-    version: i64 = "version",
+    invitation: TeamInvitation,
+    email_sent: bool,
+    link: String,
+    version: i64,
 });
-record!(TeamInvitationTokenRequest {
-    token: String = "token",
-});
+record!(TeamInvitationTokenRequest { token: String });
 record!(TeamInvitationPreviewImported {
-    id: String = "id",
-    name: String = "name",
-    email: String = "email",
-    work: String = "work",
+    id: String,
+    name: String,
+    email: String,
+    work: String,
 });
 record!(TeamInvitationPreview {
-    team_id: String = "teamId",
-    team_name: String = "teamName",
-    invited_by_name: String = "invitedByName",
-    email: String = "email",
-    email_matches: bool = "emailMatches",
-    expires_at: String = "expiresAt",
-    imported: TeamInvitationPreviewImported = "imported",
+    team_id: String,
+    team_name: String,
+    invited_by_name: String,
+    email: String,
+    email_matches: bool,
+    expires_at: String,
+    imported: TeamInvitationPreviewImported,
 });
 record!(PanoDocShare {
-    team_id: String = "teamId",
-    team_name: String = "teamName",
-    doc_id: String = "docId",
-    created_at: String = "createdAt",
-    version: i64 = "version",
+    team_id: String,
+    team_name: String,
+    doc_id: String,
+    created_at: String,
+    version: i64,
 });
 record!(TeamPanoDoc {
-    id: String = "id",
-    title: String = "title",
-    excerpt: String = "excerpt",
-    markdown: String = "markdown",
-    created_by_workspace_id: String = "createdByWorkspaceId",
-    updated_by_workspace_id: String = "updatedByWorkspaceId",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    ttl_days: i64 = "ttlDays",
-    expires_at: String = "expiresAt",
-    color: String = "color",
-    checklist_done: i64 = "checklistDone",
-    checklist_total: i64 = "checklistTotal",
-    version: i64 = "version",
-    files: Vec<PanoFile> = "files",
-    attachments: Vec<PanoFile> = "attachments",
-    comments: Vec<PanoComment> = "comments",
-    tasks: Vec<PanoDocTask> = "tasks",
-    owner_id: String = "ownerId",
-    owner_name: String = "ownerName",
-    owner_picture: String = "ownerPicture",
+    id: String,
+    title: String,
+    excerpt: String,
+    markdown: String,
+    created_by_workspace_id: String,
+    updated_by_workspace_id: String,
+    created_at: String,
+    updated_at: String,
+    ttl_days: i64,
+    expires_at: String,
+    color: String,
+    checklist_done: i64,
+    checklist_total: i64,
+    version: i64,
+    files: Vec<PanoFile>,
+    attachments: Vec<PanoFile>,
+    comments: Vec<PanoComment>,
+    tasks: Vec<PanoDocTask>,
+    owner_id: String,
+    owner_name: String,
+    owner_picture: String,
 });
 record!(WorkspaceShare {
-    team_id: String = "teamId",
-    team_name: String = "teamName",
-    workspace_id: String = "workspaceId",
-    tasks: bool = "tasks",
-    memory: bool = "memory",
-    auto_opt_in_skills: bool = "autoOptInSkills",
-    team_mission: bool = "teamMission",
-    team_self_learning_note: bool = "teamSelfLearningNote",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    version: i64 = "version",
+    team_id: String,
+    team_name: String,
+    workspace_id: String,
+    tasks: bool,
+    memory: bool,
+    auto_opt_in_skills: bool,
+    team_mission: bool,
+    team_self_learning_note: bool,
+    created_at: String,
+    updated_at: String,
+    version: i64,
 });
 
 record!(GetTeamsReply {
-    teams: Vec<Team> = "teams",
+    teams: Vec<Team>,
 });
 record!(GetTeamsTeamIdMembersReply {
-    members: Vec<TeamMember> = "members",
-    version: i64 = "version",
+    members: Vec<TeamMember>,
+    version: i64,
 });
-record!(DeleteTeamsTeamIdMembersUserIdReply {
-    version: i64 = "version",
-});
+record!(DeleteTeamsTeamIdMembersUserIdReply { version: i64 });
 record!(GetTeamsTeamIdInvitationsReply {
-    invitations: Vec<TeamInvitation> = "invitations",
-    imported: Vec<TeamImportedMember> = "imported",
-    version: i64 = "version",
+    invitations: Vec<TeamInvitation>,
+    imported: Vec<TeamImportedMember>,
+    version: i64,
 });
-record!(DeleteTeamsTeamIdInvitationsInvitationIdReply {
-    version: i64 = "version",
-});
+record!(DeleteTeamsTeamIdInvitationsInvitationIdReply { version: i64 });
 record!(GetTeamsTeamIdActivitiesReply {
-    activities: Vec<TeamActivity> = "activities",
-    version: i64 = "version",
+    activities: Vec<TeamActivity>,
+    version: i64,
 });
 record!(GetInvitationsReply {
-    invitations: Vec<TeamInvitation> = "invitations",
+    invitations: Vec<TeamInvitation>,
 });
 record!(GetWorkspacesIdSharesReply {
-    shares: Vec<WorkspaceShare> = "shares",
+    shares: Vec<WorkspaceShare>,
 });
-record!(DeleteWorkspacesIdSharesTeamIdReply {
-    version: i64 = "version",
-});
+record!(DeleteWorkspacesIdSharesTeamIdReply { version: i64 });
 record!(GetPanoIdSharesReply {
-    shares: Vec<PanoDocShare> = "shares",
+    shares: Vec<PanoDocShare>,
 });
-record!(DeletePanoIdSharesTeamIdReply {
-    version: i64 = "version",
-});
+record!(DeletePanoIdSharesTeamIdReply { version: i64 });
 record!(GetWorkspacesIdTeammateMemoriesReply {
-    teammates: Vec<TeammateMemory> = "teammates",
+    teammates: Vec<TeammateMemory>,
 });
-record!(PutWorkspacesIdTeammateMemoriesUserIdBody {
-    included: bool = "included",
-});
+record!(PutWorkspacesIdTeammateMemoriesUserIdBody { included: bool });
 record!(PutWorkspacesIdTeammateMemoriesUserIdReply {
-    teammate: TeammateMemory = "teammate",
+    teammate: TeammateMemory,
 });
 record!(GetWorkspacesIdTeammateMemoriesTeammateWorkspaceIdMemoriesReply {
-    memories: Vec<Memory> = "memories",
+    memories: Vec<Memory>,
 });
-record!(
-    GetWorkspacesIdTeammateMemoriesTeammateWorkspaceIdMemoriesNameReply {
-        memory: Memory = "memory",
-    }
-);
+record!(GetWorkspacesIdTeammateMemoriesTeammateWorkspaceIdMemoriesNameReply { memory: Memory });
 record!(GetTeamsTeamIdWorkspacesReply {
-    workspaces: Vec<TeamWorkspace> = "workspaces",
+    workspaces: Vec<TeamWorkspace>,
 });
 record!(GetTeamsTeamIdTasksReply {
-    tasks: Vec<TeamTask> = "tasks",
+    tasks: Vec<TeamTask>,
 });
 record!(PostTeamsTeamIdTasksTaskIdCloneBody {
-    workspace_id: String = "workspaceId",
-    assignee: String = "assignee",
+    workspace_id: String,
+    assignee: String,
 });
-record!(PostTeamsTeamIdTasksTaskIdCloneReply {
-    task: Task = "task",
-});
+record!(PostTeamsTeamIdTasksTaskIdCloneReply { task: Task });
 record!(GetTeamsTeamIdPanoReply {
-    docs: Vec<TeamPanoDoc> = "docs",
+    docs: Vec<TeamPanoDoc>,
 });
-record!(GetTeamsTeamIdPanoDocIdReply {
-    doc: TeamPanoDoc = "doc",
-});
+record!(GetTeamsTeamIdPanoDocIdReply { doc: TeamPanoDoc });
 record!(GetWorkspacesIdTeamSkillsReply {
-    skills: Vec<TeamWorkspaceSkill> = "skills",
-    team_workspaces: Vec<TeamWorkspaceRef> = "teamWorkspaces",
+    skills: Vec<TeamWorkspaceSkill>,
+    team_workspaces: Vec<TeamWorkspaceRef>,
 });
-record!(PutWorkspacesIdTeamSkillsSkillIdBody { on: bool = "on" });
+record!(PutWorkspacesIdTeamSkillsSkillIdBody { on: bool });
 record!(PostWorkspacesIdSkillsNameGiveBody {
-    team_workspace_id: String = "teamWorkspaceId",
+    team_workspace_id: String,
 });
 record!(PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncBody {
-    version: i64 = "version",
-    provider: String = "provider",
-    repo: String = "repo",
-    branch: String = "branch",
+    version: i64,
+    provider: String,
+    repo: String,
+    branch: String,
 });
 record!(
     PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReplyRepositoriesItem {
-        provider: String = "provider",
-        repo: String = "repo",
+        provider: String,
+        repo: String,
     }
 );
 record!(PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReply {
-    enabled: bool = "enabled",
-    provider: String = "provider",
-    repo: String = "repo",
-    branch: String = "branch",
-    last_synced_at: String = "lastSyncedAt",
-    last_commit: String = "lastCommit",
-    last_url: String = "lastUrl",
-    last_error: String = "lastError",
-    repositories: Vec<PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReplyRepositoriesItem> = "repositories",
-    version: i64 = "version",
+    enabled: bool,
+    provider: String,
+    repo: String,
+    branch: String,
+    last_synced_at: String,
+    last_commit: String,
+    last_url: String,
+    last_error: String,
+    repositories: Vec<PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReplyRepositoriesItem>,
+    version: i64,
 });
-record!(DeleteTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReply {
-    version: i64 = "version",
-});
+record!(DeleteTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReply { version: i64 });
 record!(GetTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsReply {
-    skills: Vec<TeamWorkspaceSkill> = "skills",
+    skills: Vec<TeamWorkspaceSkill>,
 });
-record!(PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsBody {
-    content: String = "content",
-});
+record!(PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsBody { content: String });
 record!(PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportBody {
-    url: String = "url",
-    overwrite: bool = "overwrite",
-    skills: Vec<String> = "skills",
+    url: String,
+    overwrite: bool,
+    skills: Vec<String>,
 });
 record!(
     PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReplySkippedItem {
-        name: String = "name",
-        path: String = "path",
-        reason: String = "reason",
+        name: String,
+        path: String,
+        reason: String,
     }
 );
 record!(
     PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReplyCandidatesItem {
-        name: String = "name",
-        path: String = "path",
-        size_bytes: i64 = "sizeBytes",
-        reason: String = "reason",
+        name: String,
+        path: String,
+        size_bytes: i64,
+        reason: String,
     }
 );
 record!(PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReply {
-    imported: Vec<TeamWorkspaceSkill> = "imported",
-    skipped: Vec<PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReplySkippedItem> = "skipped",
-    candidates: Vec<PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReplyCandidatesItem> = "candidates",
-    source_repo: String = "sourceRepo",
-    source_ref: String = "sourceRef",
-    source_commit: String = "sourceCommit",
+    imported: Vec<TeamWorkspaceSkill>,
+    skipped: Vec<PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReplySkippedItem>,
+    candidates: Vec<PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReplyCandidatesItem>,
+    source_repo: String,
+    source_ref: String,
+    source_commit: String,
 });
 record!(
     PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsSkillIdFilesPathBody {
-        content: String = "content",
-        version: i64 = "version",
+        content: String,
+        version: i64,
     }
 );
 

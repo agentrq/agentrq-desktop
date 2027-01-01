@@ -7,109 +7,95 @@
 use super::Operation;
 use crate::api::Request;
 use http::Method;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 record!(OrganizationResponse {
-    organization: Organization = "organization",
-    account_id: String = "accountId",
+    organization: Organization,
+    account_id: String,
 });
 record!(Organization {
-    id: String = "id",
-    name: String = "name",
-    unnamed: bool = "unnamed",
-    plan: String = "plan",
-    license_type: String = "licenseType",
-    invite_people: bool = "invitePeople",
-    people: i64 = "people",
-    invited: i64 = "invited",
-    seats: i64 = "seats",
-    seats_unknown: bool = "seatsUnknown",
-    ordered: i64 = "ordered",
-    plans_url: String = "plansUrl",
-    members: Vec<Member> = "members",
-    deletable: bool = "deletable",
+    id: String,
+    name: String,
+    unnamed: bool,
+    plan: String,
+    license_type: String,
+    invite_people: bool,
+    people: i64,
+    invited: i64,
+    seats: i64,
+    seats_unknown: bool,
+    ordered: i64,
+    plans_url: String,
+    members: Vec<Member>,
+    deletable: bool,
 });
 record!(Member {
-    user_id: String = "userId",
-    name: String = "name",
-    email: String = "email",
-    picture: String = "picture",
-    role: String = "role",
-    founder: bool = "founder",
-    joined_at: String = "joinedAt",
+    user_id: String,
+    name: String,
+    email: String,
+    picture: String,
+    role: String,
+    founder: bool,
+    joined_at: String,
 });
-record!(CreateRequest {
-    name: String = "name",
-});
-record!(RenameRequest {
-    name: String = "name",
-});
-record!(DeleteRequest {
-    name: String = "name",
-});
+record!(CreateRequest { name: String });
+record!(RenameRequest { name: String });
+record!(DeleteRequest { name: String });
 record!(WorkplacesResponse {
-    accounts: Vec<Workplace> = "accounts",
-    can_create: bool = "canCreate",
-    unsubscribed: Unsubscribed = "unsubscribed",
+    accounts: Vec<Workplace>,
+    can_create: bool,
+    unsubscribed: Unsubscribed,
 });
 record!(Workplace {
-    account_id: String = "accountId",
-    name: String = "name",
-    role: String = "role",
-    founder: bool = "founder",
+    account_id: String,
+    name: String,
+    role: String,
+    founder: bool,
 });
 record!(Unsubscribed {
-    account_id: String = "accountId",
-    name: String = "name",
-    url: String = "url",
+    account_id: String,
+    name: String,
+    url: String,
 });
-record!(RoleRequest {
-    role: String = "role",
-});
+record!(RoleRequest { role: String });
 record!(InvitationsResponse {
-    invite_people: bool = "invitePeople",
-    people: i64 = "people",
-    seats: i64 = "seats",
-    invitations: Vec<Invitation> = "invitations",
+    invite_people: bool,
+    people: i64,
+    seats: i64,
+    invitations: Vec<Invitation>,
 });
 record!(Invitation {
-    id: String = "id",
-    email: String = "email",
-    role: String = "role",
-    invited_by: String = "invitedBy",
-    created_at: String = "createdAt",
-    expires_at: String = "expiresAt",
+    id: String,
+    email: String,
+    role: String,
+    invited_by: String,
+    created_at: String,
+    expires_at: String,
 });
 record!(InvitationResponse {
-    invitation: Invitation = "invitation",
-    link: String = "link",
+    invitation: Invitation,
+    link: String,
 });
 record!(InviteRequest {
-    email: String = "email",
-    role: String = "role",
+    email: String,
+    role: String,
 });
 record!(InvitedListResponse {
-    invitations: Vec<Invited> = "invitations",
+    invitations: Vec<Invited>,
 });
 record!(Invited {
-    id: String = "id",
-    organization_name: String = "organizationName",
-    invited_by_name: String = "invitedByName",
-    role: String = "role",
-    email: String = "email",
-    expires_at: String = "expiresAt",
+    id: String,
+    organization_name: String,
+    invited_by_name: String,
+    role: String,
+    email: String,
+    expires_at: String,
 });
 record!(InvitedResponse {
-    invitation: Invited = "invitation",
-    email_matches: bool = "emailMatches",
+    invitation: Invited,
+    email_matches: bool,
 });
-record!(TokenRequest {
-    token: String = "token",
-});
-record!(AcceptedResponse {
-    account_id: String = "accountId",
-});
+record!(TokenRequest { token: String });
+record!(AcceptedResponse { account_id: String });
 
 /// GET /api/v1/organization — fetchOrganization
 pub fn get_organization() -> Request<OrganizationResponse> {

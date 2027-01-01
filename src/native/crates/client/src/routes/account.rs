@@ -7,491 +7,468 @@
 use super::Automation;
 use crate::api::Request;
 use http::Method;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 record!(ErrorResponseError {
-    message: String = "message",
-    code: i64 = "code",
-    reason: String = "reason",
-    reasons: Vec<String> = "reasons",
-    retry_at: String = "retryAt",
+    message: String,
+    code: i64,
+    reason: String,
+    reasons: Vec<String>,
+    retry_at: String,
 });
 record!(ErrorResponse {
-    error: ErrorResponseError = "error",
+    error: ErrorResponseError,
 });
-record!(SimpleError {
-    error: String = "error",
-});
+record!(SimpleError { error: String });
 record!(AuthenticatedUserNoAccount {
-    pages: Vec<String> = "pages",
+    pages: Vec<String>,
 });
 record!(AuthenticatedUserAttachmentLimits {
-    file_bytes: i64 = "fileBytes",
-    request_bytes: i64 = "requestBytes",
+    file_bytes: i64,
+    request_bytes: i64,
 });
 record!(AuthenticatedUserRegion {
-    id: String = "id",
-    name: String = "name",
-    app_url: String = "appUrl",
+    id: String,
+    name: String,
+    app_url: String,
 });
 record!(AuthenticatedUser {
-    id: String = "id",
-    email: String = "email",
-    name: String = "name",
-    picture: String = "picture",
-    no_account: AuthenticatedUserNoAccount = "noAccount",
-    cache_key: String = "cacheKey",
-    addons: Vec<String> = "addons",
-    linked_addons: Vec<String> = "linkedAddons",
-    attachment_limits: AuthenticatedUserAttachmentLimits = "attachmentLimits",
-    app_origins: Vec<String> = "appOrigins",
-    exports_off: Vec<String> = "exportsOff",
-    region: AuthenticatedUserRegion = "region",
+    id: String,
+    email: String,
+    name: String,
+    picture: String,
+    no_account: AuthenticatedUserNoAccount,
+    cache_key: String,
+    addons: Vec<String>,
+    linked_addons: Vec<String>,
+    attachment_limits: AuthenticatedUserAttachmentLimits,
+    app_origins: Vec<String>,
+    exports_off: Vec<String>,
+    region: AuthenticatedUserRegion,
 });
 
 record!(NotificationSettings {
-    task_created: bool = "taskCreated",
-    task_status_updated: bool = "taskStatusUpdated",
-    task_received_message: bool = "taskReceivedMessage",
-    workspace_archived: bool = "workspaceArchived",
-    workspace_unarchived: bool = "workspaceUnarchived",
-    agent_needs_input: bool = "agentNeedsInput",
-    channels: Vec<String> = "channels",
-    channel_switches: Value = "channelSwitches",
+    task_created: bool,
+    task_status_updated: bool,
+    task_received_message: bool,
+    workspace_archived: bool,
+    workspace_unarchived: bool,
+    agent_needs_input: bool,
+    channels: Vec<String>,
+    channel_switches: Value,
 });
 
 record!(AccountExportFile {
-    id: String = "id",
-    name: String = "name",
-    r#type: String = "type",
-    size: i64 = "size",
-    url: String = "url",
-    linked: bool = "linked",
+    id: String,
+    name: String,
+    r#type: String,
+    size: i64,
+    url: String,
+    linked: bool,
 });
 record!(AccountExportProfile {
-    id: String = "id",
-    email: String = "email",
-    name: String = "name",
+    id: String,
+    email: String,
+    name: String,
 });
 record!(AccountExportPresetsItem {
-    workspace_id: String = "workspaceId",
-    name: String = "name",
-    body: String = "body",
-    created_at: String = "createdAt",
+    workspace_id: String,
+    name: String,
+    body: String,
+    created_at: String,
 });
 record!(AccountExportWorkspacesItemNotifications {
-    task_created: bool = "taskCreated",
-    task_status_updated: bool = "taskStatusUpdated",
-    task_received_message: bool = "taskReceivedMessage",
-    workspace_archived: bool = "workspaceArchived",
-    workspace_unarchived: bool = "workspaceUnarchived",
-    agent_needs_input: bool = "agentNeedsInput",
-    email: bool = "email",
+    task_created: bool,
+    task_status_updated: bool,
+    task_received_message: bool,
+    workspace_archived: bool,
+    workspace_unarchived: bool,
+    agent_needs_input: bool,
+    email: bool,
 });
 record!(AccountExportWorkspacesItem {
-    id: String = "id",
-    name: String = "name",
-    description: String = "description",
-    icon: String = "icon",
-    working_directory: String = "workingDirectory",
-    self_learning_loop_note: String = "selfLearningLoopNote",
-    fork_of_id: String = "forkOfId",
-    created_at: String = "createdAt",
-    archived_at: String = "archivedAt",
-    notifications: AccountExportWorkspacesItemNotifications = "notifications",
-    clear_context_default: bool = "clearContextDefault",
-    input_send_delay_seconds: i64 = "inputSendDelaySeconds",
-    allow_all_commands: bool = "allowAllCommands",
-    allowed_tools: bool = "allowedTools",
+    id: String,
+    name: String,
+    description: String,
+    icon: String,
+    working_directory: String,
+    self_learning_loop_note: String,
+    fork_of_id: String,
+    created_at: String,
+    archived_at: String,
+    notifications: AccountExportWorkspacesItemNotifications,
+    clear_context_default: bool,
+    input_send_delay_seconds: i64,
+    allow_all_commands: bool,
+    allowed_tools: bool,
 });
 record!(AccountExportMemoriesItem {
-    workspace_id: String = "workspaceId",
-    name: String = "name",
-    content: String = "content",
-    updated_at: String = "updatedAt",
+    workspace_id: String,
+    name: String,
+    content: String,
+    updated_at: String,
 });
 record!(AccountExportPanoDocsItem {
-    id: String = "id",
-    title: String = "title",
-    markdown: String = "markdown",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    files: Vec<AccountExportFile> = "files",
+    id: String,
+    title: String,
+    markdown: String,
+    created_at: String,
+    updated_at: String,
+    files: Vec<AccountExportFile>,
 });
 record!(AccountExportEventsItem {
-    id: String = "id",
-    name: String = "name",
-    payload_guidelines: String = "payloadGuidelines",
+    id: String,
+    name: String,
+    payload_guidelines: String,
 });
 record!(AccountExportTriggersItem {
-    id: String = "id",
-    event_id: String = "eventId",
-    emit_event_id: String = "emitEventId",
-    workspace_id: String = "workspaceId",
-    title: String = "title",
-    body: String = "body",
-    assignee: String = "assignee",
-    created_by: String = "createdBy",
-    allow_all_commands: bool = "allowAllCommands",
-    paused: bool = "paused",
-    target_kind: String = "targetKind",
-    target_id: String = "targetId",
+    id: String,
+    event_id: String,
+    emit_event_id: String,
+    workspace_id: String,
+    title: String,
+    body: String,
+    assignee: String,
+    created_by: String,
+    allow_all_commands: bool,
+    paused: bool,
+    target_kind: String,
+    target_id: String,
 });
 record!(AccountExportWorkflowsItem {
-    id: String = "id",
-    name: String = "name",
-    description: String = "description",
-    start_event_id: String = "startEventId",
-    layout: Value = "layout",
+    id: String,
+    name: String,
+    description: String,
+    start_event_id: String,
+    layout: Value,
 });
 record!(AccountExportWorkflowStepsItem {
-    id: String = "id",
-    workflow_id: String = "workflowId",
-    event_id: String = "eventId",
-    emit_event_id: String = "emitEventId",
-    workspace_id: String = "workspaceId",
-    title: String = "title",
-    body: String = "body",
-    assignee: String = "assignee",
-    created_by: String = "createdBy",
-    allow_all_commands: bool = "allowAllCommands",
-    paused: bool = "paused",
+    id: String,
+    workflow_id: String,
+    event_id: String,
+    emit_event_id: String,
+    workspace_id: String,
+    title: String,
+    body: String,
+    assignee: String,
+    created_by: String,
+    allow_all_commands: bool,
+    paused: bool,
 });
 record!(AccountExportSkillsItem {
-    id: String = "id",
-    name: String = "name",
-    disabled: bool = "disabled",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
+    id: String,
+    name: String,
+    disabled: bool,
+    created_at: String,
+    updated_at: String,
 });
 record!(AccountExportSkillFilesItem {
-    skill_id: String = "skillId",
-    path: String = "path",
-    content: String = "content",
+    skill_id: String,
+    path: String,
+    content: String,
 });
 record!(AccountExportSkillWorkspacesItem {
-    skill_id: String = "skillId",
-    workspace_id: String = "workspaceId",
+    skill_id: String,
+    workspace_id: String,
 });
 record!(AccountExportTaskBlockersItem {
-    task_id: String = "taskId",
-    blocker_id: String = "blockerId",
+    task_id: String,
+    blocker_id: String,
 });
 record!(AccountExportPanoDocTasksItem {
-    doc_id: String = "docId",
-    task_id: String = "taskId",
-    unticked: bool = "unticked",
+    doc_id: String,
+    task_id: String,
+    unticked: bool,
 });
 record!(AccountExportTasksItemMessagesItem {
-    sender: String = "sender",
-    person_name: String = "personName",
-    text: String = "text",
-    created_at: String = "createdAt",
-    attachments: Vec<AccountExportFile> = "attachments",
+    sender: String,
+    person_name: String,
+    text: String,
+    created_at: String,
+    attachments: Vec<AccountExportFile>,
 });
 record!(AccountExportTasksItem {
-    id: String = "id",
-    workspace_id: String = "workspaceId",
-    parent_id: String = "parentId",
-    title: String = "title",
-    body: String = "body",
-    status: String = "status",
-    created_by: String = "createdBy",
-    created_by_name: String = "createdByName",
-    assignee: String = "assignee",
-    cron_schedule: String = "cronSchedule",
-    missed_at: String = "missedAt",
-    created_at: String = "createdAt",
-    updated_at: String = "updatedAt",
-    completion_trigger_type: i64 = "completionTriggerType",
-    event_id: String = "eventId",
-    workflow_id: String = "workflowId",
-    workflow_depth: i64 = "workflowDepth",
-    from_event_id: String = "fromEventId",
-    attachments: Vec<AccountExportFile> = "attachments",
-    messages: Vec<AccountExportTasksItemMessagesItem> = "messages",
+    id: String,
+    workspace_id: String,
+    parent_id: String,
+    title: String,
+    body: String,
+    status: String,
+    created_by: String,
+    created_by_name: String,
+    assignee: String,
+    cron_schedule: String,
+    missed_at: String,
+    created_at: String,
+    updated_at: String,
+    completion_trigger_type: i64,
+    event_id: String,
+    workflow_id: String,
+    workflow_depth: i64,
+    from_event_id: String,
+    attachments: Vec<AccountExportFile>,
+    messages: Vec<AccountExportTasksItemMessagesItem>,
 });
 record!(AccountExport {
-    version: i64 = "version",
-    exported_at: String = "exportedAt",
-    profile: AccountExportProfile = "profile",
-    settings: AccountSettings = "settings",
-    presets: Vec<AccountExportPresetsItem> = "presets",
-    workspaces: Vec<AccountExportWorkspacesItem> = "workspaces",
-    memories: Vec<AccountExportMemoriesItem> = "memories",
-    pano_docs: Vec<AccountExportPanoDocsItem> = "panoDocs",
-    events: Vec<AccountExportEventsItem> = "events",
-    triggers: Vec<AccountExportTriggersItem> = "triggers",
-    workflows: Vec<AccountExportWorkflowsItem> = "workflows",
-    workflow_steps: Vec<AccountExportWorkflowStepsItem> = "workflowSteps",
-    skills: Vec<AccountExportSkillsItem> = "skills",
-    skill_files: Vec<AccountExportSkillFilesItem> = "skillFiles",
-    skill_workspaces: Vec<AccountExportSkillWorkspacesItem> = "skillWorkspaces",
-    task_blockers: Vec<AccountExportTaskBlockersItem> = "taskBlockers",
-    pano_doc_tasks: Vec<AccountExportPanoDocTasksItem> = "panoDocTasks",
-    tasks: Vec<AccountExportTasksItem> = "tasks",
-    sections: Value = "sections",
+    version: i64,
+    exported_at: String,
+    profile: AccountExportProfile,
+    settings: AccountSettings,
+    presets: Vec<AccountExportPresetsItem>,
+    workspaces: Vec<AccountExportWorkspacesItem>,
+    memories: Vec<AccountExportMemoriesItem>,
+    pano_docs: Vec<AccountExportPanoDocsItem>,
+    events: Vec<AccountExportEventsItem>,
+    triggers: Vec<AccountExportTriggersItem>,
+    workflows: Vec<AccountExportWorkflowsItem>,
+    workflow_steps: Vec<AccountExportWorkflowStepsItem>,
+    skills: Vec<AccountExportSkillsItem>,
+    skill_files: Vec<AccountExportSkillFilesItem>,
+    skill_workspaces: Vec<AccountExportSkillWorkspacesItem>,
+    task_blockers: Vec<AccountExportTaskBlockersItem>,
+    pano_doc_tasks: Vec<AccountExportPanoDocTasksItem>,
+    tasks: Vec<AccountExportTasksItem>,
+    sections: Value,
 });
-record!(AccountImportTextResponse {
-    text: String = "text",
-});
+record!(AccountImportTextResponse { text: String });
 record!(AccountImportResponseImportCountsAddOnsItem {
-    label: String = "label",
-    count: i64 = "count",
+    label: String,
+    count: i64,
 });
 record!(AccountImportResponseImportCountsShownItem {
-    label: String = "label",
-    items: Vec<String> = "items",
+    label: String,
+    items: Vec<String>,
 });
 record!(AccountImportResponseImportCountsAgentTextsItem {
-    kind: String = "kind",
-    title: String = "title",
-    text: String = "text",
+    kind: String,
+    title: String,
+    text: String,
 });
 record!(AccountImportResponseImportCountsFiles {
-    fetch: i64 = "fetch",
-    r#from: Vec<String> = "from",
-    left: Vec<String> = "left",
+    fetch: i64,
+    r#from: Vec<String>,
+    left: Vec<String>,
 });
 record!(AccountImportResponseImportCounts {
-    workspaces: i64 = "workspaces",
-    tasks: i64 = "tasks",
-    messages: i64 = "messages",
-    memories: i64 = "memories",
-    presets: i64 = "presets",
-    pano_docs: i64 = "panoDocs",
-    settings: i64 = "settings",
-    events: i64 = "events",
-    triggers: i64 = "triggers",
-    workflows: i64 = "workflows",
-    skills: i64 = "skills",
-    active_triggers: Vec<String> = "activeTriggers",
-    active_steps: Vec<String> = "activeSteps",
-    add_ons: Vec<AccountImportResponseImportCountsAddOnsItem> = "addOns",
-    schedules: Vec<String> = "schedules",
-    active_trigger_texts: Vec<String> = "activeTriggerTexts",
-    active_step_texts: Vec<String> = "activeStepTexts",
-    schedule_texts: Vec<String> = "scheduleTexts",
-    schedule_times: Vec<String> = "scheduleTimes",
-    completed_tasks: Vec<String> = "completedTasks",
-    completed_task_texts: Vec<String> = "completedTaskTexts",
-    completed_workspaces: Vec<String> = "completedWorkspaces",
-    shown: Vec<AccountImportResponseImportCountsShownItem> = "shown",
-    agent_texts: Vec<AccountImportResponseImportCountsAgentTextsItem> = "agentTexts",
-    held_back: String = "heldBack",
-    files: AccountImportResponseImportCountsFiles = "files",
-    unchanged: i64 = "unchanged",
-    skipped: Vec<String> = "skipped",
+    workspaces: i64,
+    tasks: i64,
+    messages: i64,
+    memories: i64,
+    presets: i64,
+    pano_docs: i64,
+    settings: i64,
+    events: i64,
+    triggers: i64,
+    workflows: i64,
+    skills: i64,
+    active_triggers: Vec<String>,
+    active_steps: Vec<String>,
+    add_ons: Vec<AccountImportResponseImportCountsAddOnsItem>,
+    schedules: Vec<String>,
+    active_trigger_texts: Vec<String>,
+    active_step_texts: Vec<String>,
+    schedule_texts: Vec<String>,
+    schedule_times: Vec<String>,
+    completed_tasks: Vec<String>,
+    completed_task_texts: Vec<String>,
+    completed_workspaces: Vec<String>,
+    shown: Vec<AccountImportResponseImportCountsShownItem>,
+    agent_texts: Vec<AccountImportResponseImportCountsAgentTextsItem>,
+    held_back: String,
+    files: AccountImportResponseImportCountsFiles,
+    unchanged: i64,
+    skipped: Vec<String>,
 });
 record!(AccountImportResponseImportFilesMissingItem {
-    host: String = "host",
-    why: String = "why",
-    files: i64 = "files",
-    names: Vec<String> = "names",
+    host: String,
+    why: String,
+    files: i64,
+    names: Vec<String>,
 });
 record!(AccountImportResponseImportFiles {
-    waiting: i64 = "waiting",
-    r#in: i64 = "in",
-    missing: Vec<AccountImportResponseImportFilesMissingItem> = "missing",
+    waiting: i64,
+    r#in: i64,
+    missing: Vec<AccountImportResponseImportFilesMissingItem>,
 });
 record!(AccountImportResponseImportAddOnNotesItem {
-    text: String = "text",
-    link: String = "link",
-    link_text: String = "linkText",
+    text: String,
+    link: String,
+    link_text: String,
 });
 record!(AccountImportResponseImport {
-    id: String = "id",
-    status: String = "status",
-    created_at: String = "createdAt",
-    finished_at: String = "finishedAt",
-    counts: AccountImportResponseImportCounts = "counts",
-    files: AccountImportResponseImportFiles = "files",
-    reasons: Vec<String> = "reasons",
-    notes: Vec<String> = "notes",
-    add_on_notes: Vec<AccountImportResponseImportAddOnNotesItem> = "addOnNotes",
-    approval: String = "approval",
+    id: String,
+    status: String,
+    created_at: String,
+    finished_at: String,
+    counts: AccountImportResponseImportCounts,
+    files: AccountImportResponseImportFiles,
+    reasons: Vec<String>,
+    notes: Vec<String>,
+    add_on_notes: Vec<AccountImportResponseImportAddOnNotesItem>,
+    approval: String,
 });
 record!(AccountImportResponse {
-    max_bytes: i64 = "maxBytes",
-    import: AccountImportResponseImport = "import",
+    max_bytes: i64,
+    import: AccountImportResponseImport,
 });
 record!(AccountSettingsDisplay {
-    time_format: String = "timeFormat",
+    time_format: String,
 });
 record!(AccountSettings {
-    display: AccountSettingsDisplay = "display",
+    display: AccountSettingsDisplay,
 });
 record!(Preset {
-    id: String = "id",
-    created_at: String = "createdAt",
-    workspace_id: String = "workspaceId",
-    name: String = "name",
-    body: String = "body",
+    id: String,
+    created_at: String,
+    workspace_id: String,
+    name: String,
+    body: String,
 });
 
 record!(PausedTaskPerson {
-    id: String = "id",
-    name: String = "name",
-    email: String = "email",
+    id: String,
+    name: String,
+    email: String,
 });
 record!(PausedTask {
-    id: String = "id",
-    workspace_id: String = "workspaceId",
-    title: String = "title",
-    cron_schedule: String = "cronSchedule",
-    created_at: String = "createdAt",
-    paused_at: String = "pausedAt",
-    made_by: PausedTaskPerson = "madeBy",
-    changed_by: PausedTaskPerson = "changedBy",
+    id: String,
+    workspace_id: String,
+    title: String,
+    cron_schedule: String,
+    created_at: String,
+    paused_at: String,
+    made_by: PausedTaskPerson,
+    changed_by: PausedTaskPerson,
 });
 
 record!(GetAuthConfigReplyOauth2ProvidersItem {
-    id: String = "id",
-    name: String = "name",
-    icon_url: String = "iconUrl",
+    id: String,
+    name: String,
+    icon_url: String,
 });
 record!(GetAuthConfigReplyRegionsItem {
-    id: String = "id",
-    name: String = "name",
-    app_url: String = "appUrl",
+    id: String,
+    name: String,
+    app_url: String,
 });
 record!(GetAuthConfigReply {
-    root_login_enabled: bool = "rootLoginEnabled",
-    root_login_closed: bool = "rootLoginClosed",
-    github_login_enabled: bool = "githubLoginEnabled",
-    google_login_enabled: bool = "googleLoginEnabled",
-    oauth2_providers: Vec<GetAuthConfigReplyOauth2ProvidersItem> = "oauth2Providers",
-    add_on_sign_in: bool = "addOnSignIn",
-    add_on_sign_in_off: bool = "addOnSignInOff",
-    provider_sign_in_unavailable: bool = "providerSignInUnavailable",
-    base_path: String = "basePath",
-    regions: Vec<GetAuthConfigReplyRegionsItem> = "regions",
-    region: String = "region",
-    terms_url: String = "termsUrl",
-    privacy_url: String = "privacyUrl",
-    sign_ups_off: bool = "signUpsOff",
-    sign_up_url: String = "signUpUrl",
+    root_login_enabled: bool,
+    root_login_closed: bool,
+    github_login_enabled: bool,
+    google_login_enabled: bool,
+    oauth2_providers: Vec<GetAuthConfigReplyOauth2ProvidersItem>,
+    add_on_sign_in: bool,
+    add_on_sign_in_off: bool,
+    provider_sign_in_unavailable: bool,
+    base_path: String,
+    regions: Vec<GetAuthConfigReplyRegionsItem>,
+    region: String,
+    terms_url: String,
+    privacy_url: String,
+    sign_ups_off: bool,
+    sign_up_url: String,
 });
-record!(PostAuthRootLoginBody {
-    root_token: String = "rootToken",
-});
-record!(PostAuthRootLoginReply {
-    status: String = "status",
-});
+record!(PostAuthRootLoginBody { root_token: String });
+record!(PostAuthRootLoginReply { status: String });
 record!(PostAuthRefreshReply {
-    status: String = "status",
-    account_id: String = "accountId",
+    status: String,
+    account_id: String,
 });
-record!(PostAuthRefreshAccountBody {
-    account_id: String = "accountId",
-});
+record!(PostAuthRefreshAccountBody { account_id: String });
 record!(PostAuthRefreshAccountReply {
-    status: String = "status",
-    account_id: String = "accountId",
+    status: String,
+    account_id: String,
 });
 
 record!(GetAccountSettingsReply {
-    settings: AccountSettings = "settings",
+    settings: AccountSettings,
 });
 record!(PutAccountSettingsBodyDisplay {
-    time_format: String = "timeFormat",
+    time_format: String,
 });
 record!(PutAccountSettingsBody {
-    display: PutAccountSettingsBodyDisplay = "display",
+    display: PutAccountSettingsBodyDisplay,
 });
 record!(PutAccountSettingsReply {
-    settings: AccountSettings = "settings",
+    settings: AccountSettings,
 });
 record!(DeleteAccountBody {
-    confirmation: String = "confirmation",
+    confirmation: String,
 });
 record!(GetAccountPausedTasksReply {
-    tasks: Vec<PausedTask> = "tasks",
-    total: i64 = "total",
+    tasks: Vec<PausedTask>,
+    total: i64,
 });
 record!(PostAccountPausedTasksStartBody {
-    task_ids: Vec<String> = "taskIds",
-    all: bool = "all",
+    task_ids: Vec<String>,
+    all: bool,
 });
 record!(PostAccountPausedTasksStartReply {
-    started: Vec<String> = "started",
+    started: Vec<String>,
 });
 record!(GetAccountPausedWorkReplyHooksItem {
-    id: String = "id",
-    name: String = "name",
-    enabled: bool = "enabled",
+    id: String,
+    name: String,
+    enabled: bool,
 });
 record!(GetAccountPausedWorkReplySlackChannelsItem {
-    workspace_id: String = "workspaceId",
-    name: String = "name",
+    workspace_id: String,
+    name: String,
 });
 record!(GetAccountPausedWorkReply {
-    paused: Vec<Automation> = "paused",
-    total: i64 = "total",
-    agent_made: Vec<Automation> = "agentMade",
-    hooks: Vec<GetAccountPausedWorkReplyHooksItem> = "hooks",
-    slack_channels: Vec<GetAccountPausedWorkReplySlackChannelsItem> = "slackChannels",
-    left_user_ids: Vec<String> = "leftUserIds",
+    paused: Vec<Automation>,
+    total: i64,
+    agent_made: Vec<Automation>,
+    hooks: Vec<GetAccountPausedWorkReplyHooksItem>,
+    slack_channels: Vec<GetAccountPausedWorkReplySlackChannelsItem>,
+    left_user_ids: Vec<String>,
 });
 record!(PostAccountPausedWorkStartBody {
-    trigger_ids: Vec<String> = "triggerIds",
-    step_ids: Vec<String> = "stepIds",
-    all: bool = "all",
+    trigger_ids: Vec<String>,
+    step_ids: Vec<String>,
+    all: bool,
 });
 record!(PostAccountPausedWorkStartReply {
-    started: Vec<String> = "started",
+    started: Vec<String>,
 });
 record!(GetAccountPresetsReply {
-    presets: Vec<Preset> = "presets",
+    presets: Vec<Preset>,
 });
 record!(PostAccountPresetsBody {
-    name: String = "name",
-    body: String = "body",
+    name: String,
+    body: String,
 });
-record!(PostAccountPresetsReply {
-    preset: Preset = "preset",
-});
+record!(PostAccountPresetsReply { preset: Preset });
 record!(PutAccountPresetsNameBody {
-    name: String = "name",
-    body: String = "body",
+    name: String,
+    body: String,
 });
-record!(PutAccountPresetsNameReply {
-    preset: Preset = "preset",
-});
+record!(PutAccountPresetsNameReply { preset: Preset });
 
-record!(GetPushVapidPublicKeyReply {
-    public_key: String = "publicKey",
-});
-record!(GetPushSubscriptionReply {
-    subscribed: bool = "subscribed",
-});
+record!(GetPushVapidPublicKeyReply { public_key: String });
+record!(GetPushSubscriptionReply { subscribed: bool });
 record!(DeletePushSubscriptionBody {
-    workspace_id: String = "workspaceId",
+    workspace_id: String,
 });
 record!(PostPushSubscribeBodyKeys {
-    p256dh: String = "p256dh",
-    auth: String = "auth",
+    p256dh: String,
+    auth: String,
 });
 record!(PostPushSubscribeBody {
-    endpoint: String = "endpoint",
-    keys: PostPushSubscribeBodyKeys = "keys",
-    workspace_id: String = "workspaceId",
-    types: Vec<String> = "types",
+    endpoint: String,
+    keys: PostPushSubscribeBodyKeys,
+    workspace_id: String,
+    types: Vec<String>,
 });
-record!(PostPushSubscribeReply {
-    status: String = "status",
-});
-record!(DeletePushSubscribeBody {
-    endpoint: String = "endpoint",
-});
+record!(PostPushSubscribeReply { status: String });
+record!(DeletePushSubscribeBody { endpoint: String });
 record!(PostTelemetryBody {
-    action: String = "action",
-    workspace_id: String = "workspaceId",
+    action: String,
+    workspace_id: String,
 });
 record!(PostBrowserTicketReply {
-    ticket: String = "ticket",
-    expires_in: i64 = "expiresIn",
+    ticket: String,
+    expires_in: i64,
 });
 
 /// GET /api/v1/auth/config — fetchAuthConfig, fetchSignInConfig
@@ -632,84 +609,84 @@ pub fn post_browser_ticket() -> Request<PostBrowserTicketReply> {
 }
 
 record!(ImportResult {
-    import: AccountImport = "import",
-    text: String = "text",
+    import: AccountImport,
+    text: String,
 });
 record!(AccountImport {
-    id: String = "id",
-    status: String = "status",
-    created_at: String = "createdAt",
-    finished_at: String = "finishedAt",
-    counts: AccountImportCounts = "counts",
-    files: AccountImportFiles = "files",
-    reasons: Vec<String> = "reasons",
-    notes: Vec<String> = "notes",
-    add_on_notes: Vec<DataNote> = "addOnNotes",
-    approval: String = "approval",
+    id: String,
+    status: String,
+    created_at: String,
+    finished_at: String,
+    counts: AccountImportCounts,
+    files: AccountImportFiles,
+    reasons: Vec<String>,
+    notes: Vec<String>,
+    add_on_notes: Vec<DataNote>,
+    approval: String,
 });
 record!(AccountImportCounts {
-    workspaces: i64 = "workspaces",
-    tasks: i64 = "tasks",
-    messages: i64 = "messages",
-    memories: i64 = "memories",
-    presets: i64 = "presets",
-    pano_docs: i64 = "panoDocs",
-    settings: i64 = "settings",
-    events: i64 = "events",
-    triggers: i64 = "triggers",
-    workflows: i64 = "workflows",
-    skills: i64 = "skills",
-    active_triggers: Vec<String> = "activeTriggers",
-    active_steps: Vec<String> = "activeSteps",
-    add_ons: Vec<AccountImportAddOnCount> = "addOns",
-    schedules: Vec<String> = "schedules",
-    active_trigger_texts: Vec<String> = "activeTriggerTexts",
-    active_step_texts: Vec<String> = "activeStepTexts",
-    schedule_texts: Vec<String> = "scheduleTexts",
-    schedule_times: Vec<String> = "scheduleTimes",
-    completed_tasks: Vec<String> = "completedTasks",
-    completed_task_texts: Vec<String> = "completedTaskTexts",
-    completed_workspaces: Vec<String> = "completedWorkspaces",
-    shown: Vec<AccountImportList> = "shown",
-    agent_texts: Vec<AccountImportText> = "agentTexts",
-    held_back: String = "heldBack",
-    files: AccountImportFileCounts = "files",
-    unchanged: i64 = "unchanged",
-    skipped: Vec<String> = "skipped",
+    workspaces: i64,
+    tasks: i64,
+    messages: i64,
+    memories: i64,
+    presets: i64,
+    pano_docs: i64,
+    settings: i64,
+    events: i64,
+    triggers: i64,
+    workflows: i64,
+    skills: i64,
+    active_triggers: Vec<String>,
+    active_steps: Vec<String>,
+    add_ons: Vec<AccountImportAddOnCount>,
+    schedules: Vec<String>,
+    active_trigger_texts: Vec<String>,
+    active_step_texts: Vec<String>,
+    schedule_texts: Vec<String>,
+    schedule_times: Vec<String>,
+    completed_tasks: Vec<String>,
+    completed_task_texts: Vec<String>,
+    completed_workspaces: Vec<String>,
+    shown: Vec<AccountImportList>,
+    agent_texts: Vec<AccountImportText>,
+    held_back: String,
+    files: AccountImportFileCounts,
+    unchanged: i64,
+    skipped: Vec<String>,
 });
 record!(AccountImportAddOnCount {
-    label: String = "label",
-    count: i64 = "count",
+    label: String,
+    count: i64,
 });
 record!(AccountImportList {
-    label: String = "label",
-    items: Vec<String> = "items",
+    label: String,
+    items: Vec<String>,
 });
 record!(AccountImportText {
-    kind: String = "kind",
-    title: String = "title",
-    text: String = "text",
+    kind: String,
+    title: String,
+    text: String,
 });
 record!(AccountImportFileCounts {
-    fetch: i64 = "fetch",
-    from: Vec<String> = "from",
-    left: Vec<String> = "left",
+    fetch: i64,
+    from: Vec<String>,
+    left: Vec<String>,
 });
 record!(AccountImportFiles {
-    waiting: i64 = "waiting",
-    r#in: i64 = "in",
-    missing: Vec<AccountImportFilesMissing> = "missing",
+    waiting: i64,
+    r#in: i64,
+    missing: Vec<AccountImportFilesMissing>,
 });
 record!(AccountImportFilesMissing {
-    host: String = "host",
-    why: String = "why",
-    files: i64 = "files",
-    names: Vec<String> = "names",
+    host: String,
+    why: String,
+    files: i64,
+    names: Vec<String>,
 });
 record!(DataNote {
-    text: String = "text",
-    link: String = "link",
-    link_text: String = "linkText",
+    text: String,
+    link: String,
+    link_text: String,
 });
 
 /// GET /api/v1/sentry — startSentry
