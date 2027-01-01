@@ -173,7 +173,10 @@ impl Desktop {
             actions: vec!["Cancel".into(), yes.into()],
         };
         let overlay = cx.new(|cx| Overlay::open(options, p, w, cx));
-        cx.subscribe(&overlay, move |t, _, evt, cx| {
+        cx.subscribe(&overlay, move |t, source, evt, cx| {
+            if t.commands.as_ref() != Some(&source) {
+                return;
+            }
             t.commands = None;
             if *evt == Outcome::Chosen(1) {
                 run(t, cx)

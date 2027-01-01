@@ -109,6 +109,8 @@ impl Desktop {
         {
             self.path = self.banners.pages[0].clone();
         }
+        // A link can arrive while a confirmation for another page has focus.
+        self.commands = None;
         self.announcements.clear();
         self.navigation = Default::default();
         self.team_extra = 0;

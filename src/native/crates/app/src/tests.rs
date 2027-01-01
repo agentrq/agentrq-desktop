@@ -999,3 +999,102 @@ fn each_task_menu_item_is_bound_to_the_right_row(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[gpui::test]
+fn task_hover_controls_use_the_clicked_row(cx: &mut TestAppContext) {
+    let (app, cx) =
+        cx.add_window_view(|_, _| Desktop::new("/tasks/notstarted".into(), true, false));
+    cx.simulate_resize(size(px(1280.), px(860.)));
+    let rx = cx.update(|_, cx| app.update(cx, |d, _| d.connection.record_commands()));
+    cx.simulate_accessibility_activation();
+    for label in [
+        "Move Up",
+        "Move Down",
+        "Move Task",
+        "Edit Task",
+        "Delete Task",
+        "Spin up in a fork",
+    ] {
+        let spin = label == "Spin up in a fork";
+        let key = cx.update(|w, cx| {
+            let key = app.update(cx, |d, cx| {
+                d.visit(
+                    if spin {
+                        "/workspaces/w0"
+                    } else {
+                        "/tasks/notstarted"
+                    }
+                    .into(),
+                );
+                d.board.tasks = (0..3)
+                    .map(|i| {
+                        let mut task = ongoing(&format!("Item {i}"), i as f64);
+                        task.status = "notstarted".into();
+                        task
+                    })
+                    .collect();
+                cx.notify();
+                d.board.tasks[1].key.clone()
+            });
+            w.draw(cx).clear(cx);
+            key
+        });
+        let mut pos = cx
+            .debug_bounds(label)
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .center();
+        if !spin {
+            pos.y = cx.debug_bounds("Item 1").unwrap().center().y;
+        }
+        cx.simulate_mouse_move(pos, None, Default::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        while rx.try_recv().is_ok() {}
+        cx.simulate_click(pos, Default::default());
+        cx.update(|_, cx| {
+            let d = app.read(cx);
+            match label {
+                "Move Up" | "Move Down" => {
+                    let expected = if label == "Move Up" { -1. } else { 3. };
+                    let Ok(Command::Change(k, actions::Change::Order(v))) = rx.try_recv() else {
+                        panic!("missing {label}")
+                    };
+                    assert_eq!((k, v), (key, expected));
+                    assert!(rx.try_recv().is_err());
+                }
+                "Move Task" => assert!(d.selected == key && d.popup == Some(Popup::Move)),
+                "Delete Task" => assert!(d.selected == key && d.popup == Some(Popup::Delete)),
+                "Edit Task" => assert_eq!(d.path, "/workspaces/w0/tasks/Item 1/edit"),
+                _ => assert!(spin),
+            }
+        });
+        if spin {
+            assert!(tree(cx).to_string().contains("\"Spin up\""));
+        }
+    }
+}
+
+#[gpui::test]
+fn a_link_cancels_the_previous_pages_confirmation(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/pano".into(), true, false));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let previous = app.update(cx, |d, cx| {
+            d.ask(
+                "Delete Doc",
+                "Delete this doc?".into(),
+                "Delete",
+                theme::palette(false),
+                w,
+                cx,
+                |_, _| panic!("stale confirmation"),
+            );
+            let previous = d.commands.clone().unwrap();
+            d.visit("/tasks/active".into());
+            assert!(d.commands.is_none());
+            previous
+        });
+        previous.update(cx, |_, cx| cx.emit(ui::overlay::Outcome::Chosen(1)));
+        w.draw(cx).clear(cx);
+        assert_eq!(app.read(cx).path, "/tasks/active");
+    });
+}
