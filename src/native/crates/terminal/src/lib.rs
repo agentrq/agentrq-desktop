@@ -58,6 +58,9 @@ fn contrast(mut ink: u32, paper: u32, minimum: f32) -> u32 {
     ink
 }
 fn key(k: &Keystroke, application: bool) -> Option<String> {
+    keys(k, application, cfg!(target_os = "macos"))
+}
+fn keys(k: &Keystroke, application: bool, mac: bool) -> Option<String> {
     let m = k.modifiers;
     // The keys with an xterm sequence of their own, which carries the
     // modifiers inside it.
@@ -116,6 +119,9 @@ fn key(k: &Keystroke, application: bool) -> Option<String> {
             return Some(((s.as_bytes()[0] & 31) as char).to_string());
         }
         _ if m.platform => return None,
+        // Option composes on a Mac: many layouts have @, [ or | nowhere else.
+        // The web's terminal sends the composed character as it is, too.
+        _ if mac && m.alt => return k.key_char.clone().filter(|s| !s.is_empty()),
         s => k
             .key_char
             .as_deref()
@@ -769,13 +775,22 @@ fn input_modes() {
         ("shift-f1", "\x1b[1;2P"),
         ("ctrl-pageup", "\x1b[5;5~"),
         ("alt-x", "\x1bx"),
+        ("alt-enter", "\x1b\r"),
     ] {
         assert_eq!(
-            key(&Keystroke::parse(name).unwrap(), false).as_deref(),
+            keys(&Keystroke::parse(name).unwrap(), false, false).as_deref(),
             Some(bytes),
             "{name}"
         );
     }
+    let mut at = Keystroke::parse("alt-l").unwrap();
+    at.key_char = Some("@".into());
+    assert_eq!(keys(&at, false, true).as_deref(), Some("@"));
+    assert_eq!(keys(&at, false, false).as_deref(), Some("\x1b@"));
+    at.key_char = Some(String::new());
+    assert_eq!(keys(&at, false, true), None);
+    let enter = Keystroke::parse("alt-enter").unwrap();
+    assert_eq!(keys(&enter, false, true).as_deref(), Some("\x1b\r"));
     for name in ["shift-insert", "ctrl-insert"] {
         assert_eq!(key(&Keystroke::parse(name).unwrap(), false), None, "{name}");
     }
@@ -814,7 +829,9 @@ fn socket_url(server: &str, id: &str, ticket: &str) -> Option<String> {
         _ => return None,
     };
     url.set_scheme(scheme).ok()?;
-    url.set_path(&format!("/api/v1/sessions/{id}/terminal"));
+    // A self-hosted server can live under a path of its own.
+    let base = url.path().trim_end_matches('/').to_owned();
+    url.set_path(&format!("{base}/api/v1/sessions/{id}/terminal"));
     url.query_pairs_mut().clear().append_pair("ticket", ticket);
     Some(url.into())
 }
@@ -884,6 +901,12 @@ fn endpoint() {
         socket_url("https://example.org", "s1", "a&b").unwrap(),
         "wss://example.org/api/v1/sessions/s1/terminal?ticket=a%26b"
     );
+    for server in ["http://example.org/base", "http://example.org/base/"] {
+        assert_eq!(
+            socket_url(server, "s1", "a").unwrap(),
+            "ws://example.org/base/api/v1/sessions/s1/terminal?ticket=a"
+        );
+    }
     assert!(socket_url("https://example.org", "../", "x").is_none());
     assert!(socket_url("https://example.org", "s", "").is_none());
 }
