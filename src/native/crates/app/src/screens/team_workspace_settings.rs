@@ -426,13 +426,12 @@ fn file_deleted(p: &mut Page, skill: &str, path: &str, reply: Value) {
         p.choices.remove("path");
         p.fields.clear();
     }
-    let data = p.data.as_object_mut().expect("Page stores keyed records");
-    data.remove(&format!("file-{skill}-{path}"));
+    p.invalidate(&format!("file-{skill}-{path}"));
     let key = format!("skill-{skill}");
     if reply["skill"].is_object() {
-        data.insert(key, reply);
+        p.data[key] = reply;
     } else {
-        data.remove(&key);
+        p.invalidate(&key);
     }
     p.message = format!("Deleted {path}");
 }

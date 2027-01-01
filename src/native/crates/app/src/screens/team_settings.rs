@@ -519,10 +519,7 @@ fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
                 .gap(px(12.))
                 .child(p.help("Unable to load team settings."))
                 .child(p.button("Retry", cx, |p, _, _| {
-                    p.data
-                        .as_object_mut()
-                        .expect("Page stores keyed records")
-                        .remove("team");
+                    p.invalidate("team");
                 })),
         );
     };
@@ -696,10 +693,7 @@ fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
                                     {
                                         rows.retain(|row| row["email"] != email);
                                     }
-                                    p.data
-                                        .as_object_mut()
-                                        .expect("Page stores keyed records")
-                                        .remove("link");
+                                    p.invalidate("link");
                                     if let Some(field) = p.fields.get("email") {
                                         field.update(cx, |e, cx| {
                                             if e.value().is_empty() {
