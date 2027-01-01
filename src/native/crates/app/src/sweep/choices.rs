@@ -385,6 +385,7 @@ fn choose_day(win: &mut VisualTestContext, name: &'static str, keyboard: bool) {
             .debug_bounds(match name {
                 "Start date" => "form-Start date",
                 "Target date" => "form-Target date",
+                "Due date" => "form-Due date",
                 _ => unreachable!(),
             })
             .expect(name)
@@ -693,21 +694,42 @@ fn cloning_a_task_sends_the_destination(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn report_kind_updates_the_draft(cx: &mut TestAppContext) {
+fn report_kind_reaches_the_issue_url(cx: &mut TestAppContext) {
     let h = Harness::new();
     h.mode(Choices);
-    let (app, win, rx) = h.open(cx, "/tasks/active", h.board().unwrap());
-    win.simulate_resize(gpui::size(px(1280.), px(960.)));
-    h.settle(&app, win, &rx);
-    activate_named(win, "Report an issue");
     for keyboard in [false, true] {
-        for label in ["Feature", "Bug", "Question", "Docs"] {
+        for (label, kind) in [
+            ("Feature", "enhancement"),
+            ("Bug", "bug"),
+            ("Question", "question"),
+            ("Docs", "documentation"),
+        ] {
+            let (app, win, rx) = h.open(cx, "/tasks/active", h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1280.), px(960.)));
+            h.settle(&app, win, &rx);
+            activate_named(win, "Report an issue");
+            if label == "Bug" {
+                pick_button(win, "Feature", keyboard);
+            }
             pick_button(win, label, keyboard);
             let tree = opener_tree(win);
             let option = nodes(&tree)
                 .find(|a| a["label"] == label && a["role"] == "RadioButton")
                 .unwrap();
             assert_eq!(option["toggled"], "True", "{option}");
+            assert!(focus_matching(win, &tree, "Title", true));
+            let title = format!("{label} & {keyboard}");
+            win.simulate_input(&title);
+            activate_named(win, "Continue on GitHub");
+            assert!(!buttons(&opener_tree(win)).any(|b| b == "Continue on GitHub"));
+            win.update(|w, _| w.remove_window());
+            let url = url::Url::parse(&cx.opened_url().unwrap()).unwrap();
+            assert_eq!(url.host_str(), Some("github.com"));
+            assert_eq!(url.path(), "/agentrq/agentrq/issues/new");
+            let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
+            assert_eq!(query["labels"], kind);
+            assert_eq!(query["title"], title);
+            assert!(query["body"].contains("· desktop"));
         }
     }
 }
@@ -813,14 +835,14 @@ fn team_skill_workspace_changes_route(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn inline_project_choices_update_the_property(cx: &mut TestAppContext) {
-    let h = Harness::new();
-    h.mode(Choices);
     for (name, choice, key, expected) in [
         ("Lead", "Robin", "leadUserId", "b"),
         ("Status", "Blocked", "status", "blocked"),
         ("Priority", "Medium", "priority", "medium"),
     ] {
         for keyboard in [false, true] {
+            let h = Harness::new();
+            h.mode(Choices);
             let (app, win, rx) = h.open(cx, "/teams/sample/projects/sample", h.board().unwrap());
             win.simulate_resize(gpui::size(px(1280.), px(960.)));
             h.settle(&app, win, &rx);
@@ -1096,6 +1118,136 @@ fn account_clock_choices_reach_the_request(cx: &mut TestAppContext) {
         assert_eq!(calls.len(), 1);
         let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
         assert_eq!(body["display"]["timeFormat"], "12h", "{body}");
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn project_trigger_sends_an_issue_destination(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/events/w1", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(1050.)));
+        h.settle(&app, win, &rx);
+        activate_named(win, "TRIGGERS");
+        activate_named(win, "Add trigger");
+        select(win, "Create in", "Launch", 4, keyboard);
+        assert!(nodes(&opener_tree(win)).any(|a| a["label"] == "Description"));
+        select(win, "Create in", "First space", 0, keyboard);
+        assert!(nodes(&opener_tree(win)).any(|a| a["label"] == "Instructions"));
+        select(win, "Create in", "Launch", 4, keyboard);
+        let tree = opener_tree(win);
+        assert!(
+            focus_matching(win, &tree, "Issue title", true),
+            "{:?}",
+            names(&tree, "issue")
+        );
+        win.simulate_input("Review");
+        let from = h.count();
+        activate_named(win, "Create trigger");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].target.ends_with("/events/w1/triggers"));
+        let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+        assert_eq!(body["targetId"], "other", "{body}");
+        assert_eq!(body["targetKind"], "project");
+        assert_eq!(body["title"], "Review");
+        assert!(body.get("workspaceId").is_none());
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn edit_project_reloads_the_saved_appearance_and_text(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
+        let (app, win, rx) = h.open(cx, "/teams/sample/projects/sample", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1440.), px(1150.)));
+        h.settle(&app, win, &rx);
+        let edit = "Edit name, description, icon";
+        activate_named(win, edit);
+        h.settle(&app, win, &rx);
+        let fields = [("Name", "Studio"), ("Summary", ""), ("Description", "")];
+        for (field, _) in fields {
+            let tree = opener_tree(win);
+            assert!(focus_matching(win, &tree, field, true), "{field}");
+            win.simulate_keystrokes("end");
+            win.simulate_input("Review");
+        }
+        for chip in ["Book", "Sky"] {
+            pick_button(win, chip, keyboard);
+            assert!(nodes(&opener_tree(win)).any(|a| a["label"] == chip && a["toggled"] == "True"));
+        }
+        let from = h.count();
+        activate_named(win, "Save");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].method, "PATCH");
+        assert!(calls[0].target.ends_with("/projects/sample"));
+        let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+        assert_eq!(
+            body,
+            json!({"name":"StudioReview","summary":"Review","description":"Review","icon":"book","color":"sky","version":1})
+        );
+        activate_named(win, edit);
+        let tree = h.settle(&app, win, &rx);
+        for (field, original) in fields {
+            assert_eq!(field_value(&tree, field), format!("{original}Review"));
+        }
+        for chip in ["Book", "Sky"] {
+            assert!(nodes(&tree).any(|a| a["label"] == chip && a["toggled"] == "True"));
+        }
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn inline_project_dates_reload_or_keep_the_previous_value(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
+        let (app, win, rx) = h.open(cx, "/teams/sample/projects/sample", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(960.)));
+        h.settle(&app, win, &rx);
+        for (label, key) in [("Start date", "startDate"), ("Target date", "targetDate")] {
+            for reject in [true, false] {
+                let from = h.count();
+                if reject {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                }
+                if keyboard {
+                    activate_named(win, &format!("{label}: none"));
+                    win.simulate_keystrokes("enter");
+                } else {
+                    open_menu(win, label, false);
+                    ui::rows::click_option(win, "Today");
+                }
+                let tree = h.settle(&app, win, &rx);
+                h.mode(Choices);
+                let calls = writes(&h, from);
+                assert_eq!(calls.len(), 1, "{label}");
+                let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+                let now = chrono::Local::now();
+                assert_eq!(body[key], now.format("%Y-%m-%d").to_string(), "{body}");
+                let value = if reject {
+                    "none".to_owned()
+                } else {
+                    now.format("%b %-d, %Y").to_string()
+                };
+                assert!(
+                    nodes(&tree).any(|a| a["label"] == format!("{label}: {value}")),
+                    "{:?}",
+                    names(&tree, label)
+                );
+                if reject {
+                    assert!(tree.to_string().contains("Access denied"));
+                }
+            }
+        }
         win.update(|w, _| w.remove_window());
     }
 }

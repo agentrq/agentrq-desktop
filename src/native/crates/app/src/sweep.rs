@@ -30,6 +30,7 @@ struct Data {
     tasks: String,
     spaces: String,
     docs: String,
+    project: Mutex<Value>,
 }
 impl Data {
     fn new(large: bool) -> Self {
@@ -53,6 +54,9 @@ impl Data {
             .map(|i| json!({"id":format!("w{i}"),"title":format!("{title} {i}"),"markdown":"Body"}))
             .collect();
         Self {
+            project: Mutex::new(
+                json!({"id":"sample","name":"Studio","slug":"ST","version":1,"status":"ongoing"}),
+            ),
             tasks: json!({"tasks":tasks}).to_string(),
             spaces: json!({"workspaces":spaces}).to_string(),
             docs: json!({"docs":docs}).to_string(),
@@ -90,7 +94,15 @@ impl Data {
                 {"provider":"github","repo":"qa/alpha"},{"provider":"github","repo":"qa/beta"},{"provider":"github","repo":"qa/gamma"}]})
             }
             "teams/sample/projects/sample" if state == Choices => {
-                json!({"project":{"id":"sample","name":"Studio","slug":"ST","version":1,"status":"ongoing"},"milestones":[{"id":"ms","name":"Ready","version":1}]})
+                let mut project = self.project.lock().unwrap();
+                if req.method == "PATCH" {
+                    let body: Value = serde_json::from_slice(&req.body).unwrap();
+                    project
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(body.as_object().unwrap().clone());
+                }
+                json!({"project":*project,"milestones":[{"id":"ms","name":"Ready","version":1}]})
             }
             "teams/sample/workspaces" if state == Choices => json!({"workspaces":[
                 {"teamWorkspaceId":"sample","id":"ws1","name":"Alpha"},

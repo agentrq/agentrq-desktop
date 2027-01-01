@@ -171,6 +171,14 @@ impl Editor {
             manual_scroll: false,
         }
     }
+    /// A reused field can change purpose while keeping its draft and focus.
+    pub fn set_label(&mut self, label: &str, cx: &mut Context<Self>) {
+        if self.label != label {
+            label.clone_into(&mut self.label);
+            cx.notify();
+        }
+    }
+
     /// Create a compact single-line editor that masks its value.
     pub fn secret(label: impl Into<String>, p: Palette, cx: &mut Context<Self>) -> Self {
         let mut v = Self::new(Mode::Field, label, p, cx);

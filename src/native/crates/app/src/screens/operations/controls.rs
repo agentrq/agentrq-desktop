@@ -116,7 +116,7 @@ impl Ops {
         lines: u16,
         cx: &mut Cx,
     ) -> Entity<Editor> {
-        self.fields
+        let field = self.fields
             .entry(key.into())
             .or_insert_with(|| {
                 let editor = cx.new(|cx| {
@@ -180,7 +180,9 @@ impl Ops {
                 .detach();
                 editor
             })
-            .clone()
+            .clone();
+        field.update(cx, |e, cx| e.set_label(label, cx));
+        field
     }
     pub(super) fn input(
         &mut self,
