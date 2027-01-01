@@ -175,9 +175,21 @@ fn bar_title(
         })
         .when(!folded, |d| d.child(fill()))
         .when(comments > 0, |d| {
-            d.child(row().gap(px(3.)).flex_none().child(comment_icon(p)).child(
-                text(comments.to_string(), 9., 13.5, p.muted).font_weight(FontWeight::SEMIBOLD),
-            ))
+            d.child(
+                row()
+                    .id("comment-count")
+                    .tooltip(ui::tooltip::title(format!(
+                        "{comments} comment{}",
+                        if comments == 1 { "" } else { "s" }
+                    )))
+                    .gap(px(3.))
+                    .flex_none()
+                    .child(comment_icon(p))
+                    .child(
+                        text(comments.to_string(), 9., 13.5, p.muted)
+                            .font_weight(FontWeight::SEMIBOLD),
+                    ),
+            )
         })
         .when(!folded, |d| d.child(icon(arrow, 12., p.muted).flex_none()))
 }
@@ -1147,7 +1159,14 @@ impl Desktop {
                             self.connection.picture(&self.profile, url),
                         ))
                     })
-                    .when(!m.mine, |d| d.child(icon(ui::icons::AGENT, 12., p.quiet)))
+                    .when(!m.mine, |d| {
+                        d.child(
+                            div()
+                                .id(("agent-icon", i))
+                                .tooltip(ui::tooltip::title("Agent"))
+                                .child(icon(ui::icons::AGENT, 12., p.quiet)),
+                        )
+                    })
                     .child(
                         text(label, 9., 14., p.quiet)
                             .font_weight(FontWeight::SEMIBOLD)
@@ -1673,17 +1692,21 @@ impl Desktop {
         body = body.child(block.id(("message", i)));
         if let Some(badges) = thread.chat.badges.get(&i) {
             body = body.child(row().justify_end().gap(px(4.)).mt(px(-4.)).children(
-                badges.iter().map(|(emoji, count)| {
+                badges.iter().map(|badge| {
+                    let label = badge.label();
                     text(
-                        if *count == 1 {
-                            emoji.clone()
+                        if badge.count == 1 {
+                            badge.emoji.clone()
                         } else {
-                            format!("{emoji} {count}")
+                            format!("{} {}", badge.emoji, badge.count)
                         },
                         13.,
                         18.,
                         p.button,
                     )
+                    .id(format!("reaction-{i}-{}", badge.emoji))
+                    .aria_label(label.clone())
+                    .hint(label, Side::Top, p)
                     .rounded_full()
                     .px(px(6.))
                     .bg(rgb(if self.dark { 0x3f3f46 } else { 0xe5e7eb }))
@@ -1711,6 +1734,7 @@ impl Desktop {
                         cx,
                         move |t, _, cx| t.file(key.clone(), target.clone(), cx),
                     )
+                    .tooltip(ui::tooltip::title(file.filename.clone()))
                     .h(px(42.))
                     .max_w_full()
                     .px(px(16.))

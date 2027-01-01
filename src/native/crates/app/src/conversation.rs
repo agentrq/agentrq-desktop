@@ -91,6 +91,18 @@ fn offline_replies_respect_assignment_and_handoff() {
     }
 }
 
+pub struct ReactionBadge {
+    pub emoji: String,
+    pub count: usize,
+    senders: Vec<String>,
+}
+
+impl ReactionBadge {
+    pub fn label(&self) -> String {
+        format!("{} reacted {}", self.senders.join(" and "), self.emoji)
+    }
+}
+
 #[derive(Default)]
 pub struct Chat {
     pub held_machine: Option<(String, String)>,
@@ -113,7 +125,7 @@ pub struct Chat {
     pub queue: Queue,
     pub pinned: Option<String>,
     pub collapsed: HashSet<String>,
-    pub badges: HashMap<usize, Vec<(String, usize)>>,
+    pub badges: HashMap<usize, Vec<ReactionBadge>>,
     pub hidden: HashSet<usize>,
     pub latest: Option<usize>,
 }
@@ -198,11 +210,26 @@ impl Chat {
             {
                 self.hidden.insert(i);
                 let group = self.badges.entry(target).or_default();
-                if let Some((_, count)) = group.iter_mut().find(|(emoji, _)| emoji == m.text.trim())
-                {
-                    *count += 1;
+                let emoji = m.text.trim();
+                let who = if m.mine {
+                    m.metadata["personName"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("You")
                 } else {
-                    group.push((m.text.trim().into(), 1));
+                    "Agent"
+                };
+                if let Some(badge) = group.iter_mut().find(|b| b.emoji == emoji) {
+                    badge.count += 1;
+                    if !badge.senders.iter().any(|name| name == who) {
+                        badge.senders.push(who.to_owned());
+                    }
+                } else {
+                    group.push(ReactionBadge {
+                        emoji: emoji.into(),
+                        count: 1,
+                        senders: vec![who.to_owned()],
+                    });
                 }
             } else {
                 if m.mine {
@@ -241,10 +268,17 @@ fn folds_opposite_side_and_skips_telemetry() {
         },
     ];
     chat.fold(&messages);
-    assert_eq!(chat.badges[&1], [("👩🏽‍💻".into(), 2), ("🇦🇺".into(), 1)]);
+    assert_eq!(chat.badges[&1][0].label(), "You reacted 👩🏽‍💻");
+    assert_eq!(chat.badges[&1][0].count, 2);
+    assert_eq!(chat.badges[&1][1].label(), "You reacted 🇦🇺");
     assert_eq!(chat.latest, Some(1));
     assert_eq!(chat.map.rows, [2, 6, 8]);
     assert_eq!(chat.hidden, HashSet::from([3, 4, 5, 7]));
+    messages[4].metadata = serde_json::json!({"personName":"Rae"});
+    messages.push(reply("🎉", false));
+    chat.fold(&messages);
+    assert_eq!(chat.badges[&1][0].label(), "You and Rae reacted 👩🏽‍💻");
+    assert_eq!(chat.badges[&8][0].label(), "Agent reacted 🎉");
     messages.truncate(3);
     chat.fold(&messages);
     assert!(chat.hidden.is_empty() && chat.badges.is_empty());

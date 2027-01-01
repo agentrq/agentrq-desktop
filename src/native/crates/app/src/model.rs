@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn append_respects_reader() {
         let mut t = demo_thread(&Board::demo().tasks[0].key);
-        assert_eq!(t.chat.badges[&2][0].0, "👍");
+        assert_eq!(t.chat.badges[&2][0].emoji, "👍");
         t.append(Message::default());
         assert!(t.list.is_following_tail());
         t.list.pause_following_tail();
