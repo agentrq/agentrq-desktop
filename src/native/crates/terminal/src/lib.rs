@@ -347,15 +347,9 @@ impl Focusable for Terminal {
         self.focus.clone()
     }
 }
-impl Render for Terminal {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Terminal {
+    fn grid(&self, bg: u32, fg: u32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let dark = self.dark;
-        let (bg, fg, edge, bar, dot, label) = if dark {
-            (0x09090b, 0xe4e4e7, 0x27272a, 0x111113, 0x3f3f46, 0xa1a1aa)
-        } else {
-            (0xfafafa, 0x27272a, 0xe4e4e7, 0xf4f4f5, 0xd4d4d8, 0x71717a)
-        };
-        let compact = window.viewport_size().width < ui::scale::px(768.);
         let ts = cx.text_system();
         let w = f32::from(ts.layout_width(
             ts.resolve_font(&font(ui::fonts::MONO)),
@@ -586,6 +580,19 @@ impl Render for Terminal {
             .absolute()
             .size_full(),
         );
+        grid
+    }
+}
+impl Render for Terminal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dark = self.dark;
+        let (bg, fg, edge, bar, dot, label) = if dark {
+            (0x09090b, 0xe4e4e7, 0x27272a, 0x111113, 0x3f3f46, 0xa1a1aa)
+        } else {
+            (0xfafafa, 0x27272a, 0xe4e4e7, 0xf4f4f5, 0xd4d4d8, 0x71717a)
+        };
+        let compact = window.viewport_size().width < ui::scale::px(768.);
+        let grid = self.grid(bg, fg, window, cx);
         let status = match self.status() {
             Status::Live => "LIVE",
             Status::Offline => "OFFLINE",
