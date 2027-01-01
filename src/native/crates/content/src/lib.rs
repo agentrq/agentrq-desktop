@@ -876,14 +876,68 @@ mod view_tests {
         }
     }
 
+    struct Article(View, Document);
+    impl Render for Article {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.1.view(&self.0)
+        }
+    }
+
+    #[gpui::test]
+    fn diagram_finishing_during_a_click_keeps_copy_under_the_pointer(cx: &mut TestAppContext) {
+        let source = "graph LR\nA --> B";
+        let send = super::code::pending_diagram(source);
+        let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let events = actions.clone();
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            Article(
+                View::new(
+                    ui::theme::LIGHT,
+                    Rc::new(move |action, _, _| events.borrow_mut().push(action)),
+                    cx,
+                ),
+                Document::parse(&format!("```mermaid\n{source}\n```")),
+            )
+        });
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("code-numbers-0").is_some());
+        let before = cx.debug_bounds("copy-button").unwrap();
+        let at = before.origin + point(px(1.), px(1.));
+        cx.simulate_mouse_down(at, MouseButton::Left, Default::default());
+        // Complete the pending render before releasing at the same point.
+        let png = resvg::tiny_skia::Pixmap::new(8, 8)
+            .unwrap()
+            .encode_png()
+            .unwrap();
+        send.send(Some(png)).unwrap();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("code-numbers-0").is_none());
+        let after = cx.debug_bounds("copy-button").unwrap();
+        cx.simulate_mouse_up(at, MouseButton::Left, Default::default());
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(source),
+            "{at:?} {before:?} -> {after:?}"
+        );
+        assert_eq!(before, after);
+        assert!(actions.borrow().is_empty());
+
+        // Only the neighboring Expand button should open the preview.
+        let expand = cx.debug_bounds("diagram-expand").unwrap();
+        cx.simulate_click(expand.center(), Default::default());
+        assert_eq!(
+            actions.borrow().as_slice(),
+            &[super::Action::AttachmentPreview {
+                language: "mermaid".into(),
+                source: source.into(),
+            }]
+        );
+    }
+
     #[gpui::test]
     fn copy_button_covers_its_box_and_never_opens_a_link(cx: &mut TestAppContext) {
-        struct Article(View, Document);
-        impl Render for Article {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                self.1.view(&self.0)
-            }
-        }
         for (source, expected, plain) in [
             (
                 "See [notes](https://example.org) now",
@@ -974,12 +1028,6 @@ mod view_tests {
 
     #[gpui::test]
     fn keyboard_opens_and_copies_inline_links(cx: &mut TestAppContext) {
-        struct Article(View, Document);
-        impl Render for Article {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                self.1.view(&self.0)
-            }
-        }
         let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
         let events = opened.clone();
         let (_, cx) = cx.add_window_view(move |_, cx| {

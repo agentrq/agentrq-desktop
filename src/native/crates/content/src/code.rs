@@ -243,24 +243,18 @@ impl Page<'_> {
             let send = v.send.clone();
             let language = lang.to_owned();
             let source = raw.text.clone();
-            let button = v.button(
-                ("preview", i),
-                if drawing.is_some() || show_raw {
-                    "Expand"
-                } else {
-                    "Open in preview"
-                },
-                move |w, cx| {
-                    send(
-                        crate::Action::AttachmentPreview {
-                            language: language.clone(),
-                            source: source.clone(),
-                        },
-                        w,
-                        cx,
-                    )
-                },
-            );
+            // The toolbar is right-aligned. Changing this label when a diagram
+            // finishes would move Copy between mouse-down and mouse-up.
+            let button = v.button(("preview", i), "Expand", move |w, cx| {
+                send(
+                    crate::Action::AttachmentPreview {
+                        language: language.clone(),
+                        source: source.clone(),
+                    },
+                    w,
+                    cx,
+                )
+            });
             // The web's arrows, drawn before the word.
             let arrows = ui::icons::icon(
                 r#"<path stroke-width="2" d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>"#,
@@ -269,6 +263,7 @@ impl Page<'_> {
             );
             expand = Some(
                 button
+                    .debug_selector(|| "diagram-expand".into())
                     .flex()
                     .flex_row_reverse()
                     .items_center()
@@ -498,8 +493,39 @@ fn forget(cache: &mut VecDeque<Cached>, now: Instant) {
         kept < 8 || now.duration_since(c.used) < Duration::from_secs(10)
     });
 }
+
+thread_local! {
+    static DIAGRAMS: RefCell<VecDeque<Cached>> = const { RefCell::new(VecDeque::new()) };
+}
+
+// Only the first frame may wait for a drawing. Later frames poll the same job.
+fn diagram_job<'a>(
+    cache: &'a mut VecDeque<Cached>,
+    lang: &str,
+    source: &str,
+    dark: bool,
+) -> Option<(&'a mut Cached, Duration)> {
+    let now = Instant::now();
+    if let Some(at) = cache
+        .iter()
+        .position(|c| c.lang == lang && c.source == source && c.dark == dark)
+    {
+        cache[at].used = now;
+        return Some((&mut cache[at], Duration::ZERO));
+    }
+    let drawn = crate::diagram::start(lang, source, dark)?;
+    forget(cache, now);
+    cache.push_front(Cached {
+        lang: lang.into(),
+        source: source.into(),
+        dark,
+        used: now,
+        state: Err(drawn),
+    });
+    Some((&mut cache[0], SOON))
+}
+
 fn cached_diagram(lang: &str, source: &str, dark: bool) -> Slot {
-    thread_local! {static CACHE:RefCell<VecDeque<Cached>>=const{RefCell::new(VecDeque::new())};}
     let image = |png: Vec<u8>| {
         let size = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap()) as f32 / 2.;
         let (w, h) = (size(16), size(20));
@@ -509,30 +535,10 @@ fn cached_diagram(lang: &str, source: &str, dark: bool) -> Slot {
             h,
         )
     };
-    let now = Instant::now();
-    CACHE.with_borrow_mut(|cache| {
-        let found = cache
-            .iter()
-            .position(|c| c.lang == lang && c.source == source && c.dark == dark);
-        let (at, wait) = match found {
-            Some(at) => (at, Duration::ZERO),
-            None => {
-                let Some(drawn) = crate::diagram::start(lang, source, dark) else {
-                    return Slot::Drawn(None);
-                };
-                forget(cache, now);
-                cache.push_front(Cached {
-                    lang: lang.into(),
-                    source: source.into(),
-                    dark,
-                    used: now,
-                    state: Err(drawn),
-                });
-                (0, SOON)
-            }
+    DIAGRAMS.with_borrow_mut(|cache| {
+        let Some((entry, wait)) = diagram_job(cache, lang, source, dark) else {
+            return Slot::Drawn(None);
         };
-        let entry = &mut cache[at];
-        entry.used = now;
         if let Err(drawn) = &entry.state {
             match drawn.recv_timeout(wait) {
                 Err(RecvTimeoutError::Timeout) => return Slot::Drawing,
@@ -542,28 +548,38 @@ fn cached_diagram(lang: &str, source: &str, dark: bool) -> Slot {
         Slot::Drawn(entry.state.as_ref().ok().cloned().flatten())
     })
 }
+
 #[::core::prelude::v1::test]
 fn a_slow_diagram_does_not_hold_the_frame() {
-    let slow = format!(
-        "sequenceDiagram\n{}A->>B: x\n{}",
-        "opt\n".repeat(600),
-        "end\n".repeat(600)
-    );
-    let start = Instant::now();
-    assert!(matches!(
-        cached_diagram("mermaid", &slow, false),
-        Slot::Drawing
-    ));
-    // Asked again on the next frame it does not wait, nor start over.
-    for _ in 0..50 {
-        cached_diagram("mermaid", &slow, false);
-    }
-    assert!(start.elapsed() < Duration::from_secs(1));
+    let mut cache = VecDeque::new();
+    let source = "graph LR\nA --> B";
+    let (_, first) = diagram_job(&mut cache, "mermaid", source, false).unwrap();
+    assert_eq!(first, SOON);
+    let (_, next) = diagram_job(&mut cache, "mermaid", source, false).unwrap();
+    assert_eq!(next, Duration::ZERO);
+    assert_eq!(cache.len(), 1);
     assert!(matches!(
         cached_diagram("d2", "a", false),
         Slot::Drawn(None)
     ));
 }
+
+// Keep a renderer pending until the test chooses the frame it finishes on.
+#[cfg(test)]
+pub(super) fn pending_diagram(source: &str) -> std::sync::mpsc::Sender<Option<Vec<u8>>> {
+    let (send, drawn) = std::sync::mpsc::channel();
+    DIAGRAMS.with_borrow_mut(|cache| {
+        cache.push_front(Cached {
+            lang: "mermaid".into(),
+            source: source.into(),
+            dark: false,
+            used: Instant::now(),
+            state: Err(drawn),
+        });
+    });
+    send
+}
+
 #[::core::prelude::v1::test]
 fn drawings_on_screen_are_kept() {
     let start = Instant::now();
