@@ -53,7 +53,7 @@ pub enum Display {
 }
 impl Display {
     /// Keep a public link supplied by the server separate from the private
-    /// route used to fetch bytes. It is only copied from a native button.
+    /// route used to fetch bytes. Native buttons copy it or open it in the browser.
     pub fn with_link(mut self, link: Option<String>) -> Self {
         let link = link.filter(|s| !s.is_empty());
         match &mut self {

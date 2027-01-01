@@ -2232,8 +2232,19 @@ impl Render for Desktop {
                                     .truncate()
                                     .child(name.clone()),
                             )
+                            // Only the public link: the signed-in route opens for
+                            // nobody in a browser.
                             .when_some(public_link.clone(), |d, url| {
+                                let open = url.clone();
                                 d.child(
+                                    button("open-attachment", "Open in browser", p, cx, {
+                                        move |_, _, cx| cx.open_url(&open)
+                                    })
+                                    .tooltip(ui::tooltip::title("Open in browser"))
+                                    .p(px(8.))
+                                    .child("Open in browser"),
+                                )
+                                .child(
                                     ui::copy::button("copy-attachment", "Copy link", url, p)
                                         .caption("Copy link")
                                         .p(px(8.)),
