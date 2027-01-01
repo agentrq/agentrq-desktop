@@ -1687,6 +1687,10 @@ impl Desktop {
                 message,
                 model,
             }) => {
+                // The click can come from the frame before the last keystroke.
+                if m.surface.as_ref().is_some_and(|s| s.model != model) {
+                    return;
+                }
                 if m.metadata["type"]=="elicitation_request"{
                     let request=m.request.clone();
                     let content=serde_json::json!({"name":name,"context":context,"dataModel":model});
@@ -1704,6 +1708,9 @@ impl Desktop {
                 let Some(surface) = &mut m.surface else {
                     return;
                 };
+                if let Some(card) = &mut m.card {
+                    card.begin_edit();
+                }
                 crate::records::assign(&mut surface.model, &path, value);
                 let snapshot = content::card::Surface {
                     id: surface.id.clone(),

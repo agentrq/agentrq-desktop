@@ -46,6 +46,7 @@ mod dialog;
 pub(crate) use dialog::DialogSlot;
 #[derive(Clone)]
 pub struct Card {
+    editing: bool,
     model: V,
     nodes: Vec<Node>,
     status: Status,
@@ -268,6 +269,7 @@ impl Surface {
             .filter_map(|v| Some((v["id"].as_str()?, v)))
             .collect();
         let mut card = Card {
+            editing: false,
             model: self.model.clone(),
             nodes: vec![],
             status: self.status.clone(),
@@ -282,6 +284,24 @@ impl Surface {
     }
 }
 impl Card {
+    /// Keep typing while the worker resolves bindings and validates the new model.
+    /// A repaint in the meantime must not restore the previous field values.
+    pub fn begin_edit(&mut self) {
+        self.editing = true;
+    }
+
+    fn editor_value(&self, c: &V) -> Option<String> {
+        if self.editing || c["component"] == "ChoicePicker" {
+            return None;
+        }
+        let value = string(&c["value"]);
+        Some(if c["component"] == "DateTimeInput" {
+            date_field(c, &value)
+        } else {
+            value
+        })
+    }
+
     fn add(
         &mut self,
         id: &str,
@@ -351,7 +371,7 @@ impl Card {
     fn action(&self, i: usize, model: &V) -> Option<Action> {
         let node = &self.nodes[i];
         let c = &node.props;
-        if node.error.is_some() {
+        if self.editing || node.error.is_some() {
             return None;
         }
         if let Some(url) = c["url"].as_str() {
@@ -480,14 +500,12 @@ impl Card {
                 });
                 (editor, sub)
             });
-            let mut value = string(&c["value"]);
-            if c["component"] == "DateTimeInput" {
-                value = date_field(c, &value)
-            }
             editor.update(cx, |e, cx| {
                 e.disabled = self.status != Status::Ready;
                 e.palette = v.palette;
-                if !filter && e.value() != value {
+                if let Some(value) = self.editor_value(c)
+                    && e.value() != value
+                {
                     e.set_value(&value, cx)
                 }
             });
@@ -1066,6 +1084,47 @@ fn chart(c: &V, p: ui::theme::Palette) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{Action, Interaction, Status, Surface, fraction, json, resolve, toggle};
+    #[test]
+    fn repaint_during_an_edit_cannot_restore_or_submit_an_old_answer() {
+        let mut surface = Surface {
+            id: "guide".into(),
+            components: vec![
+                json!({"id":"root","component":"Column","children":["field","go"]}),
+                json!({"id":"field","component":"TextField","value":{"@path":"/name"}}),
+                json!({"id":"go","component":"Button","action":{"event":{"name":"send"}}}),
+            ],
+            model: json!({"name":"O"}),
+            status: Status::Ready,
+        };
+        let mut card = surface.compile();
+        assert_eq!(
+            card.editor_value(&card.nodes[1].props).as_deref(),
+            Some("O")
+        );
+        for text in ["Or", "Ori", "Orio", "Orion"] {
+            surface.model["name"] = json!(text);
+            card.begin_edit();
+            assert_eq!(card.editor_value(&card.nodes[1].props), None);
+            assert!(card.action(2, &card.model).is_none());
+        }
+        let next = surface.compile();
+        assert_eq!(
+            next.editor_value(&next.nodes[1].props).as_deref(),
+            Some("Orion")
+        );
+        assert!(matches!(next.action(2, &next.model),
+            Some(Action::Card(Interaction::Submit { model, .. })) if model == surface.model));
+        assert_eq!(
+            next.editor_value(&json!({"component":"ChoicePicker"})),
+            None
+        );
+        assert_eq!(
+            next.editor_value(&json!({"component":"DateTimeInput","value":"2027-01-01T12:00"}))
+                .as_deref(),
+            Some("2027-01-01")
+        );
+    }
+
     #[test]
     fn field_dates_and_actions() {
         let mut c = json!({"enableTime":true,"value":"2026-02-28T12:30:00Z","min":"11:00"});
