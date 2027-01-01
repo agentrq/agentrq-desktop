@@ -79,6 +79,11 @@ fn main() -> std::io::Result<()> {
     if !system::primary(&root, link.as_deref(), events.clone())? {
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    if let Err(message) = system::vulkan::check() {
+        guest::startup_error(message);
+        return Err(std::io::Error::other(message));
+    }
     let app = guest::application(gpui_platform::application());
     events.attach(&app);
     app.run(move |cx| {

@@ -312,3 +312,18 @@ fn isolated_engines() {
     pump();
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// GPUI cannot create a window when the graphics driver is absent.
+pub fn startup_error(message: &str) {
+    if gtk::init().is_ok() {
+        let dialog = gtk::MessageDialog::new(
+            None::<&gtk::Window>,
+            gtk::DialogFlags::MODAL,
+            gtk::MessageType::Error,
+            gtk::ButtonsType::Close,
+            message,
+        );
+        dialog.run();
+        dialog.close();
+    }
+}

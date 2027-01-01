@@ -7235,6 +7235,7 @@ name = "system"
 version = "1.0.0"
 dependencies = [
  "agentrq-desktop-core",
+ "ash",
  "async-channel",
  "base64",
  "dirs 7.0.0",

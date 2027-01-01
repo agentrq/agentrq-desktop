@@ -194,6 +194,7 @@ impl Available {
             file.write_all(&buf[..n]).map_err(err)?;
             verifier.update(&buf[..n]);
             report(UpdaterEvent::DownloadProgress {
+                bytes: total,
                 percent: len
                     .filter(|v| *v > 0)
                     .map(|v| 100. * total as f64 / v as f64),
@@ -213,6 +214,7 @@ impl Verified {
         #[cfg(target_os = "linux")]
         {
             let image = appimage().ok_or("Requires a packaged AppImage")?;
+            crate::vulkan::check()?;
             replace(self.0, &image)?;
             relaunching()?;
             std::process::Command::new(image).spawn().map_err(err)?;
@@ -235,8 +237,8 @@ impl Verified {
                 .ancestors()
                 .find(|p| p.extension().is_some_and(|e| e == "app"))
                 .ok_or("Requires an application bundle")?;
-            let temp =
-                tempfile::tempdir_in(app.parent().ok_or("No install directory")?).map_err(err)?;
+            let temp = tempfile::tempdir_in(app.parent().ok_or("No install directory")?)
+                .map_err(bundle_error)?;
             if !Command::new("/usr/bin/tar")
                 .arg("-xzf")
                 .arg(self.0.path())
@@ -257,10 +259,10 @@ impl Verified {
                 })
                 .ok_or("Missing application bundle")?;
             let backup = temp.path().join("old");
-            fs::rename(app, &backup).map_err(err)?;
+            fs::rename(app, &backup).map_err(bundle_error)?;
             if let Err(e) = fs::rename(bundle, app) {
                 fs::rename(&backup, app).map_err(err)?;
-                return Err(err(e));
+                return Err(bundle_error(e));
             }
             relaunching()?;
             Command::new("/usr/bin/open")
@@ -272,6 +274,49 @@ impl Verified {
         Ok(())
     }
 }
+#[cfg(any(target_os = "macos", test))]
+fn bundle_error(error: std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        "You need permission to replace AgentRQ in Applications. Quit AgentRQ and ask an administrator to install the latest AgentRQ DMG in /Applications, then reopen the app.".into()
+    } else {
+        err(error)
+    }
+}
+
+fn progress_title(event: UpdaterEvent) -> String {
+    let status = match event {
+        UpdaterEvent::DownloadProgress {
+            percent: Some(p), ..
+        } => format!("Downloading update {:.0}%", p.clamp(0., 100.)),
+        UpdaterEvent::DownloadProgress { bytes, .. } => {
+            format!("Downloading update {:.1} MiB", bytes as f64 / 1048576.)
+        }
+        UpdaterEvent::Downloaded { .. } => "Installing update…".into(),
+        _ => "Downloading update…".into(),
+    };
+    format!("{} — {status}", crate::PRODUCT)
+}
+
+#[test]
+fn update_feedback() {
+    assert!(bundle_error(std::io::ErrorKind::PermissionDenied.into()).contains("administrator"));
+    assert_eq!(
+        bundle_error(std::io::Error::other("disk full")),
+        "disk full"
+    );
+    for (percent, suffix) in [(Some(57.), "57%"), (Some(110.), "100%"), (None, "1.5 MiB")] {
+        assert!(
+            progress_title(UpdaterEvent::DownloadProgress {
+                percent,
+                bytes: 1572864
+            })
+            .ends_with(suffix)
+        );
+    }
+    assert!(progress_title(UpdaterEvent::Downloaded { version: None }).contains("Installing"));
+    assert!(progress_title(UpdaterEvent::Checking).contains("Downloading"));
+}
+
 fn relaunching() -> Result<()> {
     crate::instance::relaunching(&crate::directory().map_err(err)?).map_err(err)
 }
@@ -376,9 +421,27 @@ fn check(window: &mut gpui::Window, cx: &mut gpui::App, automatic: bool) {
                 if answer.await.map_err(err)? != 0 {
                     return Ok("");
                 }
-                cx.background_executor()
-                    .spawn(async move { package.download(|_| {})?.install() })
-                    .await?;
+                // Retain only the latest sample if painting falls behind the download.
+                let (tx, rx) = async_channel::bounded(1);
+                let mut title = progress_title(UpdaterEvent::Checking);
+                let _ = cx.update(|w, _| w.set_window_title(&title));
+                let install = cx.background_executor().spawn(async move {
+                    let verified = package.download(|event| {
+                        let _ = tx.force_send(event);
+                    })?;
+                    drop(tx);
+                    verified.install()
+                });
+                while let Ok(event) = rx.recv().await {
+                    let next = progress_title(event);
+                    if next != title {
+                        title = next;
+                        let _ = cx.update(|w, _| w.set_window_title(&title));
+                    }
+                }
+                let result = install.await;
+                let _ = cx.update(|w, _| w.set_window_title(crate::PRODUCT));
+                result?;
                 let _ = cx.update(|_, cx| cx.quit());
                 Ok("")
             }

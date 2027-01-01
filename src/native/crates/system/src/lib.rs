@@ -13,6 +13,8 @@ mod printing;
 pub use panic_log::install as install_panic_log;
 mod tray;
 pub mod updates;
+#[cfg(target_os = "linux")]
+pub mod vulkan;
 mod window;
 pub use agentrq_desktop_core::{
     app_icon,

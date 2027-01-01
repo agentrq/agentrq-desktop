@@ -20,10 +20,12 @@ pub fn application(app: Application) -> Application {
 }
 
 mod child;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(feature = "preview")]
 pub mod smoke;
 #[cfg(target_os = "linux")]
-mod linux;
+pub use linux::startup_error;
 #[cfg(target_os = "macos")]
 mod macos;
 mod policy;

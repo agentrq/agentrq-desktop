@@ -7,7 +7,7 @@
 pub enum UpdaterEvent {
     Checking,
     Available { version: Option<String> },
-    DownloadProgress { percent: Option<f64> },
+    DownloadProgress { percent: Option<f64>, bytes: u64 },
     Downloaded { version: Option<String> },
     NotAvailable,
     Error(String),
