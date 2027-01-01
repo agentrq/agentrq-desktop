@@ -11,13 +11,19 @@ pub fn storage(root: &Path, id: &str) -> Option<PathBuf> {
 }
 
 pub fn web(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|u| {
-        matches!(u.scheme(), "http" | "https")
-            && u.host().is_some()
-            && u.username().is_empty()
-            && u.password().is_none()
-            && !child::is_app_internal(u.as_str())
-    })
+    web_url(url).is_some()
+}
+
+pub(super) fn web_url(url: &str) -> Option<Url> {
+    Url::parse(url).ok().filter(allowed)
+}
+
+fn allowed(u: &Url) -> bool {
+    matches!(u.scheme(), "http" | "https")
+        && u.host().is_some()
+        && u.username().is_empty()
+        && u.password().is_none()
+        && !child::is_app_internal(u.as_str())
 }
 
 pub fn address(input: &str) -> Option<String> {
@@ -29,16 +35,17 @@ pub fn address(input: &str) -> Option<String> {
     {
         return None;
     }
-    let lower = text.to_ascii_lowercase();
+    let explicit = text.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    });
     if let Some((_, tail)) = text.split_once(':')
         && !text.starts_with('[')
         && !tail.starts_with(|c: char| c.is_ascii_digit())
-        && !lower.starts_with("http://")
-        && !lower.starts_with("https://")
+        && !explicit
     {
         return None;
     }
-    let url = if lower.starts_with("https://") || lower.starts_with("http://") {
+    let url = if explicit {
         Url::parse(text).ok()?
     } else {
         let mut url = Url::parse(&format!("https://{text}")).ok()?;
@@ -47,7 +54,7 @@ pub fn address(input: &str) -> Option<String> {
         }
         url
     };
-    web(url.as_str()).then(|| url.into())
+    allowed(&url).then(|| url.into())
 }
 
 pub fn width(wanted: Option<f32>, room: f32) -> f32 {
@@ -63,6 +70,10 @@ mod tests {
         assert_eq!(address(" Example.org ").unwrap(), "https://example.org/");
         assert_eq!(address("localhost:3000").unwrap(), "http://localhost:3000/");
         assert_eq!(address("[::1]/hi").unwrap(), "http://[::1]/hi");
+        assert_eq!(
+            address("HtTpS://EXAMPLE.org").unwrap(),
+            "https://example.org/"
+        );
         assert_eq!(address("https://localhost").unwrap(), "https://localhost/");
         for bad in [
             "",

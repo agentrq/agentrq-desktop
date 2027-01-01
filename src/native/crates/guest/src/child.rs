@@ -50,7 +50,7 @@ use agentrq_desktop_core::side_panel::{
     platform_permissions::NativeAsk,
 };
 
-pub fn ask(queue: Option<Queue>, url: &str, ask: NativeAsk, reply: impl Fn(bool) + 'static) {
+pub fn ask(queue: Option<Queue>, url: &str, ask: NativeAsk, reply: impl FnOnce(bool) + 'static) {
     use std::time::{Duration, Instant};
     let Some(queue) = queue.filter(|_| policy::web(url)) else {
         return reply(false);
@@ -112,6 +112,8 @@ impl Child {
         };
         let store = temporary.as_ref().map_or(dir, |temp| temp.0.path());
         let mut context = WebContext::new(Some(store.to_owned()));
+        // The engine may emit events during teardown. Failed sends mean
+        // the panel is gone and no longer needs any callback results.
         let load = send.clone();
         let open = send.clone();
         let downloads = send.clone();

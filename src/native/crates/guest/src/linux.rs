@@ -76,20 +76,15 @@ pub fn pump() {
     }
 }
 
-use super::child::{Event, Question};
+use super::child::{Event, Queue};
 use agentrq_desktop_core::side_panel::platform_permissions::webkit_ask;
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 use webkit2gtk::{
     FileChooserRequestExt, PermissionRequestExt, UserMediaPermissionRequest,
     UserMediaPermissionRequestExt, WebViewExt,
 };
 
-pub fn watch(
-    web: &wry::WebView,
-    tx: std::sync::mpsc::Sender<Event>,
-    queue: &Rc<RefCell<VecDeque<Question>>>,
-    browser: bool,
-) {
+pub fn watch(web: &wry::WebView, tx: std::sync::mpsc::Sender<Event>, queue: &Queue, browser: bool) {
     let view = web.webview();
     view.connect_button_press_event(|view, _| {
         if let Some(window) = view.window() {
@@ -98,6 +93,7 @@ pub fn watch(
         view.grab_focus();
         gtk::glib::Propagation::Proceed
     });
+    // Late engine callbacks have no recipient after the panel closes.
     let key = tx.clone();
     view.connect_key_press_event(move |_, e| {
         if e.keyval() == gdk::keys::constants::F6

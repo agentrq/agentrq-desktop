@@ -203,6 +203,7 @@ impl Panel {
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 );
         }
+        let origin = origin_of(&self.url);
         let close = button("Close side panel", CLOSE, true, p, cx, |this, _, cx| {
             this.close(cx)
         })
@@ -270,7 +271,7 @@ impl Panel {
                 .store
                 .list()
                 .iter()
-                .any(|site| site.origin == origin_of(&self.url) && !site.permissions.is_empty())
+                .any(|site| site.origin == origin && !site.permissions.is_empty())
             {
                 "Site permissions · this site has some"
             } else {
@@ -360,34 +361,30 @@ impl Panel {
             ))
     }
     fn question(&self, q: &child::Question, p: Palette, cx: &mut Context<Self>) -> Div {
+        let message: SharedString = permission_question(&q.origin, &q.keys).into();
         let mut bar = row()
             .child(ui::rows::status_message(
                 "permission",
-                permission_question(&q.origin, &q.keys),
+                message.clone(),
                 true,
             ))
             .px(px(12.))
             .py(px(8.))
             .bg(rgb(if self.dark { 0x452307 } else { 0xfffbeb }))
             .child(icon(PERMISSIONS_TOGGLE, 16., 0xd97706))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(11.))
-                    .child(permission_question(&q.origin, &q.keys)),
-            );
+            .child(div().flex_1().min_w_0().text_size(px(11.)).child(message));
         for (label, allow) in [("Block", false), ("Allow", true)] {
             bar = bar.child(
                 text_action(label, p).on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(q) = this.prompt.take() {
                         if origin_of(&this.url) == q.origin && q.expires > Instant::now() {
+                            let decision = if allow {
+                                PermissionDecision::Allow
+                            } else {
+                                PermissionDecision::Block
+                            };
                             for key in &q.keys {
-                                this.store.set(
-                                    &q.origin,
-                                    key,
-                                    if allow { "allow" } else { "block" },
-                                )
+                                this.store.set_decision(&q.origin, key, decision);
                             }
                             q.answer(allow)
                         } else {

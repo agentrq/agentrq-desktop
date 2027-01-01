@@ -89,24 +89,25 @@ impl EventEmitter<BrowserChange> for Panel {}
 
 /// Persist only ordinary web destinations. A redirect may contain a temporary credential.
 pub fn restorable_page(page: &str) -> bool {
-    policy::web(page)
-        && url::Url::parse(page).is_ok_and(|u| {
-            u.fragment().is_none()
-                && !u.query_pairs().any(|(k, _)| {
-                    let key = k.to_ascii_lowercase();
-                    [
-                        "token",
-                        "code",
-                        "password",
-                        "secret",
-                        "signature",
-                        "state",
-                        "key",
-                        "auth",
-                    ]
-                    .iter()
-                    .any(|name| key.contains(name))
-                })
+    policy::web_url(page).is_some_and(|u| can_restore(&u))
+}
+
+fn can_restore(u: &url::Url) -> bool {
+    u.fragment().is_none()
+        && !u.query_pairs().any(|(k, _)| {
+            let key = k.to_ascii_lowercase();
+            [
+                "token",
+                "code",
+                "password",
+                "secret",
+                "signature",
+                "state",
+                "key",
+                "auth",
+            ]
+            .iter()
+            .any(|name| key.contains(name))
         })
 }
 #[cfg(test)]
@@ -403,10 +404,10 @@ impl Panel {
         self.error = None;
         self.invalid = false;
         self.set_url(url, cx);
-        if let Some(c) = &self.child {
-            if let Err(e) = c.web.load_url(&self.url) {
-                self.error = Some(e.to_string())
-            }
+        if let Some(c) = &self.child
+            && let Err(e) = c.web.load_url(&self.url)
+        {
+            self.error = Some(e.to_string())
         }
         cx.notify()
     }
@@ -488,8 +489,8 @@ impl Panel {
             Event::Ready(url) => {
                 self.next_history = Instant::now();
                 self.loading = false;
-                if policy::web(&url) {
-                    if self.login.is_none() && !self.attachment() && restorable_page(&url) {
+                if let Some(page) = policy::web_url(&url) {
+                    if self.login.is_none() && !self.attachment() && can_restore(&page) {
                         cx.emit(BrowserChange::Loaded(url.clone()));
                     }
                     self.set_url(url, cx)
