@@ -223,3 +223,23 @@ pub(crate) fn install_warning(agent: &str) -> String {
         agent.trim()
     )
 }
+
+pub(crate) fn launch_value(key: &str, value: &str) -> bool {
+    if value.is_empty() {
+        return true;
+    }
+    if !value.as_bytes()[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    if key == "model" {
+        value.chars().count() <= 256
+            && !value
+                .chars()
+                .any(|c| c < ' ' || c == '\x7f' || r#""'`$%^&|<>!;\"#.contains(c))
+    } else {
+        value.len() <= 128
+            && value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    }
+}

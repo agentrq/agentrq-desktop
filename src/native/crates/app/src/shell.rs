@@ -129,6 +129,7 @@ pub struct Desktop {
     rename: Option<Entity<ui::editor::Editor>>,
     move_fork: bool,
     pick: Pick,
+    agent_search: Option<Entity<ui::editor::Editor>>,
     registry: Vec<(String, String)>,
     commands: Option<Entity<ui::overlay::Overlay>>,
     machines: Option<Vec<client::routes::MachineView>>,
@@ -527,6 +528,7 @@ impl Desktop {
             rename: None,
             move_fork: false,
             pick: Default::default(),
+            agent_search: None,
             registry: vec![],
             commands: None,
             machines: None,
@@ -562,6 +564,7 @@ impl Desktop {
         self.dismiss();
     }
     fn dismiss(&mut self) {
+        self.agent_search = None;
         self.new_hook_url = None;
         self.menu = false;
         self.preview = None;
@@ -676,6 +679,14 @@ impl Desktop {
         };
         let finder = primary && !k.modifiers.alt && !k.modifiers.shift && k.key == "k";
         if (cmd || k.modifiers.alt) && matches!(k.key.as_str(), "escape" | "tab" | "f10") {
+            return;
+        }
+        if k.key == "escape"
+            && self.popup == Some(Popup::Agent)
+            && self.agent_search.take().is_some()
+        {
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if k.key == "escape" && self.cancel_add() {

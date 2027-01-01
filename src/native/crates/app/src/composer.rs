@@ -22,6 +22,7 @@ impl Desktop {
                     .map_or_else(|| chosen.to_string(), |a| a.id.clone()),
                 ..Default::default()
             });
+        self.agent_search = None;
         self.popup = Some(Popup::Agent);
         if self.registry.is_empty() {
             self.dispatch(Command::Registry)
@@ -80,7 +81,16 @@ impl Desktop {
         let mut rail = row().flex_wrap().gap(px(4.));
         let mut seen = HashSet::new();
         choices.push(("claude-code".into(), "Claude Code".into()));
-        for (id, title) in choices.iter().chain(&self.registry) {
+        if !self.pick.agent.is_empty() && !choices.iter().any(|(id, _)| id == &self.pick.agent) {
+            choices.push((
+                self.pick.agent.clone(),
+                self.registry
+                    .iter()
+                    .find(|(id, _)| id == &self.pick.agent)
+                    .map_or_else(|| self.pick.agent.clone(), |(_, name)| name.clone()),
+            ));
+        }
+        for (id, title) in &choices {
             if !seen.insert(id) {
                 continue;
             }
@@ -93,6 +103,7 @@ impl Desktop {
                     p,
                     cx,
                     move |t, _, _| {
+                        t.agent_search = None;
                         if !active {
                             t.pick = Pick {
                                 agent: target.clone(),
@@ -106,7 +117,59 @@ impl Desktop {
                 .child(text(title.clone(), 13., 18., p.button)),
             )
         }
+        rail = rail.child(
+            button("add-agent", "Add an agent", p, cx, move |t, w, cx| {
+                if t.agent_search.take().is_some() {
+                    return;
+                }
+                let search = cx.new(|cx| {
+                    let mut e =
+                        ui::editor::Editor::new(ui::editor::Mode::Field, "Search agents", p, cx);
+                    e.placeholder = Some("Search agents");
+                    e
+                });
+                cx.subscribe(&search, |t, e, event, cx| {
+                    if t.agent_search.as_ref() != Some(&e) {
+                        return;
+                    }
+                    if let ui::editor::EditorEvent::Submit(q) = event
+                        && let Some((id, _)) = agent_options(&t.registry, q).into_iter().next()
+                    {
+                        t.choose_agent(id)
+                    }
+                    cx.notify()
+                })
+                .detach();
+                search.read(cx).focus_handle(cx).focus(w, cx);
+                t.agent_search = Some(search)
+            })
+            .p(px(7.))
+            .child(icon(PLUS, 16., p.button)),
+        );
         let mut menu = column().gap(px(8.)).child(rail);
+        if let Some(search) = &self.agent_search {
+            let matches = agent_options(&self.registry, search.read(cx).value());
+            let mut rows = column().id("catalogue").max_h(px(280.)).overflow_y_scroll();
+            if matches.is_empty() {
+                rows = rows.child(text("No match", 11., 16.5, p.quiet))
+            }
+            for (id, name) in matches {
+                let added = choices.iter().any(|(key, _)| key == &id);
+                let key = id.clone();
+                rows = rows.child(
+                    button(format!("add-{id}"), name.clone(), p, cx, move |t, _, _| {
+                        t.choose_agent(key.clone())
+                    })
+                    .p(px(6.))
+                    .gap(px(8.))
+                    .child(text(name, 12., 16., p.button).truncate())
+                    .when(added, |d| d.child(text("Added", 10., 14., p.quiet)))
+                    .child(fill())
+                    .child(text(id, 10., 14., p.muted).font_family(ui::fonts::system_mono())),
+                )
+            }
+            return menu.child(search.clone()).child(rows);
+        }
         if let Some(a) = s
             .current(&self.pick.agent)
             .filter(|a| a.id == self.pick.agent)
@@ -177,5 +240,51 @@ impl Desktop {
             .bg(rgb(p.hover))
             .child("Done"),
         )
+    }
+}
+
+impl Desktop {
+    fn choose_agent(&mut self, id: String) {
+        self.agent_search = None;
+        if self.pick.agent != id {
+            self.pick = Pick {
+                agent: id,
+                effort: self.pick.effort.clone(),
+                ..Default::default()
+            };
+        }
+    }
+}
+pub(super) fn agent_options(registry: &[(String, String)], query: &str) -> Vec<(String, String)> {
+    let q = query.trim();
+    let needle = q.to_lowercase();
+    let mut seen = HashSet::new();
+    let mut choices = registry
+        .iter()
+        .filter(|(id, name)| {
+            !id.is_empty()
+                && seen.insert(id.as_str())
+                && (id.to_lowercase().contains(&needle) || name.to_lowercase().contains(&needle))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if !q.is_empty() && q != "claude-code" && !seen.contains(q) && screens::launch_value("agent", q)
+    {
+        choices.push((q.into(), format!("Use {q}")));
+    }
+    choices
+}
+#[std::prelude::v1::test]
+fn catalogue_filters_and_accepts_only_safe_custom_ids() {
+    let rows = vec![
+        ("local-1".into(), "Agent Name".into()),
+        ("local-1".into(), "Duplicate".into()),
+    ];
+    assert_eq!(agent_options(&rows, "").len(), 1);
+    assert_eq!(agent_options(&rows, " Agent Name "), rows[..1]);
+    assert_eq!(agent_options(&rows, " local-1 "), rows[..1]);
+    assert_eq!(agent_options(&rows, "local")[1].1, "Use local");
+    for q in ["-flag", "no name", "a/b", "claude-code"] {
+        assert!(agent_options(&rows, q).is_empty())
     }
 }

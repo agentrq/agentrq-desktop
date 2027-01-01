@@ -1193,25 +1193,7 @@ fn close_login(o: &mut Ops) {
 fn consented(o: &Ops) -> bool {
     o.item["consent"] == true && o.item["consentFor"] == o.item["agent"]
 }
-fn launch_value(key: &str, value: &str) -> bool {
-    if value.is_empty() {
-        return true;
-    }
-    if !value.as_bytes()[0].is_ascii_alphanumeric() {
-        return false;
-    }
-    if key == "model" {
-        value.chars().count() <= 256
-            && !value
-                .chars()
-                .any(|c| c < ' ' || c == '\x7f' || r#""'`$%^&|<>!;\"#.contains(c))
-    } else {
-        value.len() <= 128
-            && value
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-    }
-}
+use crate::screens::launch_value;
 fn fetch_models(o: &mut Ops, cx: &mut Cx) {
     let workspace = s(&o.item["workspaceId"]);
     let agent = s(&o.item["agent"]);
