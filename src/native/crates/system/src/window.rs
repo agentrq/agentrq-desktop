@@ -97,6 +97,23 @@ pub fn restore(root: &Path, cx: &App) -> WindowBounds {
         WindowBounds::Windowed(b)
     }
 }
+// AppKit reports the outer frame, but GPUI opens a Mac window at that
+// origin with a content size. Saving the frame adds a title bar on restart.
+#[cfg(any(target_os = "macos", test))]
+fn mac_bounds(bounds: WindowBounds, content: gpui::Size<Pixels>) -> WindowBounds {
+    match bounds {
+        WindowBounds::Windowed(frame) => WindowBounds::Windowed(Bounds::new(frame.origin, content)),
+        other => other,
+    }
+}
+
+pub(super) fn save_window(root: &Path, window: &gpui::Window) -> io::Result<()> {
+    let bounds = window.window_bounds();
+    #[cfg(target_os = "macos")]
+    let bounds = mac_bounds(bounds, window.viewport_size());
+    save(root, bounds)
+}
+
 pub fn save(root: &Path, bounds: WindowBounds) -> io::Result<()> {
     if matches!(bounds, WindowBounds::Fullscreen(_)) {
         return Ok(());
@@ -155,6 +172,22 @@ impl Zoom {
         }
     }
 }
+#[test]
+fn mac_restore_uses_content_size_only_for_a_normal_window() {
+    let frame = Bounds::new(point(px(33.), px(47.)), size(px(980.), px(650.)));
+    let content = size(px(980.), px(620.));
+    assert_eq!(
+        mac_bounds(WindowBounds::Windowed(frame), content),
+        WindowBounds::Windowed(Bounds::new(frame.origin, content))
+    );
+    for bounds in [
+        WindowBounds::Maximized(frame),
+        WindowBounds::Fullscreen(frame),
+    ] {
+        assert_eq!(mac_bounds(bounds, content), bounds);
+    }
+}
+
 #[test]
 fn geometry() {
     let root = std::env::temp_dir().join(format!("rq-geometry-{}", std::process::id()));
