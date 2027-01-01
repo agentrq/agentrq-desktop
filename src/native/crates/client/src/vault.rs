@@ -73,8 +73,15 @@ pub(crate) fn random<const N: usize>() -> [u8; N] {
 /// anyway. `Err` when it cannot be written; the caller then keeps what it
 /// would have sealed in memory.
 pub fn load_key(path: &Path) -> io::Result<[u8; KEY_LEN]> {
-    if let Ok(key) = <[u8; KEY_LEN]>::try_from(fs::read(path).unwrap_or_default().as_slice()) {
-        return Ok(key);
+    match fs::read(path) {
+        Ok(bytes) => {
+            if let Ok(key) = bytes.try_into() {
+                return Ok(key);
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        // A failed read says nothing about the existing key's validity.
+        Err(error) => return Err(error),
     }
     let key = random();
     write_private(path, &key)?;
@@ -134,6 +141,19 @@ mod tests {
             let mode = fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_key_read_never_replaces_the_existing_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("key");
+        // A loop makes read fail even as root, while the directory still
+        // permits renaming a replacement over the entry.
+        std::os::unix::fs::symlink("key", &path).unwrap();
+        assert!(load_key(&path).is_err());
+        assert_eq!(fs::read_link(&path).unwrap(), Path::new("key"));
+        assert!(!dir.path().join("key.part").exists());
     }
 
     #[test]
