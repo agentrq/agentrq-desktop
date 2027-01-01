@@ -316,6 +316,16 @@ impl Panel {
         cx.notify()
     }
     fn event(&mut self, e: Event, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "preview")]
+        if std::env::var_os("AGENTRQ_PREVIEW_SMOKE_DIR").is_some() {
+            match &e {
+                Event::Loading(_) => eprintln!("Navigation started"),
+                Event::Ready(_) => eprintln!("Navigation finished"),
+                Event::Failed(reason) => eprintln!("Navigation failed: {reason}"),
+                Event::Crashed => eprintln!("Navigation failed: web content process terminated"),
+                _ => {}
+            }
+        }
         match e {
             Event::Download(Some(path)) => {
                 let reply = w.prompt(
@@ -431,7 +441,13 @@ impl Panel {
                     self.visible = true;
                     self.loading = true;
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => {
+                    #[cfg(feature = "preview")]
+                    if std::env::var_os("AGENTRQ_PREVIEW_SMOKE_DIR").is_some() {
+                        eprintln!("Navigation failed: {e}");
+                    }
+                    self.error = Some(e)
+                }
             }
             cx.notify()
         }

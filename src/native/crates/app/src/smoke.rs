@@ -133,7 +133,7 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                 }
             }
             assert_eq!(view!(|_, _, cx| field.read(cx).value().to_owned()), "draft");
-            if phase == "restart" {
+            if phase.starts_with("restart") {
                 capture("restored", cx).await;
             } else {
                 for route in routes() {

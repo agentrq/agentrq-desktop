@@ -160,8 +160,8 @@ function screenshot(name) {
 }
 
 try {
-  for (const phase of ['start', 'restart', 'password', 'provider']) {
-    const demo = ['start','restart'].includes(phase)
+  for (const phase of ['start', 'restart1', 'restart2', 'restart3', 'password', 'provider']) {
+    const demo = phase === 'start' || phase.startsWith('restart')
     const root = join(dir, demo ? 'demo' : phase)
     const panic = join(root, 'logs', 'panic.log')
     log('launch ' + phase + '\n')
@@ -174,7 +174,10 @@ try {
     try {
       const until = Date.now() + (phase === 'start' ? 210000 : 60000)
       while (child.exitCode === null && !child.signalCode) {
-        assert(Date.now() < until, phase + ' timed out')
+        if (Date.now() >= until) {
+          screenshot(phase + '-timeout')
+          assert.fail(phase + ' timed out')
+        }
         assert(!existsSync(panic), 'panic logged')
         if (existsSync('capture')) {
           const name = readFileSync('capture','utf8')
@@ -207,7 +210,12 @@ try {
       assert.equal((await done)[0], 0, phase + ' crashed')
       assert(!existsSync(panic), 'panic at shutdown')
       assert(existsSync(phase + '.done'), phase + ' exited early')
-      if (!demo) assert(verified.has(phase))
+      if (demo) {
+        const actual = readFileSync(phase + '.bounds', 'utf8')
+        const expected = readFileSync('start.bounds', 'utf8')
+        log(phase + ' bounds ' + actual + '\n')
+        assert.equal(actual, expected, phase + ' restored ' + actual + ' instead of ' + expected)
+      } else assert(verified.has(phase))
       await drained(phase + ' quit', true)
       assert.deepEqual([...late], [], 'activity after close')
     } finally {
@@ -217,7 +225,6 @@ try {
   }
   if (windows || mac) assert.deepEqual(focus, new Set(['/focus','/blur']))
   else assert(focus.has('/input'))
-  assert.equal(readFileSync('restart.bounds','utf8'), readFileSync('start.bounds','utf8'))
   assert.doesNotMatch(readFileSync(join(screens,'smoke.log'),'utf8'), /panicked|panic at/i)
 } finally {
   server.close()
