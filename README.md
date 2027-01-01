@@ -94,7 +94,8 @@ X11 or XWayland and the `lp` command from `cups-client`.
 ## Upgrading and going back
 
 Quit all running copies before upgrading. On first launch AgentRQ reads the
-previous installation’s profile names, active profile and valid server URLs.
+previous installation’s profile names, remembered names, email addresses,
+picture URLs, active profile and valid server URLs.
 It restores the window size, position and maximized state where the display
 allows. Existing native profiles and window settings take priority.
 `AGENTRQ_SERVER_URL` still fixes the server when configured.

@@ -148,6 +148,13 @@ impl Profiles {
             .collect()
     }
 
+    /// Only the profile worker writes, after checking the lookup is still current.
+    pub fn remember(&self, id: &str, account: &identity::Account) -> Result<()> {
+        self.config()
+            .remember_account(id, &serde_json::to_value(account)?)?;
+        Ok(())
+    }
+
     fn session_for(&mut self, p: &crate::profiles::Profile) -> Result<Session> {
         let url = self.locked.as_deref().unwrap_or(&p.server_url);
         let base = normalize_server_url(url).map_err(Error::Invalid)?;
@@ -179,10 +186,12 @@ impl Profiles {
     /// Read the active user and remember their identity for the profile switcher.
     pub async fn identify(&mut self) -> Result<AuthenticatedUser> {
         let session = self.active()?;
-        let user = get_auth_user()
-            .timeout(Duration::from_millis(identity::IDENTITY_TIMEOUT_MS))
-            .send(&session.api)
-            .await?;
+        let user = tokio::time::timeout(
+            Duration::from_millis(identity::IDENTITY_TIMEOUT_MS),
+            get_auth_user().send(&session.api),
+        )
+        .await
+        .map_err(|_| Error::Timeout)??;
         // Only for the switcher's label: a full disk is no reason to sign out.
         if let Err(e) = self
             .config()
@@ -211,6 +220,31 @@ pub struct Session {
     pub(crate) pending: Arc<std::sync::Mutex<Option<crate::sign_in::Cancel>>>,
 }
 impl Session {
+    /// A display read must not rotate the active session or accept Set-Cookie.
+    /// Other sessions can renew their own expired access cookie as usual.
+    pub async fn display_account(&self, active: bool) -> Result<Option<identity::Account>> {
+        use reqwest::cookie::CookieStore;
+        let lookup = async {
+            let user = if active {
+                let server = self.api.server();
+                let url = url::Url::parse(&format!("{server}{}", identity::USER_PATH))
+                    .map_err(|_| Error::Invalid("bad server"))?;
+                let mut headers = http::HeaderMap::new();
+                if let Some(cookie) = self.jar.cookies(&url) {
+                    headers.insert(http::header::COOKIE, cookie);
+                }
+                let api = Api::build(server, reqwest::Client::builder().default_headers(headers))?;
+                get_auth_user().without_refresh().send(&api).await?
+            } else {
+                get_auth_user().send(&self.api).await?
+            };
+            Ok(identity::describe_identity(&serde_json::to_value(user)?))
+        };
+        tokio::time::timeout(Duration::from_millis(identity::IDENTITY_TIMEOUT_MS), lookup)
+            .await
+            .map_err(|_| Error::Timeout)?
+    }
+
     fn cancel_pending(&self) {
         if let Some(attempt) = self
             .pending
@@ -266,6 +300,30 @@ pub(crate) fn digest(key: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_server::{TestServer, reply};
+    #[tokio::test]
+    async fn menu_reads_cannot_change_the_active_session() {
+        let server = TestServer::start(|r| match r.target.as_str() {
+            "/api/v1/auth/config" => reply("200 OK", &[], r#"{"rootLoginEnabled":true}"#),
+            _ => reply("401 Unauthorized", &["Set-Cookie: at=replaced; Path=/"], ""),
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut profiles = Profiles::with_lock(dir.path().to_owned(), None).unwrap();
+        profiles.choose(&server.url).await.unwrap();
+        let active = profiles.active().unwrap();
+        let url = server.url.parse().unwrap();
+        active
+            .jar
+            .adopt(&cookie_store::RawCookie::new("at", "mine"), &url);
+        assert!(matches!(
+            active.display_account(true).await,
+            Err(Error::Http(401, _))
+        ));
+        assert_eq!(server.requests().len(), 2);
+        assert_eq!(server.requests()[1].header("cookie"), Some("at=mine"));
+        assert_eq!(active.jar.sent_to(&url)[0].value(), "mine");
+    }
+
     /// A request sent before the sign-out is refused while the logout is on
     /// its way: its refresh must not set new cookies after the clear.
     #[tokio::test]
