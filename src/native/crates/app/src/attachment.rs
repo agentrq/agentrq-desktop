@@ -191,7 +191,7 @@ fn diagram_document(language: &str, source: &str) -> String {
     let mut html = String::from(
         r#"<!doctype html><meta charset="utf-8"><style>body{padding:1rem;font:14px system-ui}img{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>"#,
     );
-    if let Some(png) = content::diagram::raster(language, source) {
+    if let Some(png) = content::diagram::raster(language, source, false) {
         html.push_str(&format!(
             r#"<img alt="Diagram" src="data:image/png;base64,{}">"#,
             STANDARD.encode(png)

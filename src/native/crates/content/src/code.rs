@@ -200,7 +200,7 @@ impl Page<'_> {
         let mut expand = None;
         if preview_language(lang, &raw.text, v.pano, v.workspace_document) {
             if !show_raw {
-                drawing = cached_diagram(lang, &raw.text);
+                drawing = cached_diagram(lang, &raw.text, dark);
             }
             let state = modes.clone();
             actions = actions.child(ui::forms::segmented(
@@ -359,7 +359,6 @@ impl Page<'_> {
                 d.child(
                     div()
                         .relative()
-                        .when(dark, |d| d.bg(rgb(0xffffff)))
                         .child(
                             div()
                                 .id(("drawing", i))
@@ -433,18 +432,21 @@ fn json_preserves_tokens() {
 }
 
 type Drawing = (std::sync::Arc<Image>, f32, f32);
-fn cached_diagram(lang: &str, source: &str) -> Option<Drawing> {
+fn cached_diagram(lang: &str, source: &str, dark: bool) -> Option<Drawing> {
     use std::cell::RefCell;
     use std::collections::VecDeque;
     if source.len() > crate::preview::LIMIT {
         return None;
     }
-    thread_local! {static CACHE:RefCell<VecDeque<(String,String,Option<Drawing>)>>=const{RefCell::new(VecDeque::new())};}
+    thread_local! {static CACHE:RefCell<VecDeque<(String,String,bool,Option<Drawing>)>>=const{RefCell::new(VecDeque::new())};}
     CACHE.with_borrow_mut(|cache| {
-        if let Some((_, _, value)) = cache.iter().find(|(l, s, _)| l == lang && s == source) {
+        if let Some((_, _, _, value)) = cache
+            .iter()
+            .find(|(l, s, d, _)| l == lang && s == source && *d == dark)
+        {
             return value.clone();
         }
-        let drawing = crate::diagram::raster(lang, source).map(|png| {
+        let drawing = crate::diagram::raster(lang, source, dark).map(|png| {
             let size = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap()) as f32 / 2.;
             let (w, h) = (size(16), size(20));
             (
@@ -454,7 +456,7 @@ fn cached_diagram(lang: &str, source: &str) -> Option<Drawing> {
             )
         });
         cache.truncate(7);
-        cache.push_front((lang.into(), source.into(), drawing.clone()));
+        cache.push_front((lang.into(), source.into(), dark, drawing.clone()));
         drawing
     })
 }

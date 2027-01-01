@@ -7,7 +7,7 @@ use resvg::{tiny_skia, usvg};
 use std::sync::LazyLock;
 
 /// Render a supported diagram or formula to PNG, returning None for a source fallback.
-pub fn raster(language: &str, source: &str) -> Option<Vec<u8>> {
+pub fn raster(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
     if source.len() > crate::preview::LIMIT || source.trim().is_empty() {
         return None;
     }
@@ -17,9 +17,22 @@ pub fn raster(language: &str, source: &str) -> Option<Vec<u8>> {
             // properties and HTML labels need a browser and can silently
             // produce black blocks or unlabeled shapes in a rasterizer.
             let mut options = oxmaid::RenderOptions::mermaid12();
-            options.font_family = "Inter, Arial, DejaVu Sans, sans-serif".into();
+            // Named in the diagram's own configuration too: only flowcharts
+            // read the options, and Mermaid's fonts are not on every system.
+            const FAMILY: &str = "Inter, Arial, DejaVu Sans, sans-serif";
+            options.font_family = FAMILY.into();
             options.font_size = 15.;
-            let init = r#"%%{init: {"look":"classic","htmlLabels":false,"flowchart":{"htmlLabels":false}}}%%"#;
+            // The web's two Mermaid themes. Flowcharts take their colours
+            // from the options, the other types from the theme's name.
+            let theme = if dark {
+                options.theme = dark_theme();
+                "dark"
+            } else {
+                "default"
+            };
+            let init = format!(
+                r#"%%{{init: {{"theme":"{theme}","fontFamily":"{FAMILY}","look":"classic","htmlLabels":false,"flowchart":{{"htmlLabels":false}}}}}}%%"#
+            );
             let svg = oxmaid::render_with(&format!("{init}\n{source}"), &options).ok()?;
             if svg.contains("<foreignObject")
                 || svg.contains("fill=\"var(")
@@ -35,6 +48,11 @@ pub fn raster(language: &str, source: &str) -> Option<Vec<u8>> {
             // are literal, including a second pair wrapped around a formula.
             let source = escape_dollars(source);
             let options = latex_rust::SvgOptions {
+                color: if dark {
+                    latex_rust::Color::rgb(0xf4, 0xf4, 0xf5)
+                } else {
+                    latex_rust::Color::rgb(0, 0, 0)
+                },
                 display: true,
                 ..latex_rust::SvgOptions::new()
             };
@@ -73,17 +91,17 @@ fn diagrams_are_pixels_or_source() {
         ("math", r"\frac{x^2}{2}"),
         ("mermaid", "flowchart LR\n A[Start] --> B{Done}"),
     ] {
-        let png = raster(lang, s).unwrap_or_else(|| panic!("{lang}"));
+        let png = raster(lang, s, false).unwrap_or_else(|| panic!("{lang}"));
         assert!(png.starts_with(b"\x89PNG"));
     }
-    assert!(raster("d2", "a -> b").is_none());
-    assert!(raster("math", &"x".repeat(65537)).is_none());
-    assert!(raster("math", "").is_none());
+    assert!(raster("d2", "a -> b", false).is_none());
+    assert!(raster("math", &"x".repeat(65537), false).is_none());
+    assert!(raster("math", "", false).is_none());
 }
 
 #[test]
 fn classic_nodes_have_paint_and_legible_labels() {
-    let png = raster("mermaid", "graph LR\nA[Observe] --> B[Compare]").unwrap();
+    let png = raster("mermaid", "graph LR\nA[Observe] --> B[Compare]", false).unwrap();
     let image = tiny_skia::Pixmap::decode_png(&png).unwrap();
     let width = image.width() as usize;
     // Inside the left node: exclude the outline and the connecting arrow.
@@ -105,6 +123,19 @@ fn classic_nodes_have_paint_and_legible_labels() {
     );
 }
 
+/// Mermaid's `dark` theme, which the web draws with in its dark theme.
+fn dark_theme() -> oxmaid::Theme {
+    oxmaid::Theme {
+        node_fill: "#1f2020".into(),
+        node_stroke: "#cccccc".into(),
+        line: "#d3d3d3".into(),
+        text: "#cccccc".into(),
+        edge_label_background: "#585858".into(),
+        cluster_fill: "#302f3d".into(),
+        cluster_stroke: "#ffffff40".into(),
+    }
+}
+
 fn escape_dollars(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     for ch in source.chars() {
@@ -118,7 +149,37 @@ fn escape_dollars(source: &str) -> String {
 #[test]
 fn dollars_in_a_fence_are_visible_once() {
     assert_eq!(escape_dollars(r"$$a$$ + \$5"), r"\$\$a\$\$ + \$5");
-    assert!(raster("math", r"\frac{1}{2}").is_some());
-    assert!(raster("math", "$$a$$").is_some());
-    assert!(raster("tex", "x").is_none());
+    assert!(raster("math", r"\frac{1}{2}", false).is_some());
+    assert!(raster("math", "$$a$$", false).is_some());
+    assert!(raster("tex", "x", false).is_none());
+}
+
+#[test]
+fn dark_drawings_use_light_ink() {
+    for (language, source) in [
+        ("math", "x + 1"),
+        ("mermaid", "flowchart LR\n A[One] --> B[Two]"),
+        ("mermaid", "sequenceDiagram\n A->>B: Hello"),
+    ] {
+        let light = raster(language, source, false).unwrap();
+        let dark = raster(language, source, true).unwrap();
+        assert_ne!(light, dark, "{source}");
+    }
+    let png = raster("math", "x + 1", true).unwrap();
+    let image = tiny_skia::Pixmap::decode_png(&png).unwrap();
+    assert!(
+        image
+            .pixels()
+            .iter()
+            .any(|p| p.alpha() > 240 && p.red() > 230)
+    );
+}
+
+#[test]
+fn sequence_labels_are_drawn() {
+    let draw = |label| {
+        let source = format!("sequenceDiagram\n A->>B: {label}");
+        raster("mermaid", &source, false).unwrap()
+    };
+    assert_ne!(draw("charge"), draw("refund"));
 }
