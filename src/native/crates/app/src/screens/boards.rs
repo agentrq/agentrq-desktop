@@ -335,7 +335,7 @@ impl Desktop {
             .flex_none()
             .w(px(guest::CARD_GAP))
             .h_full()
-            // Center both grips on the window row even when tabs lift the cards.
+            // Center both grips on the window row even when the title bar lifts the cards.
             .pt(px(card.bottom - card.top))
             .justify_center()
             .cursor_col_resize()

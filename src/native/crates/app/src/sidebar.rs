@@ -809,12 +809,16 @@ impl Desktop {
                 .h_full()
                 .flex_none()
                 .p(px(16.))
+                .pt(px(self.sidebar_top()))
                 .text_color(rgb(p.quiet))
-                .child(row().justify_center().flex_none().h(px(40.)).child(icon(
-                    LOGO,
-                    24.,
-                    if self.dark { p.button } else { 0x364153 },
-                )))
+                .child(
+                    row()
+                        .debug_selector(|| "sidebar-brand".into())
+                        .justify_center()
+                        .flex_none()
+                        .h(px(40.))
+                        .child(icon(LOGO, 24., if self.dark { p.button } else { 0x364153 })),
+                )
                 .child(
                     button("expand", "Expand sidebar", p, cx, |t, _, _| {
                         t.collapsed = false
@@ -882,6 +886,7 @@ impl Desktop {
         };
         let compact = self.menu;
         let brand = row()
+            .debug_selector(|| "sidebar-brand".into())
             .when(compact, |d| d.w_full().justify_center().pl(px(4.)))
             .h(px(40.))
             .gap(px(14.))
@@ -908,6 +913,7 @@ impl Desktop {
                 .h_full()
                 .flex_none()
                 .p(px(16.))
+                .pt(px(self.sidebar_top()))
                 .text_color(rgb(p.quiet))
                 .child(brand)
                 .child(fill())
@@ -918,6 +924,7 @@ impl Desktop {
             .next_team()
             .map_or_else(|| "Team".into(), |(_, name)| format!("Team: {name}"));
         let account = bar(p)
+            .debug_selector(|| "team-switch".into())
             .mt(px(17.))
             .bg(rgb(if self.dark { p.line } else { 0xe9ebee }))
             .font_weight(FontWeight::SEMIBOLD)
@@ -1061,12 +1068,14 @@ impl Desktop {
             .h_full()
             .flex_none()
             .p(px(16.))
+            .pt(px(self.sidebar_top()))
             .text_color(rgb(p.quiet))
             .child(brand)
             .when(self.has_addon("teams"), |d| d.child(account))
             .when(pro_team, |d| {
                 d.child(
                     bar(p)
+                        .debug_selector(|| "team-switch".into())
                         .mt(px(17.))
                         .text_size(px(11.))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -1212,6 +1221,13 @@ fn project_note_position_and_exact_status_routes() {
     }
 }
 impl Desktop {
+    /// Space above the logo row. Under the Mac's title bar its centre, and so
+    /// the fold arrow's, is level with the back arrow and title of a task. The
+    /// web leaves 16 pt there: this differs on purpose.
+    fn sidebar_top(&self) -> f32 {
+        if self.titlebar.mac { 7.5 } else { 16. }
+    }
+
     pub(super) fn pro_note(
         &self,
         popup: Popup,
@@ -1257,7 +1273,7 @@ impl Desktop {
             )
         };
         column().absolute().inset_0().pl(px(x)).pt(px(y)).child(
-      column().id("pro-note").role(Role::Dialog).aria_label(popup.title()).track_focus(scope).occlude()
+      column().id("pro-note").debug_selector(||"pro-note".into()).role(Role::Dialog).aria_label(popup.title()).track_focus(scope).occlude()
         .w(px(width)).rounded(px(12.)).p(px(4.)).bg(rgb(p.stage)).border_1().border_color(rgb(if self.dark{0x343438}else{0xeaecf0}))
         .shadow(vec![gpui::BoxShadow::new(px(0.),px(12.),rgba(if self.dark{0x00000099}else{0x0000002e}).into()).blur_radius(px(16.)).spread_radius(px(-8.))])
         .on_mouse_down_out(cx.listener(move |t,e:&gpui::MouseDownEvent,_,cx|{

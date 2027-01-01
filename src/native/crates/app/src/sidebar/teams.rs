@@ -325,9 +325,10 @@ impl Desktop {
                 .child(link("Me", self.switch_target(""), ""));
         }
         div()
+            .debug_selector(|| "team-menu".into())
             .absolute()
             .left(px(if folded { 64. } else { 8. }))
-            .top(chrome + px(if folded { 68. } else { 109. }))
+            .top(chrome + px(self.sidebar_top() + if folded { 52. } else { 93. }))
             .bottom(px(8.))
             .child(ui::overlay::menu(panel, width))
     }

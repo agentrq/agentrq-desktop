@@ -122,8 +122,7 @@ impl Desktop {
         let bar = self
             .titlebar
             .mac
-            .then(|| self.title_bar(&route, public, p, w, cx));
-        let tabs = self.titlebar.active.is_some();
+            .then(|| self.title_bar(&route, public, surface, p, w, cx));
         let menus = self.show_menus(w, cx).then(|| self.application_bar(p, cx));
         let height = self.content_top(w, cx);
         let mut frame = div().relative().flex().size_full();
@@ -199,6 +198,7 @@ impl Desktop {
                     content
                 } else {
                     div()
+                        .debug_selector(|| "sidebar".into())
                         .flex_none()
                         .h_full()
                         .overflow_hidden()
@@ -207,7 +207,9 @@ impl Desktop {
                 });
             }
             let mut panel_inset = inset;
-            let card = guest::CardInsets::new(compact, tabs);
+            // The bar we draw already keeps the card off the window's edge, so
+            // pages with and without workspace tabs start at the same height.
+            let card = guest::CardInsets::new(compact, self.titlebar.mac);
             if (!compact || !self.menu) && !self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
                 let mut page = div()
                     .debug_selector(|| "content-card".into())
@@ -512,7 +514,15 @@ impl Desktop {
                 )
             }
         }
-        let mut frame = root.pt(height).children(bar).children(menus).child(frame);
+        let seam = (!attachment && !self.menu)
+            .then(|| self.tab_seam(surface, height))
+            .flatten();
+        let mut frame = root
+            .pt(height)
+            .children(bar)
+            .children(menus)
+            .child(frame)
+            .children(seam);
         let update = cx.try_global::<system::updates::Notice>().cloned();
         let closing = ui::motion::leaving("update-exit", update.clone(), ui::motion::UPDATE, w, cx);
         if let Some(notice) = update {
