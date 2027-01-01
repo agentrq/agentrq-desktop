@@ -162,6 +162,37 @@ fn identifier(raw: &str) -> Option<String> {
         .collect();
     (clean.starts_with(|c: char| c.is_ascii_lowercase()) && clean.len() <= 129).then_some(clean)
 }
+fn tipped(element: Div, key: String, tip: String) -> Row {
+    element
+        .id(key)
+        .aria_label(tip.clone())
+        .tooltip(move |_, cx| cx.new(|_| ui::overlay::Tooltip(tip.clone())).into())
+}
+fn updated(v: &Value) -> String {
+    chrono::DateTime::parse_from_rfc3339(s(v))
+        .map(|d| {
+            format!(
+                "Updated {}",
+                d.with_timezone(&chrono::Local).format("%b %-d, %Y, %H:%M")
+            )
+        })
+        .unwrap_or_default()
+}
+fn count_tip(n: usize, empty: &str, prefix: &str, noun: &str) -> String {
+    if n == 0 {
+        empty.into()
+    } else {
+        format!("{prefix}{n} {noun}{}", if n == 1 { "" } else { "s" })
+    }
+}
+#[std::prelude::v1::test]
+fn counts_and_update_labels() {
+    assert_eq!(count_tip(0, "No steps yet", "", "step"), "No steps yet");
+    assert_eq!(count_tip(1, "", "In ", "workflow"), "In 1 workflow");
+    assert_eq!(count_tip(2, "", "", "trigger"), "2 triggers");
+    assert!(updated(&Value::Null).is_empty());
+    assert!(updated(&json!("2026-01-01T00:00:00Z")).starts_with("Updated "));
+}
 fn age(v: &Value) -> String {
     let Ok(t) = chrono::DateTime::parse_from_rfc3339(s(v)) else {
         return String::new();
@@ -554,6 +585,7 @@ impl Ops {
             "V006" if self.tab == "Runs" => {
                 save!(self, cx, get_events_id_tasks(&key), |o, d, _| {
                     o.data["tasks"] = d["tasks"].clone();
+                    o.data["runsError"] = Value::Null;
                     o.data["made"] = d["made"].clone()
                 })
             }
@@ -712,6 +744,16 @@ impl Ops {
                     if key == "workflow-text" {
                         e.code_face = Some(ui::fonts::system_mono())
                     }
+                    e.placeholder=match (self.panel.as_str(),key) {
+                        ("Guidelines","guide")=>Some("The commit SHA, the failing job's name and a link to its log."),
+                        ("Trigger","title")=>Some("Review the latest deploy"),
+                        ("Trigger","body")=>Some("Look into the failed deploy below and open a fix.\n\n{{EVENT_PAYLOAD}}"),
+                        ("Step","title")=>Some("Update the changelog"),
+                        ("Step","body")=>Some("What should the agent do when this fires?"),
+                        ("New workflow"|"Edit workflow","description")=>Some("What this workflow does"),
+                        ("New workflow"|"Edit workflow","name")=>Some("release_pipeline"),
+                        _=>None,
+                    };
                     e.set_value(initial, cx);
                     e
                 });
@@ -770,7 +812,7 @@ impl Ops {
         let h = if self.narrow { 22.5 } else { 30. };
         col()
             .flex_1()
-            .gap(px(4.))
+            .gap(px(2.))
             .child(
                 line()
                     .gap(px(6.))
@@ -781,7 +823,7 @@ impl Ops {
                     .child(
                         self.link("", path.to_owned(), cx)
                             .aria_label(root.to_owned())
-                            .child(ui::rows::letterspaced(root, -size * 0.05))
+                            .child(ui::rows::letterspaced(root, -size * 0.025))
                             .font_weight(FontWeight::BLACK)
                             .px_0()
                             .h(px(h))
@@ -794,9 +836,9 @@ impl Ops {
                             .font_weight(FontWeight::BLACK)
                             .truncate()
                             .child(
-                                ui::rows::letterspaced(&title, -size * 0.045)
+                                ui::rows::letterspaced(&title, -size * 0.025)
                                     .relative()
-                                    .top(px(2.)),
+                                    .top(px(0.)),
                             ),
                     ),
             )
@@ -809,7 +851,11 @@ impl Ops {
         let mut bar = line()
             .id("page-tabs")
             .role(Role::TabList)
-            .aria_label("Sections")
+            .aria_label(if events {
+                "Events or hooks"
+            } else {
+                "Sections"
+            })
             .gap_0()
             .p(px(if events { 3. } else { 4. }))
             .border_1()
@@ -845,6 +891,9 @@ impl Ops {
                         } else {
                             o.close();
                         }
+                        if o.key == "V006" {
+                            o.fields.remove("search");
+                        }
                         o.selected = 0;
                         o.tab = t.into()
                     }
@@ -856,11 +905,15 @@ impl Ops {
                 .min_w(px(if events {
                     75.
                 } else if t == "Configure" {
-                    107.
+                    101.
                 } else if t == "Triggers" {
-                    96.
+                    92.
+                } else if self.key == "V029" && t == "Graph" {
+                    79.
+                } else if self.key == "V029" && t == "Text" {
+                    67.
                 } else {
-                    71.7
+                    72.
                 }))
                 .text_size(px(if events { 11. } else { 10. }))
                 .text_color(rgb(if active { self.p.ink } else { self.p.quiet }))
@@ -1093,17 +1146,33 @@ impl Ops {
                             .when(self.narrow, |d| d.flex_col_reverse().items_stretch())
                             .bg(rgb(if dark { 0x121215 } else { 0xfbfcfd }))
                             .py(px(12.))
-                            .when(event && !self.narrow, |d| {
-                                d.child(
-                                    text(
-                                        shortcut_hint!("", enter, " to create · Esc to cancel"),
-                                        10.,
-                                        15.,
-                                        p.muted,
+                            .when(
+                                (event || matches!(self.panel.as_str(), "Trigger" | "Guidelines"))
+                                    && !self.narrow,
+                                |d| {
+                                    d.child(
+                                        text(
+                                            if event {
+                                                shortcut_hint!(
+                                                    "",
+                                                    enter,
+                                                    " to create · Esc to cancel"
+                                                )
+                                            } else {
+                                                shortcut_hint!(
+                                                    "",
+                                                    enter,
+                                                    " to save · Esc to cancel"
+                                                )
+                                            },
+                                            10.,
+                                            15.,
+                                            p.muted,
+                                        )
+                                        .flex_1(),
                                     )
-                                    .flex_1(),
-                                )
-                            })
+                                },
+                            )
                             .border_t_1()
                             .border_color(rgb(if dark { p.line } else { 0xf3f4f6 }))
                             .justify_end()
@@ -1170,11 +1239,15 @@ impl Ops {
             if !self.navigation.has_dialog() {
                 w.focus(&self.focus, cx)
             }
-        } else if self.panel == "New event"
+        } else if matches!(self.panel.as_str(), "New event" | "Trigger" | "Guidelines")
             && key == "enter"
             && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
         {
-            events::create(self, cx)
+            match self.panel.as_str() {
+                "Trigger" => event_detail::save_trigger(self, cx),
+                "Guidelines" => event_detail::save_guidelines(self, cx),
+                _ => events::create(self, cx),
+            }
         } else if !self.panel.is_empty() {
             return;
         } else if key == "down" && !self.links.is_empty() {
@@ -1193,6 +1266,9 @@ impl Ops {
             }
         } else if key == "c" && e.keystroke.modifiers == Modifiers::default() {
             match self.key {
+                "V006" if self.tab == "Triggers" => {
+                    self.open("Trigger", json!({"assignee":"agent"}))
+                }
                 "V007" => self.open("New event", Value::Null),
                 "V030" => self.open("New workflow", json!({})),
                 "V012" => self.go("/events/hooks/new".into(), cx),
@@ -1236,6 +1312,13 @@ impl Render for Ops {
         if !self.error.is_empty() {
             page = page.child(
                 wrap()
+                    .when(self.data.is_null(), |d| {
+                        d.child(self.note(match self.key {
+                            "V007" => "The events didn't load",
+                            "V030" => "The workflows didn't load",
+                            _ => "",
+                        }))
+                    })
                     .child(text(self.error.clone(), 13., 20., 0xef4444))
                     .child(self.action("retry", "Try again", cx, |o, cx| {
                         if !o.panel.is_empty() {

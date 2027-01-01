@@ -5,7 +5,7 @@
 //! V007 · Events
 use super::*;
 pub(super) fn demo(_: &str) -> Value {
-    json!({"events":[{"name":"observation_ready","id":"e0","payloadGuidelines":"Include the field and exposure time","triggerCount":1,"workflowCount":1},{"id":"e1","name":"sky_clear","payloadGuidelines":"Report seeing conditions"}],"registrations":[{"hookName":"Alerts","routes":{"alert":"e0"}}]})
+    json!({"events":[{"name":"observation_ready","id":"e0","payloadGuidelines":"Include the field and exposure time","triggerCount":1,"workflowCount":1},{"id":"e1","name":"sky_clear","payloadGuidelines":""}],"registrations":[{"hookName":"Alerts","routes":{"alert":"e0"}}]})
 }
 pub(super) async fn load(api: Api, _: &str) -> Result<Value> {
     let (events, regs, hooks) = tokio::try_join!(
@@ -188,7 +188,8 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             for (k, w) in [("triggerCount", 64.), ("workflowCount", 80.)] {
                 let n = count(&v[k]);
                 if !o.narrow {
-                    row = row.child(slot(if n > 0 { n.to_string() } else { String::new() }, w))
+                    let tip=if k=="triggerCount"{count_tip(n,"No triggers","","trigger")}else{count_tip(n,"In no workflow","In ","workflow")};
+                    row = row.child(tipped(slot(if n > 0 { n.to_string() } else { String::new() }, w),format!("{k}-{}",id(v)),tip))
                 } else if n > 0 {
                     row=row.child(o.compact_count(n,if k=="triggerCount"{ui::icons::TRIGGER}else{ui::icons::WORKFLOW}))
                 }
@@ -200,9 +201,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     .filter_map(|r| s(&r["hookName"]).chars().next())
                     .take(3)
                     .collect::<String>();
+                let names=regs.iter().filter(|r|fires(r,v)).map(|r|format!("{} ({})",name(r),s(&r["hookName"]))).collect::<Vec<_>>();
                 row = row
-                    .child(slot(hooks, 64.))
-                    .child(slot(age(&v["updatedAt"]), 64.))
+                    .child(tipped(slot(hooks,64.),format!("hooks-{}",id(v)),if names.is_empty(){"No hook fires it".into()}else{format!("Fired by {}",names.join(", "))}))
+                    .child(tipped(slot(age(&v["updatedAt"]),64.),format!("updated-{}",id(v)),updated(&v["updatedAt"])))
             }
             row.child(o.list_delete(v, cx)).into_any_element()
         }));

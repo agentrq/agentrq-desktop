@@ -12,6 +12,9 @@ pub(super) fn demo(key: &str) -> Value {
         .iter()
         .find(|e| id(e) == key)
         .unwrap_or(&base["events"][0]);
+    if key == "e1" {
+        return json!({"event":event,"events":base["events"],"workspaces":[{"id":"w0","name":"Observatory"}],"tasks":[],"triggers":[]});
+    }
     json!({"event":event,"events":base["events"],"workspaces":[{"id":"w0","name":"Observatory"}],"triggers":[{"id":"t0","workspaceId":"w0","assignee":"agent","title":"Check the northern field","body":"Review {{EVENT_PAYLOAD}}"}],"tasks":[{"id":"t0","workspaceId":"w0","title":"Check the northern field","status":"ongoing"}]})
 }
 // Teams can be absent on a personal server. A failure to load project
@@ -43,15 +46,22 @@ async fn projects(api: &Api) -> Result<Vec<Value>> {
     Ok(result)
 }
 pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
-    let (ev, all, ws, tr, runs) = tokio::try_join!(
+    let (ev, all, ws, tr, runs) = tokio::join!(
         get_events_id(key).send(&api),
         get_events().send(&api),
         get_workspaces().send(&api),
         get_events_id_triggers(key).send(&api),
         get_events_id_tasks(key).send(&api)
-    )?;
+    );
+    let ev = ev?;
+    let all = all?;
+    let ws = ws?;
+    let trigger_error = tr.as_ref().err().map(ToString::to_string);
+    let runs_error = runs.as_ref().err().map(ToString::to_string);
+    let triggers = tr.ok().and_then(|v| v.event_triggers);
+    let runs = runs.ok().unwrap_or_default();
     Ok(
-        json!({"projects":projects(&api).await.unwrap_or_default(),"event":ev.event,"events":all.events,"workspaces":ws.workspaces,"triggers":tr.event_triggers,"tasks":runs.tasks,"made":runs.made}),
+        json!({"triggerError":trigger_error,"runsError":runs_error,"projects":projects(&api).await.unwrap_or_default(),"event":ev.event,"events":all.events,"workspaces":ws.workspaces,"triggers":triggers,"tasks":runs.tasks,"made":runs.made}),
     )
 }
 fn task_body(item: &Value, title: String, body: String) -> Option<Value> {
@@ -349,32 +359,20 @@ impl Ops {
             .map(|v| (id(v), name(v)))
             .collect();
         if empty {
-            choices.insert(0, (String::new(), "None".into()))
+            choices.insert(
+                0,
+                (
+                    String::new(),
+                    match (key, self.panel.as_str()) {
+                        ("startEventId", "Edit workflow") => "None: nothing can run it",
+                        ("startEventId", _) => "Choose later",
+                        _ => "None",
+                    }
+                    .into(),
+                ),
+            )
         }
         self.choice(key, label, choices, cx)
-    }
-    pub(super) fn toggle(&self, k: &'static str, label: &str, cx: &Cx) -> Row {
-        let set = self.item[k] == true;
-        self.action(
-            k,
-            format!("{} {label}", if set { "✓" } else { "○" }),
-            cx,
-            move |o, _| o.item[k] = json!(!set),
-        )
-    }
-    pub(super) fn markdown(&self, body: &str, cx: &mut Cx) -> Div {
-        let view = content::View::new(
-            self.p,
-            std::rc::Rc::new(|a, _, cx| {
-                if let content::Action::Link(url) = a
-                    && (url.starts_with("https://") || url.starts_with("http://"))
-                {
-                    cx.open_url(&url)
-                }
-            }),
-            cx,
-        );
-        content::Document::parse(body).view(&view)
     }
     pub(super) fn task_form(&mut self, cx: &mut Cx) -> Div {
         let item = self.item.clone();
@@ -393,11 +391,34 @@ impl Ops {
                 }
             }
         }
+        let step = self.panel == "Step";
+        let project = s(&item["workspaceId"]).starts_with("project:");
+        let intro = if step {
+            format!(
+                "When {} fires, create this task.",
+                workflows::lookup(&self.data, "events", s(&item["eventId"]))
+            )
+        } else if label == "Workspace" {
+            "Each time this event fires, a task is created in the workspace you pick.".into()
+        } else {
+            "Each time this event fires, a task is created in the workspace you pick, or an issue in the project.".into()
+        };
         let mut form = col()
             .gap(px(10.))
+            .child(self.note(intro))
             .child(self.choice("workspaceId", label, targets, cx))
             .child(self.input("title", "Title", s(&item["title"]), 1, cx))
-            .child(self.input("body", "Details", s(&item["body"]), 6, cx));
+            .child(self.input(
+                "body",
+                if project {
+                    "Description"
+                } else {
+                    "Instructions"
+                },
+                s(&item["body"]),
+                5,
+                cx,
+            ));
         if let Some(clashes) = item["clashes"].as_object() {
             for (key, value) in clashes {
                 let keep = key.clone();
@@ -440,13 +461,20 @@ impl Ops {
                 );
             }
         }
-        let mut insert = wrap();
+        let mut insert = wrap().id("insert-vars").aria_label("Insert a variable");
         for (key, what, token) in [
             ("title", "Event subject", "{{EVENT_SUBJECT}}"),
             ("body", "Event payload", "{{EVENT_PAYLOAD}}"),
             ("body", "Event FAQ", "{{EVENT_FAQ}}"),
         ] {
             let editor = self.fields[key].clone();
+            let tip = match key {
+                "title" => {
+                    "The event's one-line subject, such as Jira issue ABC-1234: inserts {{EVENT_SUBJECT}}"
+                }
+                _ if token == "{{EVENT_PAYLOAD}}" => "What the publisher sent with the event",
+                _ => "The questions and answers sent with the event",
+            };
             insert = insert.child(
                 button(token, what, self.p, move |_, w, cx| {
                     cx.stop_propagation();
@@ -462,13 +490,45 @@ impl Ops {
                 } else {
                     0x7f22fe
                 }))
-                .child(what),
+                .tooltip(move |_, cx| cx.new(|_| ui::overlay::Tooltip(tip.into())).into())
+                .child(if step { token } else { what }),
             );
         }
-        if s(&item["workspaceId"]).starts_with("project:") {
-            return form.child(insert);
+        form = form.child(insert);
+        if !step {
+            form=form.child(self.note("{{EVENT_SUBJECT}} becomes the event's one-line subject, such as Jira issue ABC-1234."))
+                .child(self.note("{{EVENT_PAYLOAD}} becomes what the publisher sent with the event, {{EVENT_FAQ}} the questions and answers that came with it."));
+            if !self.val("body", cx).contains("{{EVENT_PAYLOAD}}") {
+                let editor = self.fields["body"].clone();
+                form = form.child(
+                    wrap()
+                        .child(self.note(if project {
+                            "This issue won't include what the event carried."
+                        } else {
+                            "This task won't include what the event carried."
+                        }))
+                        .child(
+                            button(
+                                "insert-missing-payload",
+                                "Insert the payload",
+                                self.p,
+                                move |_, w, cx| {
+                                    cx.stop_propagation();
+                                    editor.update(cx, |e, cx| {
+                                        e.replace_text_in_range(None, "{{EVENT_PAYLOAD}}", w, cx)
+                                    });
+                                    w.focus(&editor.focus_handle(cx), cx)
+                                },
+                            )
+                            .child("Insert the payload"),
+                        ),
+                );
+            }
         }
-        form = form.child(insert).child(self.choice(
+        if project {
+            return form;
+        }
+        form = form.child(self.choice(
             "assignee",
             "Who works on it",
             vec![
@@ -478,13 +538,43 @@ impl Ops {
             cx,
         ));
         if item["assignee"] != "human" {
-            form = form.child(self.toggle(
-                "allowAllCommands",
-                "Allow all commands without approval",
-                cx,
-            ))
+            let on = item["allowAllCommands"] == true;
+            form = form
+                .child(self.note("The workspace's agent picks the task up and works on it."))
+                .child(self.note("YOLO mode"))
+                .child(
+                    line().children([(true, "On"), (false, "Off")].map(|(value, label)| {
+                        self.action(format!("yolo-{value}"), label, cx, move |o, _| {
+                            o.item["allowAllCommands"] = json!(value)
+                        })
+                        .when(on == value, |d| {
+                            d.bg(rgb(self.p.hover))
+                                .border_1()
+                                .border_color(rgb(self.p.line))
+                        })
+                    })),
+                )
+                .child(self.note(if step {
+                    "With YOLO mode on, the agent runs every command without asking you first."
+                } else {
+                    "The agent runs every command without asking you first."
+                }));
+            if on && !step {
+                form=form.child(text("These tasks can carry text from whoever fired the event, an outside service through a hook included. Turn this on only if you trust them all.",12.,18.,if self.p.stage==ui::theme::DARK.stage{0xffb900}else{0xbb4d00}).font_weight(FontWeight::SEMIBOLD));
+            }
+        } else {
+            form = form.child(self.note("The task waits for you. No agent works on it."));
         }
-        form.child(self.options("emitEventId", "Event on completion", "events", true, cx))
+        if step || list(&self.data["events"]).iter().any(|v| id(v) != self.id) {
+            form = form.child(self.options(
+                "emitEventId",
+                "When the task is completed, fire",
+                "events",
+                true,
+                cx,
+            ));
+        }
+        form
     }
     pub(super) fn task_input(&mut self, cx: &Cx) -> Option<Value> {
         if self.item["clashes"]
@@ -506,11 +596,23 @@ impl Ops {
     }
     pub(super) fn runs(&mut self, cx: &mut Cx) -> Div {
         let q = self.val("search", cx).to_lowercase();
+        if let Some(error) = self.data["runsError"].as_str() {
+            return col().child(self.note(error.to_owned())).child(self.action(
+                "retry-runs",
+                "Try again",
+                cx,
+                Ops::reload,
+            ));
+        }
+        let made = !list(&self.data["made"]["issues"]).is_empty();
         let mut rows = col().gap(px(8.)).child(
             line()
                 .child(
                     grow()
-                        .child(text("Runs", 14., 20., self.p.ink).font_weight(FontWeight::BOLD))
+                        .child(
+                            text(if made { "Issues" } else { "Runs" }, 14., 20., self.p.ink)
+                                .font_weight(FontWeight::BOLD),
+                        )
                         .child(self.note(if self.key == "V029" {
                             "The tasks this workflow’s steps made, newest first."
                         } else {
@@ -525,6 +627,10 @@ impl Ops {
         );
         let mut found = false;
         for issues in [true, false] {
+            if !issues && made && !list(&self.data["tasks"]).is_empty() {
+                rows =
+                    rows.child(text("Tasks", 14., 20., self.p.ink).font_weight(FontWeight::BOLD));
+            }
             let items = if issues {
                 &self.data["made"]["issues"]
             } else {
@@ -620,6 +726,86 @@ impl Ops {
         rows
     }
 }
+pub(super) const PAUSED_SINCE_LEFT: &str = "Paused since its person left the account: it makes nothing until an admin starts it again under Paused work";
+
+fn who(row: &Value) -> &'static str {
+    if !s(&row["targetKind"]).is_empty() {
+        "Issue"
+    } else if row["assignee"] == "human" {
+        "Human"
+    } else if row["allowAllCommands"] == true {
+        "Agent · YOLO"
+    } else {
+        "Agent"
+    }
+}
+
+fn matches_trigger(v: &Value, place: &str, fires: &str, q: &str) -> bool {
+    let actor = if who(v) == "Human" {
+        "human person"
+    } else {
+        who(v)
+    };
+    [
+        s(&v["title"]),
+        s(&v["body"]).lines().next().unwrap_or_default(),
+        place,
+        fires,
+        actor,
+    ]
+    .iter()
+    .any(|v| v.to_lowercase().contains(q))
+}
+
+#[std::prelude::v1::test]
+fn trigger_search_covers_who_where_and_next_event() {
+    let mut v = json!({"assignee":"agent","allowAllCommands":true,"body":"Check logs\nprivate"});
+    for query in ["agent", "yolo", "logs", "here", "next"] {
+        assert!(matches_trigger(&v, "Here", "Next", query));
+    }
+    assert!(!matches_trigger(&v, "", "", "private"));
+    v["assignee"] = json!("human");
+    assert!(matches_trigger(&v, "", "", "person"));
+    assert!(!matches_trigger(&v, "", "", "yolo"));
+    v["targetKind"] = json!("project");
+    assert_eq!(who(&v), "Issue");
+}
+
+pub(super) fn save_trigger(o: &mut Ops, cx: &mut Cx) {
+    let Some(payload) = o.task_input(cx) else {
+        return;
+    };
+    let key = id(&o.item);
+    if key.is_empty() {
+        save!(
+            o,
+            cx,
+            post_events_id_triggers(&o.id, &Default::default()).json(&payload),
+            Ops::saved
+        )
+    } else {
+        o.update_task(cx)
+    }
+}
+pub(super) fn save_guidelines(o: &mut Ops, cx: &mut Cx) {
+    let v = o.val("guide", cx);
+    save!(
+        o,
+        cx,
+        patch_events_id(
+            &o.id,
+            &PatchEventsIdBody {
+                payload_guidelines: Some(v.clone()),
+                ..Default::default()
+            }
+        ),
+        move |o, d, cx| {
+            o.data["event"]["payloadGuidelines"] = json!(v);
+            o.saved(d, cx)
+        }
+    )
+}
+
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let event = o.data["event"].clone();
     if event.is_null() {
@@ -627,17 +813,19 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     }
     let tabs = || o.tabs(&["Configure", "Triggers", "Runs"], cx);
     let header = line()
+        .gap(px(2.))
         .child(o.detail_heading("Events", "/events", name(&event), "", cx))
-        .when(!o.narrow, |d| d.child(tabs()))
+        .when(!o.narrow, |d| d.child(tabs().mr(px(14.))))
         .child(
             o.action("edit", "", cx, |o, _| {
                 o.tab = "Configure".into();
                 o.open("Guidelines", Value::Null)
             })
+            .h(px(24.))
             .aria_label("Edit payload guidelines")
             .child(icon(PENCIL, 16., o.p.muted)),
         )
-        .child(o.delete(&event, cx));
+        .child(o.delete(&event, cx).h(px(24.)));
     let mut page = col().flex_none().gap(px(32.)).child(
         col()
             .gap(px(12.))
@@ -689,92 +877,155 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 let body = o.task_form(cx);
                 return page.child(o.form(
                     if id(&o.item).is_empty() {
-                        "Add trigger"
+                        "New trigger"
                     } else {
                         "Edit trigger"
                     },
                     body,
-                    "Save trigger",
-                    cx,
-                    |o, cx| {
-                        let Some(payload) = o.task_input(cx) else {
-                            return;
-                        };
-                        let key = id(&o.item);
-                        if key.is_empty() {
-                            save!(
-                                o,
-                                cx,
-                                post_events_id_triggers(&o.id, &Default::default()).json(&payload),
-                                Ops::saved
-                            )
-                        } else {
-                            o.update_task(cx)
-                        }
+                    if id(&o.item).is_empty() {
+                        "Create trigger"
+                    } else {
+                        "Save trigger"
                     },
+                    cx,
+                    save_trigger,
                 ));
             }
-            let rows = list(&o.data["triggers"]);
+            let has_rows = !list(&o.data["triggers"]).is_empty();
+            let mut toolbar=wrap().child(grow().child(text("Triggers",14.,20.,o.p.ink).font_weight(FontWeight::BOLD))
+                .child(o.note(if list(&o.data["projects"]).is_empty(){"Each one creates a task in a workspace when this event fires."}else{"Each one creates a task in a workspace or an issue in a project when this event fires."})));
+            if has_rows {
+                toolbar = toolbar.child(o.search("triggers", cx));
+            }
             page = page.child(
-                line()
-                    .justify_end()
-                    .child(o.primary("+  Add trigger", cx, add)),
+                toolbar.child(
+                    o.primary(if o.narrow { "+" } else { "+  Add trigger" }, cx, add)
+                        .aria_label("Add trigger"),
+                ),
             );
-            if rows.is_empty() {
-                page = page.child(
-                    o.note("Firing this event does nothing until a trigger turns it into work.")
-                        .text_center(),
-                )
+            if let Some(error) = o.data["triggerError"].as_str() {
+                return page
+                    .child(o.note("The triggers didn't load"))
+                    .child(o.note(error.to_owned()))
+                    .child(o.action("retry-triggers", "Try again", cx, Ops::reload));
             }
-            for v in rows {
-                let mut item = v.clone();
+            if !has_rows {
+                return page.child(col().items_center().gap(px(8.)).child(text("No triggers yet",14.,20.,o.p.ink).font_weight(FontWeight::SEMIBOLD))
+                .child(o.note("Firing this event does nothing until a trigger turns it into work. An agent adds one with events createTrigger.").max_w(px(448.)).text_center()).child(o.primary("+  Add trigger",cx,add)));
+            }
+            let query = o.val("search", cx);
+            let q = query.to_lowercase();
+            let mut groups = std::collections::BTreeMap::new();
+            for v in list(&o.data["triggers"]) {
                 let project = v["targetKind"] == "project";
-                if project {
-                    item["workspaceId"] = json!(format!("project:{}", s(&v["targetId"])));
-                    item["targetKind"] = Value::Null;
-                }
-                let ws = list(&o.data[if project { "projects" } else { "workspaces" }])
+                let place = list(&o.data[if project { "projects" } else { "workspaces" }])
                     .iter()
-                    .find(|w| w["id"] == v[if project { "targetId" } else { "workspaceId" }])
+                    .find(|w| w["id"] == v[if project { "targetId" } else { "workspaceId" }]);
+                let label = place.map(name).unwrap_or_else(|| {
+                    if project {
+                        "Project you cannot see".into()
+                    } else {
+                        "Workspace you cannot see".into()
+                    }
+                });
+                let fires = list(&o.data["events"])
+                    .iter()
+                    .find(|e| e["id"] == v["emitEventId"])
                     .map(name)
-                    .unwrap_or_else(|| s(&v["targetId"]).into());
-                page = page.child(
-                    line()
-                        .child(grow().child(s(&v["title"]).to_owned()).child(o.note(ws)))
-                        .when(project || !v["workspaceId"].is_null(), |d| {
-                            d.child(
-                                o.action(format!("edit-{}", id(v)), "Edit", cx, move |o, _| {
-                                    o.open("Trigger", item.clone())
-                                }),
-                            )
-                        })
-                        .child(o.delete(v, cx)),
-                )
+                    .unwrap_or_default();
+                if matches_trigger(v, &label, &fires, &q) {
+                    groups
+                        .entry((project, label))
+                        .or_insert_with(Vec::new)
+                        .push((v, fires, place.is_some_and(|w| w["archived"] == true)));
+                }
             }
-            page
+            if groups.is_empty() {
+                return page.child(o.note(format!("No trigger matches “{query}”.")));
+            }
+            let mut body = col().gap(px(4.));
+            for ((_, label), mut rows) in groups {
+                body = body.child(o.group(&label, rows.len(), "", cx));
+                if o.folded.contains(&label) {
+                    continue;
+                }
+                rows.sort_by(|a, b| s(&b.0["createdAt"]).cmp(s(&a.0["createdAt"])));
+                for (v, fires, archived) in rows {
+                    let mut item = v.clone();
+                    let project = v["targetKind"] == "project";
+                    if project {
+                        item["workspaceId"] = json!(format!("project:{}", s(&v["targetId"])));
+                        item["targetKind"] = Value::Null;
+                    }
+                    let tip = if s(&v["emitEventId"]).is_empty() {
+                        "Fires nothing once done".into()
+                    } else if fires.is_empty() {
+                        "The event it fired was deleted: edit the trigger to pick another".into()
+                    } else {
+                        format!("Fires {fires} once its work is done")
+                    };
+                    let mut info =
+                        wrap().child(text(s(&v["title"]).to_owned(), 13., 20., o.p.ink).truncate());
+                    let actor = who(v);
+                    let description = match actor {
+                        "Agent · YOLO" => "The agent runs every command without asking",
+                        "Human" => "Its task waits for a person",
+                        "Agent" => "An agent works on its task",
+                        _ => "It makes an issue in the project",
+                    };
+                    info = info.child(tipped(
+                        o.note(actor),
+                        format!("actor-{}", id(v)),
+                        description.into(),
+                    ));
+                    if archived || v["status"] == "paused" {
+                        info=info.child(tipped(o.note("Paused"),format!("pause-{}",id(v)),if v["status"]=="paused"{PAUSED_SINCE_LEFT}else{"The project is archived: it makes nothing until the project is unarchived"}.into()));
+                    }
+                    let next = if fires.is_empty() && !s(&v["emitEventId"]).is_empty() {
+                        "Deleted event".into()
+                    } else {
+                        fires
+                    };
+                    body = body.child(
+                        line()
+                            .child(
+                                grow().child(info).child(
+                                    o.note(
+                                        s(&v["body"]).lines().next().unwrap_or_default().to_owned(),
+                                    )
+                                    .truncate(),
+                                ),
+                            )
+                            .child(tipped(
+                                o.note(next).min_w(px(16.)).min_h(px(16.)),
+                                format!("fires-{}", id(v)),
+                                tip,
+                            ))
+                            .when(project || !v["workspaceId"].is_null(), |d| {
+                                d.child(o.action(
+                                    format!("edit-{}", id(v)),
+                                    "Edit",
+                                    cx,
+                                    move |o, _| o.open("Trigger", item.clone()),
+                                ))
+                            })
+                            .child(o.delete(v, cx)),
+                    )
+                }
+            }
+            page.child(body)
         }
         _ => {
             let value = s(&event["payloadGuidelines"]);
             if o.panel == "Guidelines" {
-                let body = o.input("guide", "Payload guidelines", value, 4, cx);
-                page.child(o.form("Edit guidelines", body, "Save", cx, |o, cx| {
-                    let v = o.val("guide", cx);
-                    save!(
-                        o,
-                        cx,
-                        patch_events_id(
-                            &o.id,
-                            &PatchEventsIdBody {
-                                payload_guidelines: Some(v.clone()),
-                                ..Default::default()
-                            }
-                        ),
-                        move |o, d, cx| {
-                            o.data["event"]["payloadGuidelines"] = json!(v);
-                            o.saved(d, cx)
-                        }
-                    )
-                }))
+                let body = o.input("guide", "Guidelines", value, 4, cx).child(o.note("Agents read this before they publish. Name the fields the triggered tasks need."));
+                page.child(o.form(
+                    "Edit payload guidelines",
+                    body,
+                    "Save guidelines",
+                    cx,
+                    save_guidelines,
+                ))
             } else {
                 page.child(
                     col()
@@ -782,21 +1033,37 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             text("Payload guidelines", 14., 20., o.p.ink)
                                 .font_weight(FontWeight::BOLD),
                         )
-                        .child(o.note(
-                            "What an agent includes in the payload when it publishes this event.",
-                        ))
+                        .child(text("What an agent includes in the payload when it publishes this event.",12.,16.,o.p.quiet).mt(px(2.)))
                         .when(value.is_empty(), |d| {
-                            d.child(o.action("add-guide", "Add guidelines", cx, |o, _| {
-                                o.open("Guidelines", Value::Null)
-                            }))
+                            d.child(
+                                wrap()
+                                    .mt(px(12.))
+                                    .gap(px(3.))
+                                    .border_1()
+                                    .border_dashed()
+                                    .border_color(rgb(o.p.line))
+                                    .rounded(px(12.))
+                                    .px(px(16.))
+                                    .py(px(12.))
+                                    .child(text("None yet, so agents choose what to send.",12.,16.,o.p.quiet))
+                                    .child(
+                                        o.action("add-guide", "Add guidelines", cx, |o, _| {
+                                            o.open("Guidelines", Value::Null)
+                                        })
+                                        .px_0()
+                                        .h(px(16.)).text_size(px(12.)).line_height(px(16.))
+                                        .underline()
+                                        .font_weight(FontWeight::BOLD),
+                                    ),
+                            )
                         })
                         .when(!value.is_empty(), |d| {
-                            d.child(
-                                o.card()
-                                    .mt(px(12.))
-                                    .py(px(12.))
-                                    .child(o.markdown(value, cx)),
-                            )
+                            d.child(o.card().mt(px(12.)).py(px(12.)).child(text(
+                                value.to_owned(),
+                                14.,
+                                20.,
+                                o.p.button,
+                            )))
                         }),
                 )
             }
