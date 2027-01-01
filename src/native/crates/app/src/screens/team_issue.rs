@@ -437,59 +437,49 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let project = format!("/teams/{team}/projects/{}", s(&issue["projectId"]));
     let mut b = col().gap(px(12.));
     let jump = project.clone() + "?tab=issues";
-    let mut header = row()
-        .group("issue-head")
-        .items_start()
+    let breadcrumb = row()
+        .flex_nowrap()
+        .min_w_0()
+        .gap(px(6.))
+        .child(
+            control(
+                p,
+                "issue-project",
+                s(&issue["projectName"]),
+                cx,
+                move |p, cx| p.go(&jump, cx),
+            )
+            .min_w_0()
+            .gap(px(6.))
+            .child(project_icon(p, issue, 14.))
+            .child(
+                p.help(s(&issue["projectName"]).to_owned())
+                    .min_w_0()
+                    .truncate(),
+            ),
+        )
+        .child(line("/", 12., 16., p.p.muted).flex_none())
+        .child(p.help(s(&issue["identifier"]).to_owned()).flex_none());
+    let title = control(p, "issue-title", "Edit issue", cx, |p, _| {
+        p.set_mode("edit")
+    })
+    .min_w_0()
+    .child(p.page_title(s(&issue["title"])));
+    let edit = header_action(p, "Edit issue", PENCIL, "issue-head", cx, |p, _| {
+        p.set_mode("edit")
+    });
+    let delete = header_action(p, "Delete issue", TRASH, "issue-head", cx, |p, _| {
+        p.set_mode("delete")
+    });
+    let actions = row()
+        .flex_none()
         .flex_nowrap()
         .child(
-            col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(if p.small { 14. } else { 4. }))
-                .when(p.small, |d| d.pt(px(9.)))
-                .child(
-                    row()
-                        .child(
-                            control(
-                                p,
-                                "issue-project",
-                                s(&issue["projectName"]),
-                                cx,
-                                move |p, cx| p.go(&jump, cx),
-                            )
-                            .child(project_icon(p, issue, 14.))
-                            .child(p.help(s(&issue["projectName"]).to_owned())),
-                        )
-                        .child(line("/", 12., 16., p.p.muted))
-                        .child(p.help(s(&issue["identifier"]).to_owned())),
-                )
-                .child(
-                    row()
-                        .flex_nowrap()
-                        .child(
-                            control(p, "issue-title", "Edit issue", cx, |p, _| {
-                                p.set_mode("edit")
-                            })
-                            .min_w_0()
-                            .child(p.page_title(s(&issue["title"]))),
-                        )
-                        .child(header_action(
-                            p,
-                            "Edit issue",
-                            PENCIL,
-                            "issue-head",
-                            cx,
-                            |p, _| p.set_mode("edit"),
-                        ))
-                        .child(header_action(
-                            p,
-                            "Delete issue",
-                            TRASH,
-                            "issue-head",
-                            cx,
-                            |p, _| p.set_mode("delete"),
-                        )),
-                ),
+            row()
+                .flex_nowrap()
+                .gap(px(4.))
+                .child(edit.size(px(32.)))
+                .child(delete.size(px(32.))),
         )
         .child(primary(
             p,
@@ -501,6 +491,34 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             "work",
             cx,
         ));
+    let mut header = if p.small {
+        col()
+            .group("issue-head")
+            .gap(px(8.))
+            .child(
+                row()
+                    .flex_nowrap()
+                    .gap(px(16.))
+                    .child(breadcrumb.flex_1())
+                    .child(actions),
+            )
+            .child(title)
+    } else {
+        row()
+            .group("issue-head")
+            .items_start()
+            .flex_nowrap()
+            .gap(px(16.))
+            .child(
+                col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .child(breadcrumb)
+                    .child(title),
+            )
+            .child(actions)
+    };
     let waiting = list(&data["blockedBy"])
         .iter()
         .filter(|v| !closed(v))
@@ -563,7 +581,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 } else {
                     document(p, &issue["description"], cx)
                 })
-                .child(dependencies(p, &data, "subIssues", cx).mt(px(30.)))
+                .child(dependencies(p, &data, "subIssues", cx).mt(px(28.)))
                 .child(section_title(p, "Worked on by", list(&data["tasks"]).len()).mt(px(28.)));
             if list(&data["tasks"]).is_empty() {
                 b = b.child(
@@ -642,7 +660,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     ),
                 );
             }
-            b = b.child(links(p, &data, true, cx).mt(px(34.)));
+            b = b.child(links(p, &data, true, cx).mt(px(35.)));
             let Some(history) = p.read(
                 "history",
                 json!({"activities":[{"id":"a1","actor":{"name":"Kai Patel"},"action":"created","createdAt":"2027-01-01T01:10:00Z"}]}),
@@ -704,7 +722,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 }))
             }
             b = if p.project_layout != Layout::Columns {
-                col().gap(px(32.)).child(panel).child(b)
+                col().gap(px(30.)).child(panel).child(b)
             } else {
                 div()
                     .flex()
@@ -841,7 +859,7 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 "milestoneId" => "No milestone",
                 "created" => "·",
                 "dueDate" => "No due date",
-                _ => "+  Add",
+                _ => "Add",
             }
             .into()
         } else {
@@ -913,6 +931,9 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 p.p.muted,
             ))
         })
+        .when(dependency, |d| {
+            d.child(ui::icons::icon(ui::icons::ADD, 14., p.p.quiet))
+        })
         .when(key == "dueDate", |d| {
             d.child(ui::icons::icon(
                 r#"<path stroke-width="1.75" d="M3 5h18v16H3zM3 10h18M8 3v4m8-4v4"/>"#,
@@ -925,7 +946,13 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 value,
                 12.,
                 16.,
-                if dependency { p.p.quiet } else { p.p.ink },
+                if dependency {
+                    p.p.quiet
+                } else if key == "dueDate" && empty {
+                    p.p.muted
+                } else {
+                    p.p.ink
+                },
             )
             .truncate(),
         );

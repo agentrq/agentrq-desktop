@@ -1842,7 +1842,7 @@ impl Desktop {
             .child(
                 group("Workspaces")
                     .mt(px(if team_mode { 10. } else { 4. }))
-                    .mb(px(4.))
+                    .mb(px(if team_mode { 6. } else { 4. }))
                     .child(fill())
                     .when(!team_mode, |d| {
                         d.child(

@@ -1476,7 +1476,7 @@ pub(super) fn secondary(p: &Page, title: &str, mode: &str, cx: &Ctx<Page>) -> Vi
         })
         .h(px(32.))
         .when(title.starts_with('+'), |d| {
-            d.child(icon(ui::icons::ADD, 14., p.p.quiet))
+            d.gap(px(6.)).child(icon(ui::icons::ADD, 14., p.p.quiet))
         })
         .child(line(
             title.trim_start_matches('+').trim().to_owned(),
@@ -1488,7 +1488,7 @@ pub(super) fn secondary(p: &Page, title: &str, mode: &str, cx: &Ctx<Page>) -> Vi
 }
 pub(super) fn section_title(p: &Page, title: &str, count: usize) -> View {
     row()
-        .gap(px(4.))
+        .gap(px(3.))
         .child(line(title.to_owned(), 12., 16., p.p.ink).font_weight(FontWeight::SEMIBOLD))
         .child(line(count.to_string(), 12., 16., p.p.muted))
 }
