@@ -147,7 +147,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let regs = list(&data["registrations"]);
     if regs.is_empty() {
         page = page.child(
-            col()
+            col().id("empty-actions")
                 .items_center()
                 .py(px(48.))
                 .gap(px(4.))

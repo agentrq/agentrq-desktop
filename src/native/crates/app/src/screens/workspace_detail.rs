@@ -134,6 +134,12 @@ async fn read(
         };
         tasks.extend(request.send(&api).await?.tasks.unwrap_or_default());
     }
+    // A task can change lanes between the reads above. Render the last
+    // version once, so two rows never share focus or an accessibility id.
+    let mut seen = std::collections::HashSet::new();
+    tasks.reverse();
+    tasks.retain(|t| seen.insert((t.workspace_id.clone(), t.id.clone())));
+    tasks.reverse();
     let session = r::get_workspaces_id_session(&id)
         .send(&api)
         .await

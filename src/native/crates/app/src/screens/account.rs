@@ -648,7 +648,7 @@ pub(crate) fn query(path: &str, key: &str) -> String {
         .map(|(_, v)| v.into_owned())
         .unwrap_or_default()
 }
-pub(super) fn explain(error: Error) -> String {
+pub(crate) fn explain(error: Error) -> String {
     match error {
         Error::Http(code, body) => body
             .pointer("/error/message")
@@ -774,6 +774,12 @@ impl Page {
             self.error = super::webhooks::THROTTLED.into();
             return;
         }
+        // The invitation's error panel is only mounted after the signed-in
+        // user read. Otherwise a failed user read would restart every frame.
+        if self.data["user"].is_null() && self.data["public"] != true {
+            self.error = explain(error);
+            return;
+        }
         if crate::router::resolve(&self.path).main == "AV001" {
             self.mode = if matches!(error, Error::Http(410, _)) {
                 "gone"
@@ -845,6 +851,9 @@ impl Page {
                 d.child(
                     line("Loading…", 14., 20., self.p.quiet)
                         .flex()
+                        .id("account-loading")
+                        .role(Role::Status)
+                        .aria_label("Loading…")
                         .items_center()
                         .gap(px(8.))
                         .child(ui::motion::spinner(self.p.quiet)),
@@ -1312,6 +1321,7 @@ impl Page {
             && let Some(data) = self.data.as_object_mut()
         {
             data.remove("subscriptions");
+            data.remove("cancelErrors");
         }
         self.mode = mode.into();
         self.property_fields.clear();

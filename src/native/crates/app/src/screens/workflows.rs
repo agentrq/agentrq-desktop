@@ -176,7 +176,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let all = list(&data["workflows"]);
     if all.is_empty() {
         return page.child(
-            col()
+            col().id("empty-actions")
                 .items_center()
                 .gap(px(12.))
                 .py(px(64.))

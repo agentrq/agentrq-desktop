@@ -893,7 +893,10 @@ impl Ops {
     }
     fn link(&self, label: impl Into<String>, path: impl Into<String>, cx: &Cx) -> Row {
         let path = path.into();
-        self.action(path.clone(), label, cx, move |o, cx| o.go(path.clone(), cx))
+        let label = label.into();
+        self.action(format!("{path}-{label}"), label, cx, move |o, cx| {
+            o.go(path.clone(), cx)
+        })
     }
     fn field(
         &mut self,
@@ -1618,7 +1621,12 @@ impl Render for Ops {
                             _ => "",
                         }))
                     })
-                    .child(text(self.error.clone(), 13., 20., 0xef4444))
+                    .child(
+                        text(self.error.clone(), 13., 20., 0xef4444)
+                            .id("operation-error")
+                            .role(Role::Alert)
+                            .aria_label(self.error.clone()),
+                    )
                     .child(self.action("retry", "Try again", cx, |o, cx| {
                         if !o.panel.is_empty() {
                             o.error.clear()
@@ -1664,6 +1672,9 @@ impl Render for Ops {
                 .gap(px(8.))
                 .child(ui::motion::spinner(self.p.muted))
                 .py(px(64.))
+                .id("operation-loading")
+                .role(Role::Status)
+                .aria_label("Loading…")
                 .text_center(),
             )
         }
