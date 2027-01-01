@@ -83,13 +83,42 @@ impl Saved {
     }
 }
 
+const BROWSER: &str = "side-panel";
+
+#[derive(Default, Debug, PartialEq, Clone)]
+pub struct Browser {
+    pub open: bool,
+    pub full: bool,
+    pub width: Option<f32>,
+    pub page: String,
+}
+impl Browser {
+    fn read(value: &str) -> Self {
+        let data = serde_json::from_str::<Value>(value).unwrap_or_default();
+        Self {
+            open: data["open"] == true,
+            full: data["full"] == true,
+            width: data["width"]
+                .as_f64()
+                .map(|v| v as f32)
+                .filter(|v| v.is_finite()),
+            page: data["page"]
+                .as_str()
+                .filter(|url| guest::restorable_page(url))
+                .unwrap_or_default()
+                .to_owned(),
+        }
+    }
+}
 pub(crate) enum Write {
+    Browser(Browser),
     Draft(String, String),
     Queue(String, Vec<Saved>),
 }
 
 #[derive(Default)]
 pub struct Drafts {
+    pub browser: Browser,
     initial: BTreeMap<String, String>,
     queues: BTreeMap<String, Vec<Value>>,
     writer: Option<std::sync::Arc<mpsc::Sender<Write>>>,
@@ -130,6 +159,12 @@ impl Drafts {
         Ok(Self::start(local, events))
     }
     pub(crate) fn start(mut local: Local, events: async_channel::Sender<Update>) -> Self {
+        let browser = local
+            .settings
+            .preferences
+            .get(BROWSER)
+            .map(|data| Browser::read(data))
+            .unwrap_or_default();
         let initial = local.settings.drafts.clone();
         let queues = local.settings.queues.clone();
         let (writer, rx) = mpsc::channel::<Write>();
@@ -137,6 +172,13 @@ impl Drafts {
             while let Ok(first) = rx.recv() {
                 for write in std::iter::once(first).chain(rx.try_iter()) {
                     match write {
+                        Write::Browser(state) => {
+                            let value = serde_json::json!({"open":state.open,"full":state.full,"width":state.width,"page":state.page});
+                            local
+                                .settings
+                                .preferences
+                                .insert(BROWSER.into(), value.to_string());
+                        }
                         Write::Draft(id, value) if value.is_empty() => {
                             local.settings.drafts.remove(&id);
                         }
@@ -159,10 +201,36 @@ impl Drafts {
             }
         });
         Self {
+            browser,
             initial,
             queues,
             writer: Some(writer.into()),
             join: Some(join),
+        }
+    }
+    pub fn browser_open(&mut self, open: bool) {
+        if self.browser.open != open {
+            self.browser.open = open;
+            self.save_browser();
+        }
+    }
+    pub fn browser_changed(&mut self, change: &guest::BrowserChange) {
+        match change {
+            guest::BrowserChange::Loaded(page) if *page != self.browser.page => {
+                self.browser.page.clone_from(page)
+            }
+            guest::BrowserChange::Layout(width, full)
+                if (*width, *full) != (self.browser.width, self.browser.full) =>
+            {
+                (self.browser.width, self.browser.full) = (*width, *full)
+            }
+            _ => return,
+        }
+        self.save_browser();
+    }
+    fn save_browser(&self) {
+        if let Some(writer) = &self.writer {
+            let _ = writer.send(Write::Browser(self.browser.clone()));
         }
     }
     pub fn launches(&self) -> crate::agent_picker::Launches {
@@ -288,5 +356,47 @@ fn queued_messages_outlive_the_app_with_their_files() {
         assert!(Saved::read(&value).unwrap().held);
     }
     assert!(Saved::read(&json!({"id": 1})).is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn browser_state_is_private_to_the_account_and_survives_close() {
+    let root = std::env::temp_dir().join(format!("browser-{}", getrandom::u64().unwrap()));
+    let open = |user| {
+        Drafts::start(
+            Local::open(&root, "p", "https://test.invalid", user, "").unwrap(),
+            async_channel::unbounded().0,
+        )
+    };
+    let mut a = open("one");
+    a.browser_open(true);
+    let page = "https://docs.test/start";
+    for _ in 0..2 {
+        a.browser_changed(&guest::BrowserChange::Loaded(page.into()));
+        a.browser_changed(&guest::BrowserChange::Layout(Some(472.), true));
+    }
+    drop(a);
+    let mut a = open("one");
+    assert_eq!(
+        a.browser,
+        Browser {
+            open: true,
+            full: true,
+            width: Some(472.),
+            page: page.into()
+        }
+    );
+    a.browser_open(false);
+    drop(a);
+    let a = open("one");
+    assert!(!a.browser.open);
+    assert_eq!(a.browser.page, page);
+    drop(a);
+    assert_eq!(open("two").browser, Browser::default());
+    assert_eq!(Browser::read("invalid"), Browser::default());
+    assert_eq!(
+        Browser::read(r#"{"page":"file:///tmp/x"}"#),
+        Browser::default()
+    );
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -294,6 +294,7 @@ impl Desktop {
                 }
                 self.connection.linked_addons = linked;
                 cx.set_global(drafts.launches());
+                self.panel = drafts.browser.open;
                 self.connection.drafts = drafts;
                 cx.set_global(terminal::SessionClient(api));
                 if let Some((profile, path)) = self.connection.resume.take()

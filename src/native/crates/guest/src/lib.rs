@@ -81,6 +81,51 @@ pub struct Closed;
 pub struct Download(pub String, pub std::sync::Arc<[u8]>);
 impl EventEmitter<Download> for Panel {}
 impl EventEmitter<Closed> for Panel {}
+pub enum BrowserChange {
+    Layout(Option<f32>, bool),
+    Loaded(String),
+}
+impl EventEmitter<BrowserChange> for Panel {}
+
+/// Persist only ordinary web destinations. A redirect may contain a temporary credential.
+pub fn restorable_page(page: &str) -> bool {
+    policy::web(page)
+        && url::Url::parse(page).is_ok_and(|u| {
+            u.fragment().is_none()
+                && !u.query_pairs().any(|(k, _)| {
+                    let key = k.to_ascii_lowercase();
+                    [
+                        "token",
+                        "code",
+                        "password",
+                        "secret",
+                        "signature",
+                        "state",
+                        "key",
+                        "auth",
+                    ]
+                    .iter()
+                    .any(|name| key.contains(name))
+                })
+        })
+}
+#[cfg(test)]
+mod browser_tests {
+    use super::restorable_page;
+    #[test]
+    fn browser_restore_excludes_private_urls() {
+        assert!(restorable_page("https://host.test/docs?page=2"));
+        for page in [
+            "file:///tmp/test",
+            "https://host.test/?access_token=x",
+            "https://host.test/?CODE=x",
+            "https://host.test/#token",
+            "https://me:abc@host.test/",
+        ] {
+            assert!(!restorable_page(page));
+        }
+    }
+}
 
 /// Vertical space shared by the page and the embedded card.
 #[derive(Clone, Copy, PartialEq)]
@@ -265,6 +310,13 @@ impl Panel {
     pub fn attachment(&self) -> bool {
         matches!(self.guest, Guest::Attachment(_))
     }
+    pub fn restore_layout(&mut self, width: Option<f32>, full: bool) {
+        self.width = width;
+        self.full = full;
+    }
+    fn layout_changed(&self, cx: &mut Context<Self>) {
+        cx.emit(BrowserChange::Layout(self.width, self.full));
+    }
     pub fn layout_width(&self, room: f32) -> f32 {
         if self.full {
             room
@@ -417,6 +469,9 @@ impl Panel {
                 self.next_history = Instant::now();
                 self.loading = false;
                 if policy::web(&url) {
+                    if self.login.is_none() && !self.attachment() && restorable_page(&url) {
+                        cx.emit(BrowserChange::Loaded(url.clone()));
+                    }
                     self.set_url(url, cx)
                 }
             }

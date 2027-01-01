@@ -1729,6 +1729,7 @@ impl Desktop {
     }
 
     pub(crate) fn close_guest(&mut self, cx: &mut Context<Self>) {
+        self.connection.drafts.browser_open(false);
         self.panel_url = None;
         self.request += 1;
         self.pending_file = None;
@@ -1743,6 +1744,7 @@ impl Desktop {
         let profile = self.profile.clone();
         if let Some(panel) = &self.guest {
             if !self.panel || self.pending_file.is_some() {
+                self.connection.drafts.browser_open(false);
                 self.guest
                     .take()
                     .unwrap()
@@ -1755,17 +1757,33 @@ impl Desktop {
             && self.guest.is_none()
             && let Ok(root) = system::directory()
         {
+            // Account authorization and attachment destinations are transient.
+            let remember = self.pending_file.is_none() && self.panel_url.is_none();
+            let state = &self.connection.drafts.browser;
             let destination = self
                 .pending_file
                 .take()
                 .map(guest::Guest::Attachment)
                 .unwrap_or_else(|| {
-                    guest::Guest::SidePanel(self.panel_url.take().unwrap_or_default())
+                    guest::Guest::SidePanel(
+                        self.panel_url.take().unwrap_or_else(|| state.page.clone()),
+                    )
                 });
             let panel =
                 cx.new(|cx| guest::Panel::new(destination, root, profile, self.dark, w, cx));
+            if remember {
+                panel.update(cx, |p, _| p.restore_layout(state.width, state.full));
+                self.connection.drafts.browser_open(true);
+                cx.subscribe(&panel, |this, source, event: &guest::BrowserChange, _| {
+                    if this.guest.as_ref() == Some(&source) {
+                        this.connection.drafts.browser_changed(event);
+                    }
+                })
+                .detach();
+            }
             cx.subscribe(&panel, |this, source, _: &guest::Closed, cx| {
                 if this.guest.as_ref() == Some(&source) {
+                    this.connection.drafts.browser_open(false);
                     this.guest = None;
                     this.panel = false;
                     cx.notify();

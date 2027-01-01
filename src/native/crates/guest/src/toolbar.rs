@@ -10,6 +10,67 @@ use ui::{
 };
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 
+fn site_label(origin: &str) -> &str {
+    origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+        .unwrap_or(origin)
+}
+
+fn permission(key: &str) -> (&str, &str) {
+    match key {
+        "camera" => ("Camera", "use your camera"),
+        "microphone" => ("Microphone", "use your microphone"),
+        "geolocation" => ("Location", "know your location"),
+        "notifications" => ("Notifications", "show notifications"),
+        "midi" => ("MIDI devices", "use your MIDI devices"),
+        "display-capture" => ("Screen sharing", "see your screen"),
+        "clipboard-read" => ("Clipboard", "read your clipboard"),
+        "idle-detection" => ("Idle detection", "know when you are away"),
+        "window-management" => ("Window management", "manage windows on your displays"),
+        "local-fonts" => ("Fonts", "use the fonts on this computer"),
+        "storage-access" => ("Cookies on other sites", "use its cookies on other sites"),
+        "pointer-lock" => ("Pointer lock", "hide and lock your pointer"),
+        "keyboard-lock" => ("Keyboard lock", "capture your keyboard shortcuts"),
+        "speaker-selection" => ("Speakers", "choose your speakers"),
+        other => (other, other),
+    }
+}
+fn permission_question(origin: &str, keys: &[String]) -> String {
+    let ask = if keys.len() == 2
+        && keys.iter().any(|k| k == "camera")
+        && keys.iter().any(|k| k == "microphone")
+    {
+        "use your camera and microphone".to_string()
+    } else {
+        keys.iter()
+            .map(|k| permission(k).1)
+            .collect::<Vec<_>>()
+            .join(" and ")
+    };
+    format!("{} wants to {ask}", site_label(origin))
+}
+
+#[cfg(test)]
+mod browser_tests {
+    use super::{permission, permission_question, site_label};
+    #[test]
+    fn site_and_permission_display() {
+        assert_eq!(site_label("http://host:443"), "host:443");
+        assert_eq!(site_label("unknown"), "unknown");
+        assert_eq!(permission("geolocation").0, "Location");
+        assert_eq!(permission("new").0, "new");
+        assert_eq!(
+            permission_question("https://host", &["microphone".into(), "camera".into()]),
+            "host wants to use your camera and microphone"
+        );
+        assert_eq!(
+            permission_question("https://host", &["clipboard-read".into()]),
+            "host wants to read your clipboard"
+        );
+    }
+}
+
 fn row() -> Div {
     div().flex().items_center().gap(px(4.))
 }
@@ -244,7 +305,10 @@ impl Panel {
             true,
             p,
             cx,
-            |this, _, _| this.full = !this.full,
+            |this, _, cx| {
+                this.full = !this.full;
+                this.layout_changed(cx);
+            },
         ))
         .child(close)
     }
@@ -300,18 +364,20 @@ impl Panel {
         let mut bar = row()
             .child(ui::rows::status_message(
                 "permission",
-                format!("Allow {} to use {}?", q.origin, q.keys.join(" and ")),
+                permission_question(&q.origin, &q.keys),
                 true,
             ))
             .px(px(12.))
             .py(px(8.))
             .bg(rgb(if self.dark { 0x452307 } else { 0xfffbeb }))
             .child(icon(PERMISSIONS_TOGGLE, 16., 0xd97706))
-            .child(div().flex_1().min_w_0().text_size(px(11.)).child(format!(
-                "Allow {} to use {}?",
-                q.origin,
-                q.keys.join(" and ")
-            )));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(11.))
+                    .child(permission_question(&q.origin, &q.keys)),
+            );
         for (label, allow) in [("Block", false), ("Allow", true)] {
             bar = bar.child(
                 text_action(label, p).on_click(cx.listener(move |this, _, _, cx| {
@@ -387,7 +453,9 @@ impl Panel {
                             .flex_1()
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(origin.clone()),
+                            .id(format!("site-{origin}"))
+                            .tooltip(ui::tooltip::title(origin.clone()))
+                            .child(site_label(&origin).to_owned()),
                     )
                     .child(text_action("Remove all", p).on_click(cx.listener(
                         move |this, _, _, cx| {
@@ -401,7 +469,11 @@ impl Panel {
                 list = list.child(
                     row()
                         .id(format!("{}:{}", origin, entry.permission))
-                        .child(div().flex_1().child(entry.permission.clone()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(permission(&entry.permission).0.to_owned()),
+                        )
                         .child(if entry.decision == PermissionDecision::Allow {
                             "Allowed"
                         } else {
@@ -608,6 +680,7 @@ impl Render for Panel {
                                 "end" | "enter" => None,
                                 _ => return,
                             };
+                            this.layout_changed(cx);
                             cx.stop_propagation();
                             cx.notify();
                         }))
@@ -641,7 +714,8 @@ impl Render for Panel {
                                 this.drag_origin = (e.click_count == 1)
                                     .then(|| width + ui::scale::units(e.position.x));
                                 if this.drag_origin.is_none() {
-                                    this.width = None
+                                    this.width = None;
+                                    this.layout_changed(cx);
                                 }
                                 cx.notify();
                             }),
@@ -666,6 +740,7 @@ impl Render for Panel {
                                 if phase.capture() {
                                     let _ = view.update(cx, |this, cx| {
                                         this.drag_origin = None;
+                                        this.layout_changed(cx);
                                         cx.notify()
                                     });
                                 }
