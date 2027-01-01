@@ -41,7 +41,49 @@ fn display(v: &Value) -> String {
         _ => v.to_string(),
     }
 }
+/// A registration can only be made for a hook that is turned on.
+fn offered(hooks: &[Value]) -> Vec<&Value> {
+    hooks.iter().filter(|h| h["enabled"] != false).collect()
+}
+/// What to say about the routed events that have a trigger in YOLO mode, by
+/// name: `yolo` says so for each event id looked up.
+fn yolo_warning(events: &[Value], routed: &[&str], yolo: &Value) -> Option<String> {
+    let risky: Vec<_> = events
+        .iter()
+        .filter(|e| routed.contains(&s(&e["id"])) && yolo[s(&e["id"])] == true)
+        .map(name)
+        .collect();
+    (!risky.is_empty()).then(|| {
+        format!(
+            "{} {} a trigger in YOLO mode, which runs every command without asking. Its tasks will contain text written by whoever can call this hook's URL. You can still save.",
+            risky.join(", "),
+            if risky.len() == 1 { "has" } else { "have" }
+        )
+    })
+}
 impl Ops {
+    /// Reads whether an event has a trigger that runs every command, once,
+    /// one event at a time, without holding up the form.
+    fn look_up_yolo(&mut self, event: String, cx: &mut Cx) {
+        if self.busy || self.flight.refreshing || !self.data["yolo"][&event].is_null() {
+            return;
+        }
+        self.data["yolo"][&event] = json!(false);
+        self.quiet = true;
+        let key = event.clone();
+        self.request(
+            cx,
+            move |api| async move {
+                // A failed read only leaves the warning out, as on the web.
+                let reply = get_events_id_triggers(&key).send(&api).await.ok();
+                Ok(json!(reply.and_then(|r| r.event_triggers).is_some_and(
+                    |t| t.iter().any(|t| t.allow_all_commands == Some(true))
+                )))
+            },
+            move |o, d, _| o.data["yolo"][&event] = json!(d == true),
+        );
+        self.quiet = false;
+    }
     pub(super) fn secret(&mut self, key: String, label: &str, generate: bool, cx: &mut Cx) -> Div {
         let agent_key = self.panel == "Sign in";
         let (editor, reveal) = self.secrets.entry(key.clone()).or_insert_with(|| {
@@ -138,7 +180,8 @@ impl Ops {
                     )),
             );
         let hooks = list(&data["hooks"]);
-        if hooks.is_empty() {
+        // A registration's hook is fixed, so editing keeps one since turned off.
+        if !editing && offered(hooks).is_empty() || hooks.is_empty() {
             return form
                 .child(col().gap(px(6.)).child(text("Hook *",12.,16.,self.p.ink).font_weight(FontWeight::BOLD))
                 .child(self.note("No hook is available yet. Your server’s operator adds the built-in ones.")))
@@ -148,7 +191,7 @@ impl Ops {
             let mut picker = col()
                 .gap(px(8.))
                 .child(text("Hook *", 12., 16., self.p.ink).font_weight(FontWeight::BOLD));
-            for h in hooks {
+            for h in offered(hooks) {
                 let k = id(h);
                 let selected = self.item["hookId"] == k;
                 picker = picker.child(
@@ -249,12 +292,31 @@ impl Ops {
                     form = form
                         .child(self.options(&route, &key, "events", true, cx))
                         .child(self.note(s(&ev["description"]).to_owned()));
-                    if list(&data["events"])
-                        .iter()
-                        .any(|v| v["id"] == self.item[&route] && v["allowAllCommands"] == true)
-                    {
-                        form = form.child(self.note("This event allows commands without approval."))
-                    }
+                }
+                let routed: Vec<String> = list(&hook["events"])
+                    .iter()
+                    .map(|ev| s(&self.item[format!("route-{}", name(ev))]).to_owned())
+                    .filter(|id| !id.is_empty())
+                    .collect();
+                for event in &routed {
+                    self.look_up_yolo(event.clone(), cx)
+                }
+                let routed: Vec<&str> = routed.iter().map(String::as_str).collect();
+                if let Some(warning) =
+                    yolo_warning(list(&data["events"]), &routed, &self.data["yolo"])
+                {
+                    let ink = if self.p.stage == ui::theme::DARK.stage {
+                        0xffb900
+                    } else {
+                        0xbb4d00
+                    };
+                    form = form.child(
+                        text(warning.clone(), 12., 18., ink)
+                            .id("yolo-warning")
+                            .role(Role::Alert)
+                            .aria_label(warning)
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
                 }
             }
         }
@@ -403,6 +465,31 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    #[test]
+    fn only_hooks_that_are_on_are_offered() {
+        let hooks = [
+            json!({"id":"a","enabled":true}),
+            json!({"id":"b","enabled":false}),
+            json!({"id":"demo"}),
+        ];
+        let ids: Vec<_> = super::offered(&hooks).iter().map(|h| &h["id"]).collect();
+        assert_eq!(ids, ["a", "demo"]);
+    }
+    #[test]
+    fn routes_to_yolo_events_are_named() {
+        let events = [
+            json!({"id":"e0","name":"push"}),
+            json!({"id":"e1","name":"fail"}),
+            json!({"id":"e2","name":"quiet"}),
+        ];
+        let yolo = json!({"e0":true,"e1":true,"e2":false});
+        let warning = |routed: &[&str]| super::yolo_warning(&events, routed, &yolo);
+        assert_eq!(warning(&["e2"]), None);
+        assert_eq!(warning(&[]), None);
+        assert!(warning(&["e1"]).unwrap().starts_with("fail has a trigger"));
+        let both = warning(&["e1", "e0", "e2"]).unwrap();
+        assert!(both.starts_with("push, fail have a trigger"));
+    }
     #[test]
     fn input_types() {
         let a = json!({"type":"array","items":"number"});
