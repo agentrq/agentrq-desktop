@@ -9,27 +9,11 @@
 //! simply there afterwards. Here the profile's session is the Rust jar, so the
 //! sign-in window's cookies are read once it is done and moved into the jar.
 
-use std::sync::Arc;
-use std::time::Duration;
-
 use agentrq_desktop_core::auth::{AUTH_COOKIE, Cookie, cookie_domain_matches, find_auth_cookie};
 use cookie_store::RawCookie;
 use url::Url;
 
 use crate::cookie_jar::ProfileJar;
-
-/// How long a webview may take over its cookies. Every await needs a deadline
-/// (`docs/agents/desktop.md`).
-pub const COOKIE_DEADLINE: Duration = Duration::from_secs(10);
-
-/// A webview's cookie store, as wry has it. Both calls wait on the webview,
-/// and on Windows they deadlock inside a webview callback (wry#583), so they
-/// are only ever made on a blocking thread of their own.
-pub trait CookieWebview: Send + Sync {
-    /// Every cookie in the store: `cookies()`, never `cookies_for_url` (WP0 S4).
-    fn cookies(&self) -> Vec<RawCookie<'static>>;
-    fn delete_cookie(&self, cookie: RawCookie<'static>);
-}
 
 /// A webview's cookie as core sees it.
 pub fn to_core(cookie: &RawCookie<'_>) -> Cookie {
@@ -96,89 +80,103 @@ fn for_jar(cookie: &RawCookie<'_>, host: &str) -> RawCookie<'static> {
     kept
 }
 
-/// What to hand `delete_cookie` for one cookie the webview reported.
-///
-/// wry builds the native cookie from `domain()`, which strips a leading dot,
-/// and the stores match the domain exactly: a `Domain=` cookie is kept as
-/// `.host`, a host-only one as `host`, and which it was is lost on the way
-/// out. So both are deleted. `domain()` strips one dot only, so two make it
-/// hand back `.host`.
-pub fn deletion_forms(cookie: &RawCookie<'_>) -> Vec<RawCookie<'static>> {
-    let plain = cookie.clone().into_owned();
-    let Some(domain) = cookie.domain() else {
-        return vec![plain];
-    };
-    let mut dotted = plain.clone();
-    dotted.set_domain(format!("..{domain}"));
-    vec![plain, dotted]
-}
-
-fn delete(webview: &dyn CookieWebview, cookies: &[RawCookie<'_>]) {
-    for cookie in cookies {
-        for form in deletion_forms(cookie) {
-            webview.delete_cookie(form);
-        }
-    }
-}
-
-/// `job` on a blocking thread, `false` if it is not done within `deadline`.
-async fn off_thread(deadline: Duration, job: Box<dyn FnOnce() -> bool + Send>) -> bool {
-    let job = tokio::task::spawn_blocking(job);
-    matches!(tokio::time::timeout(deadline, job).await, Ok(Ok(true)))
-}
-
-/// A finished sign-in window's cookies, and whether they came within
-/// `deadline`. A late read is still waited for: the sign-in has failed, but
-/// its session must leave the webview before the window closes, or it sits
-/// there in plaintext. A webview that never answers takes no delete anyway,
-/// and the person can close its window.
-pub async fn read(
-    webview: Arc<dyn CookieWebview>,
-    deadline: Duration,
-) -> (Vec<RawCookie<'static>>, bool) {
-    let mut job = tokio::task::spawn_blocking(move || webview.cookies());
-    let (done, in_time) = match tokio::time::timeout(deadline, &mut job).await {
-        Ok(done) => (done, true),
-        Err(_) => (job.await, false),
-    };
-    let cookies = done.unwrap_or_else(|error| {
-        eprintln!("[sign-in] could not read the window's cookies: {error}");
-        Vec::new()
-    });
-    (cookies, in_time)
-}
-
-/// Take `cookies` out of the webview's store, where they would sign the next
-/// sign-in straight back in. The wait covers sending the deletes, not their
-/// being done: the window's `close()` is sent after them on the same event
-/// loop, which handles them first. A close sent any other way could beat them,
-/// and the session would stay in the webview.
-pub async fn forget(webview: Arc<dyn CookieWebview>, cookies: Vec<RawCookie<'static>>) {
-    let sent = tokio::task::spawn_blocking(move || delete(&*webview, &cookies)).await;
-    if let Err(error) = sent {
-        eprintln!("[sign-in] could not delete the window's cookies: {error}");
-    }
-}
-
-/// Log Out: every cookie in the profile's webview store, as Electron clears
-/// its partition's, so the provider's (GitHub's, Google's) go too and the
-/// next sign-in asks who it is. Whether it was done in time.
-pub async fn clear(webview: Arc<dyn CookieWebview>, deadline: Duration) -> bool {
-    off_thread(
-        deadline,
-        Box::new(move || {
-            delete(&*webview, &webview.cookies());
-            true
-        }),
-    )
-    .await
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::vault::{Vault, random_key};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    /// How long a webview may take over its cookies. Every await needs a deadline
+    /// (`docs/agents/desktop.md`).
+    pub const COOKIE_DEADLINE: Duration = Duration::from_secs(10);
+
+    /// A webview's cookie store, as wry has it. Both calls wait on the webview,
+    /// and on Windows they deadlock inside a webview callback (wry#583), so they
+    /// are only ever made on a blocking thread of their own.
+    pub trait CookieWebview: Send + Sync {
+        /// Every cookie in the store: `cookies()`, never `cookies_for_url` (WP0 S4).
+        fn cookies(&self) -> Vec<RawCookie<'static>>;
+        fn delete_cookie(&self, cookie: RawCookie<'static>);
+    }
+
+    /// What to hand `delete_cookie` for one cookie the webview reported.
+    ///
+    /// wry builds the native cookie from `domain()`, which strips a leading dot,
+    /// and the stores match the domain exactly: a `Domain=` cookie is kept as
+    /// `.host`, a host-only one as `host`, and which it was is lost on the way
+    /// out. So both are deleted. `domain()` strips one dot only, so two make it
+    /// hand back `.host`.
+    pub fn deletion_forms(cookie: &RawCookie<'_>) -> Vec<RawCookie<'static>> {
+        let plain = cookie.clone().into_owned();
+        let Some(domain) = cookie.domain() else {
+            return vec![plain];
+        };
+        let mut dotted = plain.clone();
+        dotted.set_domain(format!("..{domain}"));
+        vec![plain, dotted]
+    }
+
+    fn delete(webview: &dyn CookieWebview, cookies: &[RawCookie<'_>]) {
+        for cookie in cookies {
+            for form in deletion_forms(cookie) {
+                webview.delete_cookie(form);
+            }
+        }
+    }
+
+    /// `job` on a blocking thread, `false` if it is not done within `deadline`.
+    async fn off_thread(deadline: Duration, job: Box<dyn FnOnce() -> bool + Send>) -> bool {
+        let job = tokio::task::spawn_blocking(job);
+        matches!(tokio::time::timeout(deadline, job).await, Ok(Ok(true)))
+    }
+
+    /// A finished sign-in window's cookies, and whether they came within
+    /// `deadline`. A late read is still waited for: the sign-in has failed, but
+    /// its session must leave the webview before the window closes, or it sits
+    /// there in plaintext. A webview that never answers takes no delete anyway,
+    /// and the person can close its window.
+    pub async fn read(
+        webview: Arc<dyn CookieWebview>,
+        deadline: Duration,
+    ) -> (Vec<RawCookie<'static>>, bool) {
+        let mut job = tokio::task::spawn_blocking(move || webview.cookies());
+        let (done, in_time) = match tokio::time::timeout(deadline, &mut job).await {
+            Ok(done) => (done, true),
+            Err(_) => (job.await, false),
+        };
+        let cookies = done.unwrap_or_else(|error| {
+            eprintln!("[sign-in] could not read the window's cookies: {error}");
+            Vec::new()
+        });
+        (cookies, in_time)
+    }
+
+    /// Take `cookies` out of the webview's store, where they would sign the next
+    /// sign-in straight back in. The wait covers sending the deletes, not their
+    /// being done: the window's `close()` is sent after them on the same event
+    /// loop, which handles them first. A close sent any other way could beat them,
+    /// and the session would stay in the webview.
+    pub async fn forget(webview: Arc<dyn CookieWebview>, cookies: Vec<RawCookie<'static>>) {
+        let sent = tokio::task::spawn_blocking(move || delete(&*webview, &cookies)).await;
+        if let Err(error) = sent {
+            eprintln!("[sign-in] could not delete the window's cookies: {error}");
+        }
+    }
+
+    /// Log Out: every cookie in the profile's webview store, as Electron clears
+    /// its partition's, so the provider's (GitHub's, Google's) go too and the
+    /// next sign-in asks who it is. Whether it was done in time.
+    pub async fn clear(webview: Arc<dyn CookieWebview>, deadline: Duration) -> bool {
+        off_thread(
+            deadline,
+            Box::new(move || {
+                delete(&*webview, &webview.cookies());
+                true
+            }),
+        )
+        .await
+    }
 
     /// A webview's store as libsoup, WKWebView and WebView2 keep one: by the
     /// domain as stored, `.host` for a `Domain=` cookie, matched exactly. It
