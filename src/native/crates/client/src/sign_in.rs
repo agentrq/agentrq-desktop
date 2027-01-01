@@ -177,6 +177,11 @@ impl SignIn {
         if user.id.as_ref().is_none_or(String::is_empty) {
             return Err(Error::Invalid("missing signed-in user"));
         }
+        let limit = self.remaining()?;
+        let _refresh = tokio::select! {
+            _ = cancelled.wait_for(|done| *done) => return Err(Error::Invalid("sign-in cancelled")),
+            held = tokio::time::timeout(limit, self.session.api.replacing()) => held.map_err(|_| Error::Timeout)?,
+        };
         let _guard = self
             .session
             .pending

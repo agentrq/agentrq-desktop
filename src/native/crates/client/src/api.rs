@@ -271,6 +271,14 @@ impl Api {
         forget();
         sent.map(drop)
     }
+    /// Hold refreshes off while another session takes the place of this one. A
+    /// refresh under way ends first: its cookies would otherwise arrive later
+    /// and bring the old account back.
+    pub(crate) async fn replacing(&self) -> impl Drop + use<> {
+        let mut current = self.generation.clone().lock_owned().await;
+        *current += 1;
+        current
+    }
     pub(crate) async fn generation(&self) -> u64 {
         *self.generation.lock().await
     }

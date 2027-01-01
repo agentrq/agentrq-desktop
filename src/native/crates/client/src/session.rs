@@ -88,6 +88,9 @@ impl Profiles {
             };
             PermissionStore::new(&self.root, id).forget();
             let [drafts, pages] = crate::local::profile_dirs(&self.root, id);
+            // The profile is already gone from the list, so this is not asked
+            // for again: one that cannot be deleted must not keep the others.
+            let mut failed = None;
             for dir in [
                 self.root.join("sessions").join(id),
                 self.root.join("guests").join(panel_data_dir(id)),
@@ -97,8 +100,11 @@ impl Profiles {
                 if let Err(e) = fs::remove_dir_all(dir)
                     && e.kind() != io::ErrorKind::NotFound
                 {
-                    return Err(e.into());
+                    failed.get_or_insert(e);
                 }
+            }
+            if let Some(e) = failed {
+                return Err(e.into());
             }
         }
         Ok(next)
@@ -301,6 +307,81 @@ mod tests {
         let url = url::Url::parse(&server.url).unwrap();
         assert!(profile.jar.sent_to(&url).is_empty());
         assert!(session().jar.sent_to(&url).is_empty());
+    }
+
+    /// The old session's refresh is on its way when somebody else signs in.
+    #[tokio::test]
+    async fn a_late_refresh_cannot_undo_a_sign_in() {
+        use crate::test_server::Step;
+        for provider in [false, true] {
+            let refreshing = Arc::new(tokio::sync::Notify::new());
+            let signal = refreshing.clone();
+            let server = TestServer::start(move |r| match r.target.as_str() {
+                "/api/v1/auth/root/login" => reply(
+                    "200 OK",
+                    &["set-cookie: at=second; Path=/; Max-Age=3600"],
+                    "{}",
+                ),
+                "/api/v1/auth/refresh" => {
+                    signal.notify_one();
+                    let mut answer = reply(
+                        "200 OK",
+                        &["set-cookie: at=first; Path=/; Max-Age=3600"],
+                        "{}",
+                    );
+                    answer.insert(0, Step::Wait(300));
+                    answer
+                }
+                "/api/v1/auth/user" if r.header("cookie") == Some("at=second") => {
+                    reply("200 OK", &[], r#"{"id":"second"}"#)
+                }
+                _ => reply("401 Unauthorized", &[], ""),
+            })
+            .await;
+            let dir = tempfile::tempdir().unwrap();
+            let profile = Profiles::with_lock(dir.path().into(), Some(&server.url))
+                .unwrap()
+                .active()
+                .unwrap();
+            let old = profile.clone();
+            let refresh = tokio::spawn(async move { old.refresh().await });
+            refreshing.notified().await;
+            let user = if provider {
+                let cookie = crate::sign_in::Cookie::parse(
+                    "at=second; Path=/; Domain=127.0.0.1; Max-Age=300",
+                )
+                .unwrap();
+                let attempt = profile.start_sign_in().unwrap();
+                attempt.finish(vec![cookie]).await.unwrap()
+            } else {
+                profile.password("secret").await.unwrap()
+            };
+            assert_eq!(user.id.as_deref(), Some("second"));
+            let _ = refresh.await.unwrap();
+            let url = url::Url::parse(&server.url).unwrap();
+            let sent = profile.jar.sent_to(&url);
+            let values: Vec<_> = sent.iter().map(|c| c.value()).collect();
+            assert_eq!(values, ["second"], "provider {provider}");
+        }
+    }
+
+    #[test]
+    fn one_directory_in_use_does_not_keep_the_other_private_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut profiles = Profiles::open(dir.path().into()).unwrap();
+        let id = profiles.list().active_profile_id;
+        profiles.add("Second").unwrap();
+        let [drafts, pages] = crate::local::profile_dirs(dir.path(), &id);
+        // A file where the directory should be cannot be removed as one.
+        let sessions = dir.path().join("sessions").join(&id);
+        let _ = fs::remove_dir_all(&sessions);
+        fs::create_dir_all(sessions.parent().unwrap()).unwrap();
+        fs::write(&sessions, "").unwrap();
+        for private in [&drafts, &pages] {
+            fs::create_dir_all(private).unwrap();
+        }
+        assert!(profiles.remove(&id, "").is_err());
+        assert!(!drafts.exists() && !pages.exists());
     }
 
     #[tokio::test]
