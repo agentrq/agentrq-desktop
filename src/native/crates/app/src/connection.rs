@@ -368,6 +368,7 @@ impl Desktop {
                 self.connection.last_team.clear();
                 self.connection.last_pages.clear();
                 self.connection.shares.clear();
+                self.cloning = Default::default();
                 self.connection.teams.clear();
                 self.connection.team_tasks.clear();
                 self.connection.team_spaces.clear();

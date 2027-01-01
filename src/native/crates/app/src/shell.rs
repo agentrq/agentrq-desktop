@@ -87,6 +87,7 @@ enum Popup {
     Machines,
     Filters,
     TeamFilter(task_list::Dimension),
+    CloneTask,
     Status,
     Help,
     Report,
@@ -131,6 +132,7 @@ pub struct Desktop {
     popup: Option<Popup>,
     workspace_menu: workspace_menu::State,
     team_filter: task_list::Selection,
+    cloning: task_detail::CloneTask,
     selected: Key,
     // The record a menu was opened on. A task list reads its own tasks, and
     // some of them are on none of the board's loaded pages.
@@ -508,6 +510,7 @@ impl Desktop {
             popup: None,
             workspace_menu: Default::default(),
             team_filter: Default::default(),
+            cloning: Default::default(),
             selected: Default::default(),
             picked: None,
             report: None,
@@ -1183,6 +1186,7 @@ impl Desktop {
                     }
                 }
             }
+            Popup::CloneTask => panel = panel.child(self.clone_form(p, cx)),
             Popup::TeamFilter(by) => {
                 panel = panel.child(self.team_options(by, p, cx));
             }
