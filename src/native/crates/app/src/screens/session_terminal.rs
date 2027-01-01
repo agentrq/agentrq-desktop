@@ -116,6 +116,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .as_ref()
             .is_some_and(|t| t.read(cx).status() == Status::Ended);
     if !ended {
+        if o.busy && o.panel == "Restart" {
+            header = header.child(o.note("Restarting…"));
+        }
         for label in ["Restart", "Stop"] {
             if label == "Restart" && !machine_detail::can_restart(&v) {
                 continue;
@@ -182,10 +185,12 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .items_center()
                 .justify_center()
                 .child(reason(&v))
-                .child(o.note("Start a new session on the machine to continue."))
+                .child(o.note(
+                    "Its terminal is gone with it — what an agent had on screen is not kept.",
+                ))
                 .child(
                     wrap()
-                        .child(o.link("Back to machine", machine, cx))
+                        .child(o.link("Back to the machine", machine, cx))
                         .when(!workspace.is_empty(), |d| {
                             d.child(o.link("Open workspace", ws, cx))
                         }),

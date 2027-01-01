@@ -75,7 +75,7 @@ pub(super) fn confirm_session(o: &Ops, cx: &Cx) -> Div {
         format!("{action} this session"),
         o.note(format!(
             "{} stops now{}. Whatever it is doing is cut off, and its terminal is not kept.",
-            s(&o.item["workspaceName"]),
+            session_label(&o.item),
             if restart {
                 " and starts again as a new session"
             } else {
@@ -227,10 +227,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
             for session in chunk {
                 let k = id(session);
                 let space = s(&session["workspaceId"]);
-                let title = session["workspaceName"]
-                    .as_str()
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or(space);
+                let title = session_label(session);
                 let color = match s(&session["status"]) {
                     "running" if o.data["machine"]["needsConfirmation"] != true => 0x00bc7d,
                     "starting" => 0xfe9a00,
@@ -260,7 +257,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                             .gap(px(2.))
                             .child(
                                 o.link("", format!("/workspaces/{space}"), cx)
-                                    .aria_label(title.to_owned())
+                                    .aria_label(format!("Open this workspace, {title}"))
                                     .min_w_0()
                                     .child(
                                         text(title.to_owned(), 12., 16., p.ink)
@@ -277,13 +274,9 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                             )
                             .child(
                                 text(
-                                    format!(
-                                        "{} · {}",
-                                        session["agent"]
-                                            .as_str()
-                                            .filter(|v| !v.is_empty())
-                                            .unwrap_or(s(&session["kind"])),
-                                        s(&session["status"])
+                                    summary(
+                                        session,
+                                        o.data["machine"]["needsConfirmation"] == true,
                                     ),
                                     10.,
                                     15.,
@@ -327,7 +320,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                                     o.open(action, item.clone())
                                 }
                             })
-                            .aria_label(action)
+                            .aria_label(format!("{action} this session"))
                             .size(px(28.))
                             .px_0()
                             .rounded(px(6.))
@@ -875,6 +868,151 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
             })),
     )
 }
+fn session_label(v: &Value) -> &str {
+    let title = s(&v["workspaceName"]).trim();
+    if title.is_empty() {
+        v["kind"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .unwrap_or("agent")
+    } else {
+        title
+    }
+}
+fn summary(v: &Value, held: bool) -> String {
+    let mut parts = Vec::new();
+    let kind = v["kind"].as_str().unwrap_or("agent");
+    if session_label(v) != kind {
+        parts.push(kind.to_owned())
+    }
+    parts.push(v["status"].as_str().unwrap_or("unknown").to_owned());
+    if let Some(n) = v["exitCode"].as_i64() {
+        parts.push(format!("exit {n}"))
+    }
+    if v["restored"] == true {
+        parts.push("restored".into())
+    }
+    if held && live(v) {
+        parts.push("waits for the machine to be confirmed".into())
+    }
+    parts.join(" · ")
+}
+fn supports_control(version: &str) -> Option<bool> {
+    let (core, pre) = version.split_once('-').unwrap_or((version, ""));
+    if version.ends_with('-') || !pre.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.') {
+        return None;
+    }
+    let mut fields = core.split('.');
+    let mut n = [0u64; 3];
+    for value in &mut n {
+        let field = fields.next()?;
+        if !field.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        *value = field.parse().ok()?;
+    }
+    fields
+        .next()
+        .is_none()
+        .then_some(n > [0, 9, 3] || (n == [0, 9, 3] && pre.is_empty()))
+}
+fn update_text(n: usize) -> String {
+    match n {
+        0 => "Nothing is running on it.".into(),
+        1 => "Stops 1 running session and starts it again. Unsaved work is lost.".into(),
+        _ => format!("Stops {n} running sessions and starts them again. Unsaved work is lost."),
+    }
+}
+fn delete_text(m: &Value, n: usize) -> String {
+    let title = m["name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("this machine");
+    let running = match n {
+        0 => String::new(),
+        1 => " 1 session is still running on it.".into(),
+        _ => format!(" {n} sessions are still running on it."),
+    };
+    format!(
+        "{title} will stop being able to connect, and enrolling it again means running the enrolment command on the machine itself.{running}"
+    )
+}
+fn daemon_title(m: &Value) -> String {
+    let version = s(&m["availableVersion"]);
+    if version.is_empty() {
+        "Restart agentrqd".into()
+    } else {
+        format!("Update agentrqd to {version}")
+    }
+}
+fn running(o: &Ops) -> usize {
+    list(&o.data["sessions"]).iter().filter(|v| live(v)).count()
+}
+fn daemon_controls(o: &Ops, cx: &Cx, banner: bool) -> Div {
+    let m = &o.data["machine"];
+    let version = s(&m["availableVersion"]);
+    let title = if banner {
+        format!("agentrqd {version} is available")
+    } else {
+        daemon_title(m)
+    };
+    let mut card = o.card().child(title);
+    if supports_control(s(&m["version"])) != Some(true) {
+        return card.child(o.note("Update agentrqd on this machine by hand to 0.9.3 or newer to restart or update it from here."));
+    }
+    card = card.child(o.note(update_text(running(o))));
+    if banner {
+        card=card.child(o.note("Sessions come back as new terminals: same agent, same folder, empty scrollback. Claude Code agents resume their conversation."))
+    }
+    let disabled = m["online"] != true || m["needsConfirmation"] == true;
+    card.child(
+        o.action(
+            if banner { "update" } else { "restart-machine" },
+            if version.is_empty() {
+                "Restart daemon"
+            } else {
+                "Update daemon"
+            },
+            cx,
+            move |o, _| {
+                if !disabled {
+                    o.open("Daemon", o.data["machine"].clone())
+                }
+            },
+        )
+        .when(disabled, |d| d.opacity(0.5)),
+    )
+}
+#[std::prelude::v1::test]
+fn daemon_safeguards() {
+    for v in ["dev", "", "1.0", "1.2.3.4", "1.0.0-", "1.2.3-x+y"] {
+        assert_eq!(supports_control(v), None)
+    }
+    for v in ["0.9.2", "0.9.3-rc.1"] {
+        assert_eq!(supports_control(v), Some(false))
+    }
+    for v in ["0.9.3", "0.9.10", "1.0.0-dev"] {
+        assert_eq!(supports_control(v), Some(true))
+    }
+    let m = json!({"name":"Station","availableVersion":"1.2.3"});
+    assert_eq!(daemon_title(&m), "Update agentrqd to 1.2.3");
+    assert_eq!(daemon_title(&Value::Null), "Restart agentrqd");
+    for n in [0, 1, 3] {
+        assert_eq!(update_text(n).contains("Unsaved work is lost"), n > 0);
+        assert_eq!(delete_text(&m, n).contains("still running"), n > 0)
+    }
+    assert_eq!(
+        summary(&json!({"kind":"agent","status":"running"}), true),
+        "running · waits for the machine to be confirmed"
+    );
+    assert_eq!(
+        summary(
+            &json!({"workspaceName":"Test","kind":"acp","status":"exited","exitCode":1,"restored":true}),
+            true
+        ),
+        "acp · exited · exit 1 · restored"
+    );
+}
 fn settings(o: &mut Ops, cx: &mut Cx) -> Div {
     let m = o.data["machine"].clone();
     let enabled = m["enabled"] == true;
@@ -909,35 +1047,38 @@ fn settings(o: &mut Ops, cx: &mut Cx) -> Div {
         )
     }));
     body.child(
-        wrap()
-            .child(o.action(
-                "enable",
-                if enabled { "Disable" } else { "Enable" },
+        o.note("Disabling closes this machine's connection immediately and refuses the next one."),
+    )
+    .child(wrap().child(o.action(
+        "enable",
+        if enabled { "Disable" } else { "Enable" },
+        cx,
+        move |o, cx| {
+            save!(
+                o,
                 cx,
-                move |o, cx| {
-                    save!(
-                        o,
-                        cx,
-                        patch_machines_id(
-                            &o.id,
-                            &MachineChanges {
-                                enabled: Some(!enabled),
-                                ..Default::default()
-                            }
-                        ),
-                        move |o, d, cx| {
-                            o.data["machine"]["enabled"] = json!(!enabled);
-                            o.saved(d, cx)
-                        }
-                    )
-                },
-            ))
-            .child(o.action("restart-machine", "Restart daemon", cx, |o, _| {
-                o.open("Daemon", o.data["machine"].clone())
-            }))
+                patch_machines_id(
+                    &o.id,
+                    &MachineChanges {
+                        enabled: Some(!enabled),
+                        ..Default::default()
+                    }
+                ),
+                move |o, d, cx| {
+                    o.data["machine"]["enabled"] = json!(!enabled);
+                    o.saved(d, cx)
+                }
+            )
+        },
+    )))
+    .child(daemon_controls(o, cx, false))
+    .child(
+        o.card()
+            .child("Delete this machine")
+            .child(o.note(delete_text(&m, running(o))))
             .child(ui::forms::Action::QuietDanger.render(
                 "delete",
-                "Delete machine",
+                "Delete",
                 o.p,
                 o.busy,
                 cx.listener(|o, _, _, cx| {
@@ -987,33 +1128,70 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(o.title(title.to_owned(), subtitle).flex_none()),
     );
     if machine["needsConfirmation"] == true {
+        let addr = machine["connectedFrom"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .unwrap_or("an unknown address");
+        let state = if online {
+            "online".to_owned()
+        } else {
+            machines::offline_label(&machine)
+        };
+        let mut card=o.card().child("Confirm this machine").child(o.note("Somebody left this account. New work and terminals are paused until you say this machine is yours. Agents that are already running may go on; you can stop them. Do not confirm it if you do not recognise where it connects from. If somebody else could have copied this machine's login, delete the machine and add it again."));
+        if machine["tokenNotKept"] == true {
+            card=card.child(o.note("It could not save its new login. Free disk space there, or let agentrqd write to its folder, then try again.").text_color(rgb(0xef4444)))
+        }
+        if machine["needsUpdate"] == true {
+            card=card.child(o.note("This agentrqd is too old to get a new login. Confirm it, then update it now, or it asks again.").text_color(rgb(0xef4444)))
+        }
+        let seen = s(&machine["connectedFrom"]).to_owned();
         page = page.child(
-            o.card()
-                .child(format!(
-                    "Verify that this is your machine at {} before allowing commands.",
-                    s(&machine["connectedFrom"])
-                ))
-                .child(o.primary("Confirm machine", cx, |o, cx| {
-                    let req = MachineConfirmation {
-                        connected_from: Some(s(&o.data["machine"]["connectedFrom"]).into()),
-                        ..Default::default()
-                    };
-                    save!(o, cx, post_machines_id_confirm(&o.id, &req), Ops::saved)
-                })),
+            card.child(format!("{title} · connects from {addr} · {state}"))
+                .child(
+                    o.primary(
+                        if machine["tokenNotKept"] == true {
+                            "Try again"
+                        } else {
+                            "It is mine"
+                        },
+                        cx,
+                        move |o, cx| {
+                            if !online {
+                                return;
+                            }
+                            let req = MachineConfirmation {
+                                connected_from: Some(seen.clone()),
+                                ..Default::default()
+                            };
+                            save!(o, cx, post_machines_id_confirm(&o.id, &req), Ops::saved)
+                        },
+                    )
+                    .when(!online, |d| d.opacity(0.5)),
+                ),
         )
+    } else if machine["credentialStale"] == true {
+        page=page.child(o.note(if machine["needsUpdate"]==true{"This agentrqd is too old to get a new login. Update it now, or it asks again: with Update daemon here when it is offered, or with agentrqd update on that machine."}else{"Somebody left this account and this machine still has its old token. It gets a new one at its next report; if this stays, update agentrqd there."}))
     }
-    if machine["availableVersion"].is_string() && !s(&machine["availableVersion"]).is_empty() {
-        page = page.child(o.action("update", "Update and restart", cx, |o, _| {
-            o.open("Daemon", o.data["machine"].clone())
-        }))
+    if machines::needs_serve(&machine) {
+        page=page.child(o.card().child(machines::offline_label(&machine)).child(o.note("agentrqd is not running there, or cannot reach this server. On the machine, run this to start it again:")).child(wrap().child("agentrqd serve").child(o.copy("Start agentrqd","agentrqd serve".to_owned(),cx))))
+    }
+    if supports_control(s(&machine["version"])) == Some(false) {
+        page = page.child(o.note("Update to 0.9.3+ for forks and more."))
+    }
+    if !s(&machine["availableVersion"]).is_empty() {
+        page = page.child(daemon_controls(o, cx, true))
     }
     match o.panel.as_str() {
         "Stop" | "Restart" => return page.child(confirm_session(o, cx)),
         "Daemon" => {
             return page.child(o.form(
-                "Restart daemon?",
-                o.note("This can interrupt active sessions."),
-                "Restart",
+                daemon_title(&o.item),
+                o.note(update_text(running(o))),
+                if s(&o.item["availableVersion"]).is_empty() {
+                    "Restart"
+                } else {
+                    "Update"
+                },
                 cx,
                 |o, cx| {
                     let req = RestartMachine {
@@ -1026,8 +1204,8 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         }
         "Remove machine" => {
             return page.child(o.form(
-                "Delete machine?",
-                o.note("This removes the machine’s enrolment. You will need to enrol it again."),
+                "Delete machine",
+                o.note(delete_text(&machine, running(o))),
                 "Delete",
                 cx,
                 |o, cx| {
@@ -1056,7 +1234,37 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         "New Session" => launch(o, cx),
         "Custom Agents" => custom(o, cx),
         "Machine Info" => {
-            let mut info = o.card().child(machines::metrics(&machine["metrics"], o.p));
+            let m = &machine["metrics"];
+            let mut info = o.card().child("Machine Info");
+            if !m.is_object() {
+                info = info.child(o.note("This machine has not reported any readings yet."))
+            } else {
+                info = info.child(machines::metrics(m, o.p)).child(format!(
+                    "Uptime · {}",
+                    m["uptimeSec"]
+                        .as_u64()
+                        .map(machines::uptime)
+                        .unwrap_or_else(|| "—".into())
+                ));
+                if !list(&m["loadAvg"]).is_empty() {
+                    let load = list(&m["loadAvg"])
+                        .iter()
+                        .map(|v| v.as_f64().map_or_else(|| "—".into(), |n| format!("{n:.2}")))
+                        .collect::<Vec<_>>()
+                        .join("  ");
+                    info = info
+                        .child(format!("Load · {load}"))
+                        .child(o.note("1-, 5- and 15-minute"));
+                }
+                for disk in list(&m["disks"]) {
+                    info = info.child(format!(
+                        "{} · {} free of {}",
+                        s(&disk["mount"]),
+                        machines::bytes(&disk["free"]),
+                        machines::bytes(&disk["total"])
+                    ))
+                }
+            }
             for (k, label) in [
                 ("hostname", "Host"),
                 ("os", "Operating system"),

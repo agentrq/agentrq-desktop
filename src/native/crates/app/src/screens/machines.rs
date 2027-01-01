@@ -38,7 +38,7 @@ fn guide(o: &Ops, cx: &Cx) -> Div {
                 .when(os == selected, |d| d.bg(rgb(o.p.hover))),
         )
     }
-    let mut panel=o.card().child(wrap().child(grow().child("Run these on the machine itself. The code is single-use and expires shortly.")).child(o.action("done","Done",cx,|o,_|o.data["enrol"]=Value::Null)))
+    let mut panel=o.card().child(wrap().child(grow().child("Add a machine").child(o.note("Run these on the machine itself. The code is single-use, expires shortly, and is not shown again."))).child(o.action("done","Done",cx,|o,_|o.data["enrol"]=Value::Null)))
  .child(o.note("Enrolling this machine lets this account start agents, open terminals and run commands as the user who starts the daemon."))
  .child(o.action("docs","What this means",cx,|_,cx|cx.open_url("https://agentrq.com/docs/daemon"))).child(tabs);
     let install = if selected == "Windows" {
@@ -56,7 +56,16 @@ fn guide(o: &Ops, cx: &Cx) -> Div {
         ),
         ("After a restart", "agentrqd serve".into()),
     ] {
-        panel = panel.child(title).child(
+        let hint = match title {
+            "Install it" => "Copy the following code into your terminal to install.",
+            "Enrol this machine" => {
+                "Behind a private registry? Replace the npm and PyPI addresses with yours before you run it."
+            }
+            _ => {
+                "agentrqd does not start by itself when this computer restarts. Run this to start it again."
+            }
+        };
+        panel = panel.child(title).child(o.note(hint)).child(
             line()
                 .child(
                     grow()
@@ -68,10 +77,43 @@ fn guide(o: &Ops, cx: &Cx) -> Div {
     }
     panel.child(o.action("another", "Get a new code", cx, code))
 }
+pub(super) fn needs_serve(m: &Value) -> bool {
+    m["online"] != true && m["enabled"] != false
+}
+pub(super) fn uptime(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86400 => format!("{}h {}m", seconds / 3600, seconds / 60 % 60),
+        _ => format!("{}d {}h", seconds / 86400, seconds / 3600 % 24),
+    }
+}
+pub(super) fn offline_label(m: &Value) -> String {
+    let Ok(then) = chrono::DateTime::parse_from_rfc3339(s(&m["lastSeenAt"])) else {
+        return "Offline".into();
+    };
+    let age = (chrono::Utc::now().timestamp_millis() - then.timestamp_millis() + 500) / 1000;
+    if age < 60 {
+        "Offline, last seen just now".into()
+    } else {
+        format!("Offline, last seen {} ago", uptime(age as u64))
+    }
+}
+#[std::prelude::v1::test]
+fn offline_guidance() {
+    assert!(needs_serve(&json!({"online":false})));
+    assert!(!needs_serve(&json!({"enabled":false})));
+    assert!(!needs_serve(&json!({"online":true})));
+    assert_eq!(offline_label(&Value::Null), "Offline");
+    assert_eq!(
+        [1, 90, 3660, 90000].map(uptime),
+        ["1s", "1m", "1h 1m", "1d 1h"]
+    );
+}
 fn meter(percent: f64) -> usize {
     (percent.clamp(0., 100.) / 10.).round() as usize
 }
-fn bytes(value: &Value) -> String {
+pub(super) fn bytes(value: &Value) -> String {
     const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
     let Some(mut amount) = value.as_f64().filter(|v| *v >= 0.) else {
         return "—".into();
@@ -206,15 +248,15 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         page = page.child(guide(o, cx))
     }
     let machines = list(&o.data["machines"]);
-    if machines.is_empty() {
+    if machines.is_empty() && !o.data["enrol"]["code"].is_string() {
         return page.child(
             o.card()
                 .items_center()
                 .child("No machines yet")
                 .child(
-                    o.note("Enrol a computer running agentrqd to start agents in your workspaces."),
+                    o.note("A machine is a computer running agentrqd. Enrol one and you can run agents on it, and watch their terminals from here."),
                 )
-                .child(o.action("learn", "Learn more", cx, |_, cx| {
+                .child(o.primary("Add your first machine",cx,code)).child(o.action("learn", "What enrolling a machine means", cx, |_, cx| {
                     cx.open_url("https://agentrq.com/docs/daemon")
                 })),
         );
@@ -234,7 +276,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             };
             let mut card =
                 o.link("", format!("/machines/{}", id(m)), cx)
-                    .aria_label(title.clone())
+                    .aria_label(format!(
+                        "{title}, {}",
+                        if online { "Online" } else { "Offline" }
+                    ))
                     .flex_col()
                     .items_stretch()
                     .justify_start()
@@ -308,15 +353,20 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             } else if m["enabled"] == false {
                 card = card.child(o.note("Disabled"))
             }
-            if !online || m["metrics"].is_object() {
+            {
                 card = card.child(
                     div()
                         .mt(px(12.))
                         .pt(px(12.))
                         .border_t_1()
                         .border_color(rgb(edge))
-                        .child(if !online {
-                            o.note("Offline. Run agentrqd serve on it to bring it back online.")
+                        .child(if needs_serve(m) {
+                            o.note(format!(
+                                "{}. Run agentrqd serve on it to bring it back.",
+                                offline_label(m)
+                            ))
+                        } else if !m["metrics"].is_object() {
+                            text("No readings yet", 11., 16.5, p.muted)
                         } else {
                             metrics(&m["metrics"], p)
                         }),
