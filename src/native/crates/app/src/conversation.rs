@@ -84,12 +84,20 @@ pub struct Chat {
     pub plan: Option<plan::Plan>,
     pub plan_open: bool,
     pub comment: Option<(String, gpui::Entity<ui::editor::Editor>)>,
+    pub delayed_comment: Option<DelayedComment>,
     pub queue: Queue,
     pub pinned: Option<String>,
     pub collapsed: HashSet<String>,
     pub badges: HashMap<usize, Vec<(String, usize)>>,
     pub hidden: HashSet<usize>,
     pub latest: Option<usize>,
+}
+
+pub struct DelayedComment {
+    pub text: String,
+    pub seconds: u64,
+    // Taking the comment out of its thread cancels this countdown.
+    pub _timer: gpui::Task<()>,
 }
 
 fn reaction(m: &Message) -> bool {

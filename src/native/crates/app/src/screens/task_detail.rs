@@ -71,7 +71,7 @@ fn panel(p: Palette) -> Div {
         .border_1()
         .border_color(rgb(edge(p)))
         .bg(rgb(p.stage))
-        .rounded(px(2.))
+        .rounded(px(4.))
         .overflow_hidden()
 }
 fn bar_palette(p: Palette) -> Palette {
@@ -1549,12 +1549,17 @@ impl Desktop {
         files: Vec<Upload>,
         cx: &mut Context<Self>,
     ) {
+        if self.board.replies(key, false).can_send {
+            self.flush_comment(key);
+            self.enqueue(key, text, files);
+            cx.notify();
+        }
+    }
+
+    fn enqueue(&mut self, key: &Key, text: String, files: Vec<Upload>) {
         let Some(t) = self.threads.get_mut(key) else {
             return;
         };
-        if !self.board.replies(key, false).can_send {
-            return;
-        }
         if self.demo && !t.chat.queue.working {
             t.append(Message {
                 text,
@@ -1574,7 +1579,6 @@ impl Desktop {
                 self.drain_reply(key);
             }
         }
-        cx.notify();
     }
     /// Stop the agent's turn, keeping back what was queued for it.
     pub(super) fn stop_turn(&mut self, key: &Key) {
@@ -1615,6 +1619,9 @@ impl Desktop {
                         .child(text("Stop", 12., 18., p.button)),
                     ),
             );
+        }
+        if let Some(comment) = &self.threads[key].chat.delayed_comment {
+            area = area.child(self.countdown(key, comment, p, cx));
         }
         if q.items.is_empty() {
             return area;
@@ -1754,7 +1761,9 @@ impl Desktop {
             return;
         }
         if thread.staged.is_none()
-            && (thread.chat.queue.working || !thread.chat.queue.items.is_empty())
+            && (thread.chat.queue.working
+                || thread.chat.delayed_comment.is_some()
+                || !thread.chat.queue.items.is_empty())
         {
             let files = std::mem::take(&mut thread.uploads);
             thread.empty = true;

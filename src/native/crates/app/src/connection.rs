@@ -104,6 +104,12 @@ impl Desktop {
         } else {
             None
         };
+        let leaving = self.threads.iter().find_map(|(k, t)| {
+            (Some(k) != key.as_ref() && t.chat.delayed_comment.is_some()).then(|| k.clone())
+        });
+        if let Some(old) = leaving {
+            self.flush_comment(&old);
+        }
         self.dispatch(Command::Open(key))
     }
     fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
@@ -373,6 +379,8 @@ impl Desktop {
                         });
                     if was && !t.chat.queue.working {
                         self.drain_reply(&key);
+                    } else if !was && t.chat.queue.working {
+                        self.flush_comment(&key);
                     }
                 }
             }

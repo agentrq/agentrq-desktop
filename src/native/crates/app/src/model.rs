@@ -89,6 +89,7 @@ impl Space {
 }
 #[derive(Clone, Default)]
 pub struct Space {
+    pub send_delay: u64,
     pub overview: Option<Overview>,
     pub supports_stop: bool,
     pub ends_turns: bool,

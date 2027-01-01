@@ -146,6 +146,7 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         agents.extend(agent(&entry));
     }
     Some(Space {
+        send_delay: w.input_send_delay_seconds.unwrap_or_default().max(0) as u64,
         overview: None,
         supports_stop: w.agent_supports_stop.unwrap_or(false),
         ends_turns: w.agent_ends_turns.unwrap_or(false),

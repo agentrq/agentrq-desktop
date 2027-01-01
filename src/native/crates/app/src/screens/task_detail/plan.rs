@@ -63,11 +63,154 @@ impl Desktop {
             }
             let message = quote(step, value);
             thread.chat.comment = None;
-            self.queue_reply(key, message, vec![], cx);
+            self.send_comment(key, message, cx);
         } else {
             thread.chat.comment = None;
         }
         cx.notify();
+    }
+
+    fn send_comment(&mut self, key: &Key, text: String, cx: &mut Context<Self>) {
+        self.flush_comment(key);
+        let seconds = self.board.space(&key.space).map_or(0, |s| s.send_delay);
+        if seconds == 0 || self.threads[key].chat.queue.working {
+            self.enqueue(key, text, vec![]);
+            return;
+        }
+        let k = key.clone();
+        let timer = cx.spawn(async move |app, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let ticking = app.update(cx, |d, cx| {
+                    let Some(held) = d
+                        .threads
+                        .get_mut(&k)
+                        .and_then(|t| t.chat.delayed_comment.as_mut())
+                    else {
+                        return false;
+                    };
+                    held.seconds -= 1;
+                    cx.notify();
+                    if held.seconds == 0 {
+                        d.flush_comment(&k);
+                        return false;
+                    }
+                    true
+                });
+                if !matches!(ticking, Ok(true)) {
+                    return;
+                }
+            }
+        });
+        self.threads.get_mut(key).unwrap().chat.delayed_comment =
+            Some(crate::conversation::DelayedComment {
+                text,
+                seconds,
+                _timer: timer,
+            });
+    }
+
+    pub(crate) fn flush_comment(&mut self, key: &Key) {
+        if let Some(held) = self
+            .threads
+            .get_mut(key)
+            .and_then(|t| t.chat.delayed_comment.take())
+        {
+            self.enqueue(key, held.text, vec![]);
+        }
+    }
+
+    fn take_back_comment(&mut self, key: &Key, cx: &mut Context<Self>) {
+        let Some(t) = self.threads.get_mut(key) else {
+            return;
+        };
+        if let Some(editor) = &t.editor
+            && let Some(held) = t.chat.delayed_comment.take()
+        {
+            editor.update(cx, |e, cx| {
+                let mut text = e.value().to_owned();
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(&held.text);
+                e.set_value(&text, cx);
+            });
+            t.empty = false;
+        }
+    }
+
+    pub(super) fn countdown(
+        &self,
+        key: &Key,
+        held: &crate::conversation::DelayedComment,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let k = key.clone();
+        let send = key.clone();
+        column().mx(px(16.)).mb(px(6.)).items_end().child(
+            column()
+                .relative()
+                .max_w(gpui::relative(0.9))
+                .px(px(14.))
+                .py(px(10.))
+                .gap(px(6.))
+                .child(ui::rows::dashed_outline(p.rail, 12.))
+                .child(
+                    row()
+                        .gap(px(6.))
+                        .child(div().size(px(6.)).rounded_full().bg(rgb(p.ink)))
+                        .child(
+                            text(format!("Sending in {}s…", held.seconds), 9., 13.5, p.quiet)
+                                .font_weight(FontWeight::SEMIBOLD),
+                        ),
+                )
+                .child(text(held.text.clone(), 13., 21.125, p.button))
+                .child(
+                    row()
+                        .mt(px(6.))
+                        .pt(px(12.))
+                        .border_t_1()
+                        .border_color(rgb(p.rail))
+                        .gap(px(8.))
+                        .justify_end()
+                        .child(
+                            button("cancel-delay", "Cancel", p, cx, move |d, _, cx| {
+                                d.take_back_comment(&k, cx)
+                            })
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(rgb(p.rail))
+                            .child(ui::rows::tracked(
+                                "CANCEL",
+                                10.,
+                                1.,
+                                p.ink,
+                                FontWeight::BOLD,
+                            )),
+                        )
+                        .child(
+                            button("send-delay", "Send Now", p, cx, move |d, _, _| {
+                                d.flush_comment(&send)
+                            })
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(4.))
+                            .bg(rgb(p.accent))
+                            .child(ui::rows::tracked(
+                                "SEND NOW",
+                                10.,
+                                1.,
+                                p.stage,
+                                FontWeight::BOLD,
+                            )),
+                        ),
+                ),
+        )
     }
 
     fn comment_form(
@@ -195,7 +338,7 @@ impl Desktop {
             .p(px(12.))
             .gap(px(6.));
         let comment = |value: &str| {
-            text(value.to_owned(), 11., 17., secondary(p))
+            text(value.to_owned(), 11., 16.5, secondary(p))
                 .border_l_2()
                 .border_color(rgb(edge(p)))
                 .pl(px(8.))
@@ -393,5 +536,85 @@ fn plan_editor_preserves_composer_and_queues_a_quote(cx: &mut gpui::TestAppConte
         assert_eq!(t.editor.as_ref().unwrap().read(cx).value(), "draft");
         assert!(t.chat.comment.is_none());
         assert_eq!(t.chat.queue.items[0].text, "> Plan step: Review\n\na\nb");
+    });
+}
+
+#[gpui::test]
+fn plan_countdown_delivers_once_to_its_original_task(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, cx| {
+            d.send_comment(&key, "immediate".into(), cx);
+            assert_eq!(d.threads[&key].messages.last().unwrap().text, "immediate");
+            d.board.spaces[0].send_delay = 2;
+            d.send_comment(&key, "first".into(), cx);
+            d.send_comment(&key, "second".into(), cx);
+            assert_eq!(d.threads[&key].messages.last().unwrap().text, "first");
+        });
+        w.draw(cx).clear(cx);
+    });
+    let tick = |cx: &gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    tick(cx);
+    cx.update(|_, cx| {
+        assert_eq!(
+            app.read(cx).threads[&key]
+                .chat
+                .delayed_comment
+                .as_ref()
+                .unwrap()
+                .seconds,
+            1
+        );
+    });
+    tick(cx);
+    cx.update(|_, cx| {
+        app.update(cx, |d, cx| {
+            assert!(d.threads[&key].chat.delayed_comment.is_none());
+            assert_eq!(d.threads[&key].messages.last().unwrap().text, "second");
+            d.send_comment(&key, "take back".into(), cx);
+            d.take_back_comment(&key, cx);
+            assert_eq!(
+                d.threads[&key].editor.as_ref().unwrap().read(cx).value(),
+                "take back"
+            );
+            d.send_comment(&key, "more".into(), cx);
+            d.take_back_comment(&key, cx);
+            assert_eq!(
+                d.threads[&key].editor.as_ref().unwrap().read(cx).value(),
+                "take back\n\nmore"
+            );
+            d.send_comment(&key, "old task".into(), cx);
+            d.visit("/tasks/active/w3/t3".into());
+            assert_eq!(d.threads[&key].messages.last().unwrap().text, "old task");
+        })
+    });
+    tick(cx);
+    tick(cx);
+    cx.update(|_, cx| {
+        app.update(cx, |d, cx| {
+            assert_eq!(
+                d.threads[&key]
+                    .messages
+                    .iter()
+                    .filter(|m| m.text == "old task")
+                    .count(),
+                1
+            );
+            assert!(d.threads[&key].chat.delayed_comment.is_none());
+            d.visit(path.into());
+            d.send_comment(&key, "mid turn".into(), cx);
+            d.threads.get_mut(&key).unwrap().chat.queue.working = true;
+            d.flush_comment(&key);
+            assert_eq!(d.threads[&key].chat.queue.items[0].text, "mid turn");
+            assert!(d.threads[&key].chat.delayed_comment.is_none());
+        })
     });
 }
