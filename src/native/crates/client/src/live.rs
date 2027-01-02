@@ -199,6 +199,8 @@ pub enum Status {
 /// Outcome of the most recent task detail read in a frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DetailRead {
+    /// A link from before a task move. Read the history at this address.
+    Moved(String),
     DatabaseAway,
     Loaded,
     Gone,
@@ -253,6 +255,7 @@ enum Command {
     Resync,
     Sync(u64, Result<(bool, Vec<Workspace>, Vec<Window>)>),
     Plan(String, u64, Option<Plan>),
+    Moved(String, u64, String),
     Detail(String, u64, Result<Box<routes::TaskDetailEnvelope>>),
     Connected,
     Down(Error),
@@ -396,6 +399,10 @@ impl Store {
             "task.deleted" => {
                 if let Some(id) = id
                     && self
+                        .opened
+                        .get(id)
+                        .is_none_or(|w| p["workspaceId"].as_str().is_none_or(|old| w == old))
+                    && self
                         .state
                         .tasks
                         .get(id)
@@ -414,6 +421,15 @@ impl Store {
             | "status.updated" => {
                 if let Some(id) = id {
                     let task = Task::deserialize(p)?;
+                    if e.kind == "task.created"
+                        && let Some(into) = task.workspace_id.as_ref().filter(|w| !w.is_empty())
+                        && self.opened.get(id).is_some_and(|old| old != into)
+                    {
+                        // An old GET or resync must not replace the new row.
+                        self.opened.remove(id);
+                        self.reads.remove(id);
+                        self.plan_reads.remove(id);
+                    }
                     let notify = self.state.tasks.contains_key(id) || e.kind == "reply.received";
                     self.thread(id).merge(task, notify);
                 }
@@ -803,13 +819,43 @@ async fn sync(
     };
     Ok((has_archived, ws, vec![all]))
 }
+// An old notification may be the very first page after a restart. The
+// account list is paged and has no lookup by ID. Stop at the matching row,
+// the last page, or a server that does not advance its offset.
+async fn locate(api: &Api, id: &str) -> Option<String> {
+    let mut seen = HashSet::new();
+    for offset in (0usize..).step_by(50) {
+        let page = routes::get_tasks()
+            .query("offset", offset)
+            .query("limit", 50)
+            .send(api)
+            .await
+            .ok()?
+            .tasks?;
+        let full = page.len() == 50;
+        if let Some(task) = page.iter().find(|t| t.id.as_deref() == Some(id)) {
+            return task.workspace_id.clone().filter(|s| !s.is_empty());
+        }
+        if !full || seen.insert(page.last()?.id.clone()?).is_some() {
+            break;
+        }
+    }
+    None
+}
+
 fn detail(api: Api, tx: Sender, w: String, id: String, rev: u64) {
     tokio::spawn(async move {
         let result = routes::get_workspaces_id_tasks_task_id(&w, &id)
             .send(&api)
             .await
             .map(Box::new);
-        let _ = tx.send(Command::Detail(id, rev, result));
+        if matches!(result, Err(Error::Http(404, _)))
+            && let Some(into) = locate(&api, &id).await.filter(|new| *new != w)
+        {
+            let _ = tx.send(Command::Moved(id, rev, into));
+        } else {
+            let _ = tx.send(Command::Detail(id, rev, result));
+        }
     });
 }
 async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, paged: bool) {
@@ -939,6 +985,14 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                 let thread = Arc::make_mut(store.state.tasks.entry(id).or_default());
                 thread.queued = thread.queued - thread.local_queue + n;
                 thread.local_queue = n;
+            }
+            Some(Command::Moved(id, rev, into)) => {
+                if store.reads.get(&id) == Some(&rev) {
+                    store.reads.remove(&id);
+                    store.opened.remove(&id);
+                    store.plan_reads.remove(&id);
+                    store.state.detail_reads.insert(id, DetailRead::Moved(into));
+                }
             }
             Some(Command::Detail(id, rev, result)) => {
                 match store.apply_detail(id, rev, result) {

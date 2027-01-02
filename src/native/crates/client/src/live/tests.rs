@@ -622,3 +622,43 @@ fn task_run_fields_follow_live_replacements() {
     let task = &s.state.tasks["t"].task;
     assert!(task.agent.is_none() && task.agent_model.is_none() && task.agent_effort.is_none());
 }
+
+#[test]
+fn a_late_delete_does_not_cancel_the_new_detail_read_even_before_creation() {
+    for created in [false, true] {
+        let mut s = Store::default();
+        s.event(&event(
+            "task.created",
+            json!({"id":"t","workspaceId":"old"}),
+        ))
+        .unwrap();
+        s.opened.insert("t".into(), "fork".into());
+        s.reads.insert("t".into(), 7);
+        if created {
+            s.event(&event(
+                "task.created",
+                json!({"id":"t","workspaceId":"fork"}),
+            ))
+            .unwrap();
+        }
+        s.event(&event(
+            "task.deleted",
+            json!({"id":"t","workspaceId":"old"}),
+        ))
+        .unwrap();
+        assert_eq!(s.opened["t"], "fork");
+        assert_eq!(s.reads["t"], 7);
+        s.event(&event(
+            "task.created",
+            json!({"id":"t","workspaceId":"next"}),
+        ))
+        .unwrap();
+        assert!(!s.reads.contains_key("t"));
+        s.apply_detail("t".into(), 7, Err(Error::Http(404, Value::Null)))
+            .unwrap();
+        assert_eq!(
+            s.state.tasks["t"].task.workspace_id.as_deref(),
+            Some("next")
+        );
+    }
+}

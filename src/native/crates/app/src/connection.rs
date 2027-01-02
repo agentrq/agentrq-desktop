@@ -73,9 +73,21 @@ pub(super) struct Connection {
     previous_teams: HashMap<String, (Vec<Task>, Vec<Space>)>,
     pub last_team: String,
     pub(super) merged: HashMap<String, String>,
+    pub(super) moved: HashMap<Key, String>,
+    pub(super) by_hand: HashSet<Key>,
     pub(super) resolving: Option<String>,
     pub last_pages: HashMap<String, String>,
     pub shares: HashMap<String, Vec<client::routes::TeamWorkspace>>,
+}
+impl Connection {
+    pub(super) fn resolve_key(&self, key: &mut Key) {
+        if let Some(into) = self.merged.get(&key.space) {
+            key.space.clone_from(into);
+        }
+        if let Some(into) = self.moved.get(key) {
+            key.space.clone_from(into);
+        }
+    }
 }
 #[cfg(test)]
 impl Connection {
@@ -139,6 +151,11 @@ impl Desktop {
             && let Some(into) = self.connection.merged.get(&old)
         {
             router::replace_workspace(&mut self.path, &old, into);
+        }
+        if let Some(key) = self.task_shown()
+            && let Some(into) = self.connection.moved.get(&key)
+        {
+            router::replace_workspace(&mut self.path, &key.space, into);
         }
         if router::resolve(&self.path).main == "V016" {
             if self.connection.signed {
@@ -300,14 +317,16 @@ impl Desktop {
             | Update::Feed(key, ..)
             | Update::Plan(key, _)
             | Update::Links(key, _)
-            | Update::QueueResult(key, _)
-            | Update::QueueRefused(key, _)
-                if self.connection.merged.contains_key(&key.space) =>
+                if self.connection.merged.contains_key(&key.space)
+                    || self.connection.moved.contains_key(key) =>
             {
                 return;
             }
             Update::TaskRead(key, result)
-                if self.threads.get(key).is_some_and(|t| t.load == *result) =>
+                if self
+                    .threads
+                    .get(key)
+                    .is_some_and(|t| t.load == *result && !t.chat.queue.relocating) =>
             {
                 return;
             }
@@ -340,6 +359,7 @@ impl Desktop {
 
     fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
         match event {
+            Update::TaskMoved(key, into, sent) => self.move_task(key, into, sent, cx),
             Update::ResolvedWorkspace(id, into) => {
                 if self.connection.resolving.as_ref() == Some(&id) {
                     self.connection.resolving = None;
@@ -446,6 +466,8 @@ impl Desktop {
                 self.reads = Default::default();
                 self.connection.previous_teams.clear();
                 self.connection.merged.clear();
+                self.connection.moved.clear();
+                self.connection.by_hand.clear();
                 self.connection.resolving = None;
                 self.connection.team_loaded = false;
                 self.page_generation += 1;
@@ -514,7 +536,9 @@ impl Desktop {
                 }
             }
             Update::TaskRead(key, result) => {
-                let thread = self.threads.entry(key).or_default();
+                let thread = self.threads.entry(key.clone()).or_default();
+                let arrived = result == Some(client::live::DetailRead::Loaded)
+                    && std::mem::take(&mut thread.chat.queue.relocating);
                 if let Some(read) = &result {
                     thread.database_away = *read == client::live::DetailRead::DatabaseAway;
                 }
@@ -524,6 +548,9 @@ impl Desktop {
                         && result == Some(client::live::DetailRead::Gone))
                 {
                     thread.load = result;
+                }
+                if arrived && self.connection.team_id.is_empty() {
+                    self.drain_reply(&key);
                 }
             }
             Update::AgentSession(id, resuming) => {
@@ -667,6 +694,8 @@ impl Desktop {
                 self.connection.last_team.clear();
                 self.connection.last_pages.clear();
                 self.connection.merged.clear();
+                self.connection.moved.clear();
+                self.connection.by_hand.clear();
                 self.connection.resolving = None;
                 self.connection.shares.clear();
                 self.cloning = Default::default();
@@ -1003,10 +1032,14 @@ impl Desktop {
                     }
                 }
             }
-            Update::QueueResult(k, error) => {
+            Update::QueueResult(mut k, error) => {
+                let moved = self.connection.moved.contains_key(&k);
+                self.connection.resolve_key(&mut k);
                 if let Some(t) = self.threads.get_mut(&k) {
                     let error = error.filter(|_| !t.chat.queue.echoed);
-                    let follow = t.chat.queue.finish(error.is_none());
+                    // A destination feed may have tried to drain while this
+                    // head was still locked by the original request.
+                    let follow = t.chat.queue.finish(error.is_none()) || (moved && error.is_none());
                     if let Some(error) = error {
                         self.toast = Some(format!(
                             "Delivery unconfirmed. Message kept in the queue. {error}"
@@ -1018,10 +1051,15 @@ impl Desktop {
                     }
                 }
             }
-            Update::QueueRefused(k, error) => {
+            Update::QueueRefused(mut k, error) => {
+                self.connection.resolve_key(&mut k);
                 if let Some(t) = self.threads.get_mut(&k) {
-                    let follow = t.chat.queue.refuse();
-                    self.toast = Some(format!("Not delivered. Message kept in the queue. {error}"));
+                    let echoed = t.chat.queue.echoed;
+                    let follow = t.chat.queue.refuse() || echoed;
+                    if !echoed {
+                        self.toast =
+                            Some(format!("Not delivered. Message kept in the queue. {error}"));
+                    }
                     self.keep_queue(&k);
                     if follow {
                         self.drain_reply(&k);
@@ -1038,8 +1076,27 @@ impl Desktop {
                     });
                 }
             }
-            Update::Answered(key, actions::Change::MoveToFork(_), result) => {
+            Update::Answered(
+                key,
+                actions::Change::MoveToFork(_) | actions::Change::Move(_),
+                result,
+            ) => {
+                self.connection.by_hand.remove(&key);
                 self.fork_move_answered(&key, result)
+            }
+            Update::Answered(mut key, actions::Change::Deliver(mid), result) => {
+                self.connection.resolve_key(&mut key);
+                if let Some(thread) = self.threads.get_mut(&key) {
+                    thread.delivering = false;
+                    if result.is_ok()
+                        && let Some(m) = thread.messages.iter_mut().find(|m| m.id == mid)
+                    {
+                        m.waiting = false;
+                    }
+                }
+                if let Err(e) = result {
+                    self.toast = Some(e.to_string());
+                }
             }
             Update::Answered(key, change, result) => self.change_answered(&key, change, result),
             Update::Changed(key, path) => {

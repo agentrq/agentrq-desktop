@@ -326,6 +326,8 @@ pub struct Queue {
     /// The feed already contains the in-flight head. Keep its slot until
     /// the POST returns so that its result cannot consume the next reply.
     pub echoed: bool,
+    /// Wait for the destination history before retrying a carried message.
+    pub relocating: bool,
     pub working: bool,
     pub sending: bool,
 }
@@ -397,7 +399,7 @@ impl Queue {
     }
     /// The head's text, files and key, now on its way.
     pub fn next(&mut self) -> Option<(String, Vec<Upload>, String)> {
-        if self.working || self.sending {
+        if self.relocating || self.working || self.sending {
             return None;
         }
         let at = self.items.iter().position(|p| !p.held)?;

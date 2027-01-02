@@ -135,11 +135,24 @@ async fn execute(api: Api, cmd: Command) -> Result<Effects> {
                 Err(Error::Expired) => return Err(Error::Expired),
                 Ok(path) => {
                     effects.reload = true;
-                    if let Some(asked) = asked {
-                        updates.push(Update::Answered(key.clone(), asked, Ok(())));
-                    }
+                    use crate::shell::actions::Change;
                     if let Some(path) = path {
-                        updates.push(Update::Changed(key, path));
+                        if matches!(
+                            asked,
+                            Some(Change::Move(_) | Change::MoveToFork(_) | Change::Deliver(_))
+                        ) && let Some(dest) = Key::from_path(&path)
+                        {
+                            updates.push(Update::TaskMoved(
+                                key.clone(),
+                                dest.space,
+                                matches!(asked, Some(Change::Deliver(_))),
+                            ));
+                        } else {
+                            updates.push(Update::Changed(key.clone(), path));
+                        }
+                    }
+                    if let Some(asked) = asked {
+                        updates.push(Update::Answered(key, asked, Ok(())));
                     }
                 }
                 Err(e) => {
@@ -175,10 +188,15 @@ async fn execute(api: Api, cmd: Command) -> Result<Effects> {
             if matches!(result, Err(Error::Expired)) {
                 return Err(Error::Expired);
             }
-            if result.is_ok() {
-                effects.refresh = Some(key.clone());
+            match &result {
+                Ok(Some(into)) => {
+                    effects.reload = true;
+                    updates.push(Update::TaskMoved(key.clone(), into.clone(), true));
+                }
+                Ok(None) => effects.refresh = Some(key.clone()),
+                Err(_) => {}
             }
-            updates.push(delivery(key, result));
+            updates.push(delivery(key, result.map(|_| ())));
         }
         Command::Status(ref key, _)
         | Command::Yolo(ref key, ..)
@@ -206,7 +224,11 @@ async fn execute(api: Api, cmd: Command) -> Result<Effects> {
                 _ => None,
             };
             match post(api, cmd).await {
-                Ok(()) => {
+                Ok(Some(into)) => {
+                    effects.reload = true;
+                    updates.push(Update::TaskMoved(k, into, true));
+                }
+                Ok(None) => {
                     if configure {
                         updates.push(Update::Configured(k.clone(), None));
                     }

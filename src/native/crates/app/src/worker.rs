@@ -22,6 +22,7 @@ use std::{collections::HashMap, sync::Arc};
 use crate::shell::workspace_menu::{Reply as WorkspaceReply, Request as WorkspaceRequest};
 
 mod responses;
+pub(crate) use responses::destination;
 pub use responses::preview;
 use responses::terminal_for;
 pub(crate) use responses::{encode_files, launchable, post, start_agent};
@@ -125,6 +126,8 @@ pub enum Update {
     Workspace(u64, Result<WorkspaceReply>),
     #[cfg(feature = "voice")]
     VoiceLanguages(HashMap<String, String>),
+    /// Source address, destination workspace and whether a send confirmed it.
+    TaskMoved(Key, String, bool),
     QueueResult(Key, Option<String>),
     /// The message cannot be delivered as it is, however often it is sent.
     QueueRefused(Key, String),

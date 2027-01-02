@@ -1038,7 +1038,7 @@ impl Harness {
                         else {Update::HandedOff(key)}
                     }
                     cmd => match worker::post(api, cmd).await {
-                        Ok(()) => Update::Refresh,
+                        Ok(_) => Update::Refresh,
                         Err(e) => Update::Failed(None, screens::account::explain(e)),
                     },
                 }

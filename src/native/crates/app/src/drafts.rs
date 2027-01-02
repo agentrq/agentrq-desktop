@@ -118,7 +118,7 @@ impl Browser {
 pub(crate) enum Write {
     Browser(Browser),
     TaskFolds(BTreeSet<String>),
-    Merge(String, String),
+    Merge(String, String, Option<String>),
     Draft(String, String),
     Queue(String, Vec<Saved>),
 }
@@ -175,9 +175,15 @@ impl Drafts {
             while let Ok(first) = rx.recv() {
                 for write in std::iter::once(first).chain(rx.try_iter()) {
                     match write {
-                        Write::Merge(old, into) => {
+                        Write::Merge(old, into, task) => {
                             let settings = &mut local.settings;
-                            merge_saved(&mut settings.drafts, &mut settings.queues, &old, &into);
+                            merge_saved(
+                                &mut settings.drafts,
+                                &mut settings.queues,
+                                &old,
+                                &into,
+                                task.as_deref(),
+                            );
                         }
                         Write::TaskFolds(ids) => {
                             local
@@ -274,11 +280,18 @@ impl Drafts {
         }
     }
     pub fn merge_workspace(&mut self, old: &str, into: &str) {
-        merge_saved(&mut self.initial, &mut self.queues, old, into);
+        self.relocate(old, into, None);
+    }
+    pub fn relocate(&mut self, old: &str, into: &str, task: Option<&str>) {
+        merge_saved(&mut self.initial, &mut self.queues, old, into, task);
         // One writer operation after all earlier keystrokes, before edits
         // from the new address. The file is replaced atomically.
         if let Some(writer) = &self.writer {
-            let _ = writer.send(Write::Merge(old.into(), into.into()));
+            let _ = writer.send(Write::Merge(
+                old.into(),
+                into.into(),
+                task.map(str::to_owned),
+            ));
         }
     }
     pub fn take(&mut self, k: &Key) -> Option<String> {
@@ -322,11 +335,16 @@ fn merge_saved(
     queues: &mut BTreeMap<String, Vec<Value>>,
     old: &str,
     into: &str,
+    task: Option<&str>,
 ) {
+    let matches = |key: &str, prefix: &str| {
+        key.strip_prefix(prefix)
+            .is_some_and(|id| task.is_none_or(|t| t == id))
+    };
     let prefix = format!("{old}:");
     let cards = format!("cards:{old}:");
     let moved = drafts
-        .extract_if(.., |k, _| k.starts_with(&prefix) || k.starts_with(&cards))
+        .extract_if(.., |k, _| matches(k, &prefix) || matches(k, &cards))
         .collect::<Vec<_>>();
     for (key, text) in moved {
         if let Some(task) = key.strip_prefix(&prefix) {
@@ -337,7 +355,7 @@ fn merge_saved(
         }
     }
     let moved = queues
-        .extract_if(.., |k, _| k.starts_with(&prefix))
+        .extract_if(.., |k, _| matches(k, &prefix))
         .collect::<Vec<_>>();
     for (key, items) in moved {
         let task = &key[prefix.len()..];
@@ -555,5 +573,37 @@ fn merged_workspace_moves_unopened_drafts_and_queues_once_after_restart() {
     assert_eq!(saved.drafts["old2:t"], "unrelated");
     assert!(!saved.drafts.contains_key("old:t"));
     assert!(!saved.queues.contains_key("old:t"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn moved_task_carries_only_its_saved_files_draft_and_cards_once() {
+    let root = std::env::temp_dir().join(format!("carry-{}", getrandom::u64().unwrap()));
+    let local = || Local::open(&root, "p", "https://test.invalid", "user", "").unwrap();
+    let mut first = local();
+    for id in ["t", "two"] {
+        first.settings.drafts.insert(format!("old:{id}"), id.into());
+        first
+            .settings
+            .drafts
+            .insert(format!("cards:old:{id}"), "pins".into());
+        first.settings.queues.insert(format!("old:{id}"), vec![json!({
+            "key":"once", "text":"waiting", "held":true, "atts":[{"filename":"note","data":"YQ=="}]
+        })]);
+    }
+    let (out, _) = async_channel::unbounded();
+    let mut drafts = Drafts::start(first, out);
+    for _ in 0..2 {
+        drafts.relocate("old", "fork", Some("t"));
+    }
+    drop(drafts);
+    let stored = local().settings;
+    assert_eq!(stored.drafts["fork:t"], "t");
+    assert_eq!(stored.drafts["cards:fork:t"], "pins");
+    assert_eq!(stored.drafts["old:two"], "two");
+    assert_eq!(stored.drafts["cards:old:two"], "pins");
+    assert!(!stored.queues.contains_key("old:t"));
+    assert_eq!(stored.queues["fork:t"].len(), 1);
+    assert_eq!(stored.queues["fork:t"], stored.queues["old:two"]);
     std::fs::remove_dir_all(root).unwrap();
 }

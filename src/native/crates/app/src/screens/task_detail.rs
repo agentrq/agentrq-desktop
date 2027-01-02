@@ -803,9 +803,10 @@ impl Desktop {
                 });
                 let key = key.clone();
                 cx.subscribe(&editor, move |t, editor, event, cx| {
-                    let mut key = key.clone();
-                    if let Some(into) = t.connection.merged.get(&key.space) {
-                        key.space.clone_from(into);
+                    let original = &key;
+                    let mut key = original.clone();
+                    t.connection.resolve_key(&mut key);
+                    if &key != original {
                         if t.threads
                             .get(&key)
                             .and_then(|thread| thread.editor.as_ref())
@@ -2098,31 +2099,7 @@ impl Desktop {
                                 return;
                             }
                             thread.delivering = true;
-                            let mid_copy = mid.clone();
-                            let (request, done, id) = (k.clone(), k.clone(), mid.clone());
-                            boards::run(
-                                t.profile.clone(),
-                                cx,
-                                move |api| async move {
-                                    actions::submit(&api, &request, Change::Deliver(id)).await
-                                },
-                                move |t, result, _| {
-                                    if let Some(thread) = t.threads.get_mut(&done) {
-                                        thread.delivering = false;
-                                        if result.is_ok()
-                                            && let Some(m) = thread
-                                                .messages
-                                                .iter_mut()
-                                                .find(|m| m.id == mid_copy)
-                                        {
-                                            m.waiting = false;
-                                        }
-                                    }
-                                    if let Err(e) = result {
-                                        t.toast = Some(e.to_string())
-                                    }
-                                },
-                            );
+                            t.dispatch(Command::Change(k.clone(), Change::Deliver(mid.clone())));
                             cx.notify()
                         }),
                     ));

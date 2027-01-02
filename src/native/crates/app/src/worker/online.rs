@@ -276,6 +276,14 @@ pub(super) async fn online(
                     let _ = out.send(Update::TaskRead(k, Some(DetailRead::Gone))).await;
                     continue;
                 };
+                if let Some(into) = t
+                    .workspace_id
+                    .as_ref()
+                    .filter(|id| !id.is_empty() && *id != &k.space)
+                {
+                    let _ = out.send(Update::TaskMoved(k, into.clone(), false)).await;
+                    continue;
+                }
                 let plan = detail.plan.map(|v| {
                     crate::conversation::plan::Plan::parse(v.content.as_deref().unwrap_or_default())
                 });
@@ -342,9 +350,46 @@ pub(super) async fn online(
                                         | "messages.given"
                                 )
                         }));
+                // Only the destination announces where a task went. Do not
+                // refresh links at the old address in response to that event.
+                let mut moved = false;
+                for event in &frame.events {
+                    if event.kind != "task.created" || event.team.is_some() {
+                        continue;
+                    }
+                    let (Some(id), Some(into)) = (
+                        event.payload["id"].as_str(),
+                        event.payload["workspaceId"].as_str(),
+                    ) else {
+                        continue;
+                    };
+                    let current = state
+                        .current
+                        .as_ref()
+                        .filter(|k| k.id == id && state.team.is_empty());
+                    let from = current.map(|k| k.space.as_str()).or_else(|| {
+                        latest
+                            .as_ref()?
+                            .state
+                            .tasks
+                            .get(id)?
+                            .task
+                            .workspace_id
+                            .as_deref()
+                    });
+                    if let Some(old) = from.filter(|old| *old != into && !into.is_empty()) {
+                        moved |= current.is_some();
+                        let key = Key {
+                            id: id.into(),
+                            space: old.into(),
+                        };
+                        let _ = out.send(Update::TaskMoved(key, into.into(), false)).await;
+                    }
+                }
                 // Account events contain summaries. Only the detail response
                 // has transitions and both directions of the task's links.
-                if state.team.is_empty()
+                if !moved
+                    && state.team.is_empty()
                     && let Some(k) = &state.current
                     && frame.events.iter().any(|e| {
                         links_changed(e, &k.id, frame.state.tasks.get(&k.id).map(AsRef::as_ref))
@@ -436,9 +481,13 @@ pub(super) async fn online(
                     && let Some(key) = &state.current
                     && let Some(read) = frame.state.detail_reads.get(&key.id)
                 {
-                    let _ = out
-                        .send(Update::TaskRead(key.clone(), Some(read.clone())))
-                        .await;
+                    let update = match read {
+                        client::live::DetailRead::Moved(into) => {
+                            Update::TaskMoved(key.clone(), into.clone(), false)
+                        }
+                        _ => Update::TaskRead(key.clone(), Some(read.clone())),
+                    };
+                    let _ = out.send(update).await;
                 }
                 if frame.state.status == Status::Online
                     && let Some(error) = frame.errors.first()
@@ -630,6 +679,12 @@ pub(super) async fn online(
                     if let Some(k) = key {
                         let _ = out.send(Update::TaskRead(k.clone(), None)).await;
                         if state.team.is_empty() {
+                            if latest
+                                .as_ref()
+                                .is_some_and(|f| !f.state.workspaces.contains_key(&k.space))
+                            {
+                                live.reload();
+                            }
                             live.open_task(&k.space, &k.id);
                             live.mark_read(&k.id);
                             identities.spawn(suggestions(api.clone(), k, teams));

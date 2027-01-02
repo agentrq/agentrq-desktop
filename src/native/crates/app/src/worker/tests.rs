@@ -965,3 +965,145 @@ async fn merged_workspace_reopens_the_live_task_on_the_returned_id() {
             .any(|r| r.target == "/api/v1/workspaces/w/tasks/t")
     );
 }
+
+#[tokio::test]
+async fn moved_task_sends_once_and_reads_the_destination_even_without_an_event() {
+    use crate::shell::actions::Change;
+    for command in [
+        Command::Queued(key(), "Again".into(), vec![], "client".into()),
+        Command::Card(key(), serde_json::json!({})),
+        Command::Change(key(), Change::Deliver("held".into())),
+    ] {
+        let server = TestServer::start(|r| match r.target.split('?').next().unwrap() {
+            "/api/v1/workspaces/w/tasks/t/respond" | "/api/v1/workspaces/w/tasks/t/a2ui/actions" | "/api/v1/workspaces/w/tasks/t/messages/held/send" =>
+                reply("200 OK",&[],r#"{"task":{"id":"t","workspaceId":"fork"}}"#),
+            "/api/v1/workspaces/fork/tasks/t" =>
+                reply("200 OK",&[],r#"{"task":{"id":"t","workspaceId":"fork","messages":[{"id":"m","text":"Again"}]}}"#),
+            "/api/v1/tasks" => reply("200 OK",&[],r#"{"tasks":[]}"#),
+            _=>config(),
+        }).await;
+        drive(&server, vec![command], |u, tx| {
+            match u {
+                Update::TaskMoved(mut k, into, true) => {
+                    assert_eq!(k, key());
+                    assert_eq!(into, "fork");
+                    k.space = into;
+                    tx.try_send(Command::Open(Some(k))).unwrap();
+                }
+                Update::Feed(k, _, rows, _) => {
+                    return k.space == "fork" && rows.iter().any(|r| r.text == "Again");
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .filter(|r| r.method == "POST")
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn moved_task_old_links_use_the_account_list_or_the_team_detail_by_id() {
+    for team in [false, true] {
+        let server = TestServer::start(|r| match r.target.split('?').next().unwrap() {
+            "/api/v1/workspaces/w/tasks/t" => reply("404 Not Found", &[], "{}"),
+            "/api/v1/tasks" if r.target.contains("offset=50") => reply(
+                "200 OK",
+                &[],
+                r#"{"tasks":[{"id":"t","workspaceId":"fork"}]}"#,
+            ),
+            "/api/v1/tasks" if r.target.contains("limit=50") => reply(
+                "200 OK",
+                &[],
+                &serde_json::json!({"tasks":vec![serde_json::json!({"id":"other"});50]})
+                    .to_string(),
+            ),
+            "/api/v1/tasks" => reply("200 OK", &[], r#"{"tasks":[]}"#),
+            "/api/v1/teams/group/tasks/t" => reply(
+                "200 OK",
+                &[],
+                r#"{"task":{"id":"t","workspaceId":"shared"}}"#,
+            ),
+            _ => config(),
+        })
+        .await;
+        let mut commands = vec![];
+        if team {
+            commands.push(Command::Team("group".into()));
+        }
+        commands.push(Command::Open(Some(key())));
+        signed_in(&server,commands,|u| matches!(u,Update::TaskMoved(k,into,false) if k==key() && into==if team {"shared"} else {"fork"})).await;
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .any(|r| r.target == "/api/v1/workspaces/w/tasks/t"),
+            !team
+        );
+    }
+}
+
+#[tokio::test]
+async fn moved_task_follows_another_sender_in_both_event_orders() {
+    use crate::shell::actions::test_server::send;
+    for delete_first in [true, false] {
+        let server = TestServer::start(move |request| match request.target.split('?').next().unwrap() {
+            "/api/v1/events/stream" => {
+                let created = r#"data: {"type":"task.created","payload":{"id":"t","workspaceId":"fork"}}"#;
+                let deleted = r#"data: {"type":"task.deleted","payload":{"id":"t","workspaceId":"w"}}"#;
+                let (first, last) = if delete_first {(deleted,created)} else {(created,deleted)};
+                vec![
+                    send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"),
+                    Step::Wait(200),
+                    send(&format!("{first}\r\n\r\n")),
+                    Step::Wait(150),
+                    send(&format!("{last}\r\n\r\n")),
+                    Step::Wait(150),
+                    send(concat!(r#"data: {"type":"reply.received","payload":{"id":"t","workspaceId":"fork","messages":[{"id":"m","text":"Still open"}]}}"#,"\r\n\r\n")),
+                    Step::Wait(500),
+                ]
+            }
+            "/api/v1/workspaces" => reply("200 OK",&[],r#"{"workspaces":[{"id":"w"},{"id":"fork"}]}"#),
+            "/api/v1/tasks"=>reply("200 OK",&[],r#"{"tasks":[]}"#),
+            "/api/v1/workspaces/w/tasks/t"=>reply("200 OK",&[],r#"{"task":{"id":"t","workspaceId":"w"}}"#),
+            "/api/v1/workspaces/fork/tasks/t"=>reply("200 OK",&[],r#"{"task":{"id":"t","workspaceId":"fork"}}"#),
+            _=>config()
+        }).await;
+        let mut moves = 0;
+        drive(&server, vec![Command::Open(Some(key()))], |u, tx| {
+            match u {
+                Update::TaskMoved(mut from, into, false) => {
+                    assert_eq!(from, key());
+                    assert_eq!(into, "fork");
+                    moves += 1;
+                    from.space = into;
+                    tx.try_send(Command::Open(Some(from))).unwrap();
+                }
+                Update::Feed(k, _, rows, _) => {
+                    return k.space == "fork" && rows.iter().any(|m| m.text == "Still open");
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+        assert_eq!(moves, 1);
+        let requests = server.requests();
+        let opened = requests
+            .iter()
+            .position(|r| r.target == "/api/v1/workspaces/fork/tasks/t")
+            .unwrap();
+        assert!(
+            requests[opened..]
+                .iter()
+                .all(|r| r.target != "/api/v1/workspaces/w/tasks/t")
+        );
+    }
+}
