@@ -60,7 +60,15 @@ test('native routes, requests and bridge members match both frontend pins', () =
       .flatMap(name => nativeCalls(read('crates/client/src/routes/' + name)))),
     ...differences('bridge', contract, bridge),
   ]
-  expect(drift, drift.join('\n')).toEqual([])
+  // The disclosure ships before the paired release. Require exactly this
+  // native addition on the old pin and zero differences on every later one.
+  const addonPin = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: import.meta.dirname + '/../agentrq-pro', encoding: 'utf8',
+  }).trim()
+  const expected = addonPin === '37949888938f79ace3c5c1f9109fb5d89a55681f'
+    ? ['- API GET /api/v1/public/addons/stripe/emails teamEmailsOffered']
+    : []
+  expect(drift, drift.join('\n')).toEqual(expected)
 })
 
 test('all desktop paths, nested outlets and server gates match the review', async () => {

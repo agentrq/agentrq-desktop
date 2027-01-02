@@ -887,8 +887,7 @@ impl Page {
                 if self.data["public"] != true {
                     return None;
                 }
-                let d = self.desktop.upgrade()?;
-                Api::new(&d.read(cx).invitation_server(cx)).ok()
+                Api::new(&self.invitation_server(cx)?).ok()
             })
         else {
             self.error = "Sign in again to continue.".into();
@@ -1345,6 +1344,9 @@ impl Page {
                 .desktop
                 .update(cx, |d, _| d.dispatch(crate::worker::Command::Device(prefs)));
         }
+    }
+    pub(super) fn invitation_server(&self, cx: &Ctx<Self>) -> Option<String> {
+        Some(self.desktop.upgrade()?.read(cx).invitation_server(cx))
     }
     pub(super) fn invitation_login(&self, token: &str, cx: &mut Context<Self>) {
         let _ = self

@@ -47,6 +47,22 @@ fn links_follow_server_policy() {
     );
 }
 
+// Provider login can also create an account on a single-region server.
+fn may_create(signup: bool, regional: bool, shut: bool) -> bool {
+    signup || (!regional && !shut)
+}
+
+#[test]
+fn only_account_creation_offers_team_emails() {
+    for regional in [false, true] {
+        for shut in [false, true] {
+            assert_eq!(may_create(false, regional, shut), !regional && !shut);
+            // The closed sign-up screen hides providers until an invitation is used.
+            assert!(may_create(true, regional, shut));
+        }
+    }
+}
+
 fn sign_in_notice(c: &client::routes::GetAuthConfigReply, providers: bool) -> Option<&'static str> {
     let closed = c.root_login_closed == Some(true);
     if c.add_on_sign_in_off == Some(true) && !closed {
@@ -748,6 +764,49 @@ impl Desktop {
                     ),
                 );
             }
+            if any
+                && let Some(terms) = config
+                    .terms_url
+                    .clone()
+                    .filter(|s| s.starts_with("https://"))
+            {
+                let mut links = row().justify_center().flex_wrap().child(
+                    button("agree-terms", "Terms of Service", p, cx, move |_, _, cx| {
+                        cx.open_url(&terms)
+                    })
+                    .underline()
+                    .child("Terms of Service"),
+                );
+                if let Some(privacy) = config
+                    .privacy_url
+                    .clone()
+                    .filter(|s| s.starts_with("https://"))
+                {
+                    links = links.child(" and the ").child(
+                        button("agree-privacy", "Privacy Policy", p, cx, move |_, _, cx| {
+                            cx.open_url(&privacy)
+                        })
+                        .underline()
+                        .child("Privacy Policy"),
+                    );
+                }
+                form = form.child(
+                    row()
+                        .justify_center()
+                        .flex_wrap()
+                        .text_size(px(11.))
+                        .line_height(px(16.5))
+                        .text_color(rgb(p.quiet))
+                        .child("By continuing, you agree to the ")
+                        .child(links.child(".")),
+                );
+            }
+            if !self.demo && any && may_create(signup, current.is_some(), shut) {
+                form = form.child(crate::screens::signup_note::SignUpNote {
+                    server: self.invitation_server(cx),
+                    dark,
+                });
+            }
             if config.root_login_closed == Some(true) {
                 form=form.child(text(if any{"Root sign-in is closed until this server's operator sets AGENTRQ_AUTH_ROOT_ACCESS_TOKEN to a value of their own, such as one made with openssl rand -hex 24."}else{"Nobody can sign in: AGENTRQ_AUTH_ROOT_ACCESS_TOKEN is not set, or is a public example. Set it to a secret (openssl rand -hex 24) and restart."},14.,20.,p.quiet))
             } else if config.root_login_enabled == Some(true) {
@@ -798,43 +857,6 @@ impl Desktop {
                     ),
                 );
             }
-        }
-        if any
-            && !closed
-            && !choosing
-            && let Some(terms) = config
-                .terms_url
-                .clone()
-                .filter(|s| s.starts_with("https://"))
-        {
-            let mut line = row()
-                .justify_center()
-                .flex_wrap()
-                .text_size(px(11.))
-                .line_height(px(16.5))
-                .text_color(rgb(p.quiet))
-                .child("By continuing, you agree to the ")
-                .child(
-                    button("agree-terms", "Terms of Service", p, cx, move |_, _, cx| {
-                        cx.open_url(&terms)
-                    })
-                    .underline()
-                    .child("Terms of Service"),
-                );
-            if let Some(privacy) = config
-                .privacy_url
-                .clone()
-                .filter(|s| s.starts_with("https://"))
-            {
-                line = line.child(" and the ").child(
-                    button("agree-privacy", "Privacy Policy", p, cx, move |_, _, cx| {
-                        cx.open_url(&privacy)
-                    })
-                    .underline()
-                    .child("Privacy Policy"),
-                );
-            }
-            form = form.child(line.child("."));
         }
         if !choosing && !signup && any && shut {
             let mut notice = column().gap(px(4.)).items_center().child(

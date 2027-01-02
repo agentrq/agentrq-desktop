@@ -26,6 +26,7 @@ mod no_organization;
 mod no_plan;
 mod not_found;
 pub(crate) mod operations;
+pub(crate) mod signup_note;
 mod slack_callback;
 mod team_issue;
 mod team_new;

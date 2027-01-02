@@ -1018,6 +1018,10 @@ fn retry_files_only_after_transfers_end() {
 
 #[test]
 fn import_failure_and_expiry() {
+    let moving = "everything you have is being moved from or to this organization: try again when that is done";
+    let body = json!({"error":{"code":409, "message":moving}});
+    assert_eq!(refusal(409, &body), moving);
+    assert_eq!(explain(Error::Http(409, body)), moving);
     assert_eq!(refusal(413, &Value::Null), TOO_LARGE);
     assert_eq!(
         refusal(422, &json!({"error":{"reasons":["a","b"]}})),
