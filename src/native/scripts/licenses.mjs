@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import parse from 'spdx-expression-parse'
 
-export const notices = 'THIRD-PARTY-LICENSES.txt'
+export { notices } from './package-notices.mjs'
 
 const allowed = new Set([
   'MIT', 'MIT-0', 'Apache-2.0', 'Apache-2.0 WITH LLVM-exception', 'BSD-2-Clause',

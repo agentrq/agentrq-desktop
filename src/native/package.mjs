@@ -4,12 +4,14 @@
 
 // Use only the existing installer generator. Never run the shell's build hooks.
 import { execFileSync } from 'node:child_process'
+import { hash } from 'node:crypto'
 import { cpSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { finishAppImage } from './scripts/appimage.mjs'
 import { collectArtifacts } from './scripts/collect-artifacts.mjs'
 import { cargoVersion } from './scripts/check-versions.mjs'
-import { notices, targetLicenses } from './scripts/licenses.mjs'
+import { targetLicenses } from './scripts/licenses.mjs'
+import { checkPackages, notices } from './scripts/package-notices.mjs'
 
 const native = import.meta.dirname
 const resources = join(native, 'bundle')
@@ -80,7 +82,7 @@ export function packagePlan(os, cpu, manifest, signed = false, certificate = fal
     // Sign only the final filesystem, after adding the shared library inventory.
     bundle.createUpdaterArtifacts = false
     // The bundler adds GTK and WebKitGTK. GPUI also needs a Vulkan driver.
-    bundle.linux = { deb: { depends: ['xwayland', 'libvulkan1', 'libxkbcommon-x11-0', 'libx11-xcb1', 'cups-client', 'libasound2t64 | libasound2'] } }
+    bundle.linux = { deb: { depends: ['xwayland', 'xdg-utils', 'libvulkan1', 'libxkbcommon-x11-0', 'libx11-xcb1', 'cups-client', 'libasound2t64 | libasound2'] } }
   } else if (os === 'darwin') {
     if (!certificate) bundle.macOS = { signingIdentity: '-' }
   } else {
@@ -162,11 +164,18 @@ function build() {
   const licenseFile = join(root, target, 'release', notices)
   if (compile) {
     run('cargo', args)
-    writeFileSync(licenseFile, targetLicenses(target))
+    const text = targetLicenses(target)
+    writeFileSync(licenseFile, text)
+    writeFileSync(licenseFile + '.sha256', hash('sha256', text))
   }
   if (!makeBundle) {
     rmSync(stage, { recursive: true })
     return
+  }
+  // Keep cargo metadata in the unprivileged compile step.
+  const expected = readFileSync(licenseFile, 'utf8')
+  if (hash('sha256', expected) !== readFileSync(licenseFile + '.sha256', 'utf8')) {
+    throw Error('Notices changed since compilation')
   }
   copyFileSync(licenseFile, join(project, notices))
   if (os === 'linux') {
@@ -191,16 +200,20 @@ function build() {
     if (signed) run(process.execPath, [cli, 'signer', 'sign', '--app-version', version, image])
   }
   const files = collectArtifacts({ bundleDir, outDir: preview ? stage : outDir, platform, arch, signed })
-  if (preview) {
-    for (const file of files) {
-      renameSync(join(stage, file), join(outDir, file.replace('AgentRQ-Tauri-', 'AgentRQ-Preview-')))
-    }
-  }
+  const packages = files.map(file => {
+    const path = join(outDir, preview ? file.replace('AgentRQ-Tauri-', 'AgentRQ-Preview-') : file)
+    if (preview) renameSync(join(stage, file), path)
+    return path
+  })
   // Repacking a signed archive invalidates the updater signature.
   if (os === 'darwin' && !signed) {
-    run('tar', ['-czf', join(outDir, `AgentRQ-${preview ? 'Preview' : 'Tauri'}-${version}-${arch}.app.tar.gz`),
-      '-C', join(bundleDir, 'macos'), productName + '.app'])
+    const archive = join(outDir, `AgentRQ-${preview ? 'Preview' : 'Tauri'}-${version}-${arch}.app.tar.gz`)
+    run('tar', ['-czf', archive, '-C', join(bundleDir, 'macos'), productName + '.app'])
+    packages.push(archive)
   }
+  const appDir = join(bundleDir, 'appimage', productName + '.AppDir')
+  const text = checkPackages({ platform, product: productName, packages, stage, expected, appDir })
+  if (!preview) writeFileSync(join(outDir, platform + '-' + arch + '-' + notices), text)
   rmSync(stage, { recursive: true })
 }
 

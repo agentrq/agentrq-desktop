@@ -89,6 +89,7 @@ pub enum ActionId {
     LogOut,
     NewTask,
     CheckForUpdates,
+    OpenLicences,
     ToggleSidePanel,
     // View: muda has no reload or developer tools item on any platform.
     Reload,
@@ -113,11 +114,12 @@ pub enum ActionId {
 
 impl ActionId {
     /// Every action, for turning a clicked id back into one.
-    pub const ALL: [ActionId; 19] = [
+    pub const ALL: [ActionId; 20] = [
         ActionId::SwitchServer,
         ActionId::LogOut,
         ActionId::NewTask,
         ActionId::CheckForUpdates,
+        ActionId::OpenLicences,
         ActionId::ToggleSidePanel,
         ActionId::Reload,
         ActionId::ForceReload,
@@ -147,6 +149,7 @@ impl ActionId {
             ActionId::LogOut => "log-out",
             ActionId::NewTask => "new-task",
             ActionId::CheckForUpdates => "check-for-updates",
+            ActionId::OpenLicences => "open-licences",
             ActionId::ToggleSidePanel => "toggle-side-panel",
             ActionId::Reload => "reload",
             ActionId::ForceReload => "force-reload",
@@ -443,14 +446,13 @@ pub fn build_menu(options: MenuOptions<'_>) -> Vec<Submenu> {
     menu.push(submenu("View", view_items(&options)));
     menu.push(submenu("Window", window_items(platform)));
 
+    let mut help = vec![action(ActionId::OpenLicences, "Open source licences", None)];
     match platform {
         Platform::MacOs => {}
-        Platform::Windows => menu.push(submenu(
-            "Help",
-            vec![role(Role::About, &format!("About {app}"))],
-        )),
-        Platform::Linux => menu.push(submenu("Help", vec![role(Role::About, "About")])),
+        Platform::Windows => help.push(role(Role::About, &format!("About {app}"))),
+        Platform::Linux => help.push(role(Role::About, "About")),
     }
+    menu.push(submenu("Help", help));
 
     menu
 }
@@ -480,11 +482,12 @@ mod tests {
 
     const PLATFORMS: [Platform; 3] = [Platform::MacOs, Platform::Windows, Platform::Linux];
 
-    const ALL_ACTIONS: [ActionId; 19] = [
+    const ALL_ACTIONS: [ActionId; 20] = [
         ActionId::SwitchServer,
         ActionId::LogOut,
         ActionId::NewTask,
         ActionId::CheckForUpdates,
+        ActionId::OpenLicences,
         ActionId::ToggleSidePanel,
         ActionId::Reload,
         ActionId::ForceReload,
@@ -667,6 +670,7 @@ mod tests {
                 "log-out",
                 "new-task",
                 "check-for-updates",
+                "open-licences",
                 "toggle-side-panel",
                 "reload",
                 "force-reload",
@@ -685,7 +689,7 @@ mod tests {
             ]
         );
         let menu = menu(Platform::MacOs);
-        for id in &ALL_ACTIONS[..5] {
+        for id in &ALL_ACTIONS[..6] {
             assert_eq!(only(&menu, *id).id, *id);
         }
     }
@@ -783,9 +787,14 @@ mod tests {
     }
 
     #[test]
-    fn gives_windows_and_linux_a_help_menu_which_macos_gets_for_free() {
-        assert!(labels(&menu(Platform::Linux)).contains(&"Help"));
-        assert!(!labels(&menu(Platform::MacOs)).contains(&"Help"));
+    fn opens_licences_from_help_even_when_updates_are_off() {
+        for platform in PLATFORMS {
+            let menu = build_menu(MenuOptions::new(platform));
+            let help = entry(&menu, "Help");
+            let item = only(std::slice::from_ref(help), ActionId::OpenLicences);
+            assert!(item.enabled);
+            assert_eq!(item.label, "Open source licences");
+        }
     }
 
     // --- the layout, against the JS template expanded by Electron's roles ---
@@ -804,6 +813,7 @@ mod tests {
                 "Edit => role:undo|Undo ; role:redo|Redo ; --- ; role:cut|Cut ; role:copy|Copy ; role:paste|Paste ; role:pasteAndMatchStyle|Paste and Match Style ; role:delete|Delete ; role:selectAll|Select All ; --- ; Speech [role:startSpeaking|Start Speaking ; role:stopSpeaking|Stop Speaking]",
                 "View => item:reload|Reload|CmdOrCtrl+R|enabled ; item:force-reload|Force Reload|Shift+CmdOrCtrl+R|enabled ; item:toggle-dev-tools|Toggle Developer Tools|Alt+Cmd+I|enabled ; --- ; item:toggle-side-panel|Side Panel|CmdOrCtrl+\\|enabled ; --- ; item:reset-zoom|Actual Size|CmdOrCtrl+0|enabled ; item:zoom-in|Zoom In|Shift+CmdOrCtrl+=|enabled ; item:zoom-out|Zoom Out|CmdOrCtrl+-|enabled ; --- ; item:toggle-full-screen|Toggle Full Screen|Ctrl+Cmd+F|enabled",
                 "Window => role:minimize|Minimize ; role:zoom|Zoom ; --- ; role:front|Bring All to Front",
+                "Help => item:open-licences|Open source licences||enabled",
             ]
         );
     }
@@ -817,7 +827,7 @@ mod tests {
                 "Edit => item:undo|Undo|CmdOrCtrl+Z|enabled ; item:redo|Redo|Shift+CmdOrCtrl+Z|enabled ; --- ; role:cut|Cut ; role:copy|Copy ; role:paste|Paste ; item:delete|Delete||enabled ; --- ; role:selectAll|Select All",
                 "View => item:reload|Reload|CmdOrCtrl+R|enabled ; item:force-reload|Force Reload|Shift+CmdOrCtrl+R|enabled ; item:toggle-dev-tools|Toggle Developer Tools|Ctrl+Shift+I|enabled ; --- ; item:toggle-side-panel|Side Panel|CmdOrCtrl+\\|enabled ; --- ; item:reset-zoom|Actual Size|CmdOrCtrl+0|enabled ; item:zoom-in|Zoom In|CmdOrCtrl+=|enabled ; item:zoom-out|Zoom Out|CmdOrCtrl+-|enabled ; --- ; item:toggle-full-screen|Toggle Full Screen|F11|enabled",
                 "Window => item:minimize|Minimize|CmdOrCtrl+M|enabled ; item:zoom|Zoom||enabled ; item:close|Close|CmdOrCtrl+W|enabled",
-                "Help => role:about|About",
+                "Help => item:open-licences|Open source licences||enabled ; role:about|About",
             ]
         );
     }
@@ -834,7 +844,7 @@ mod tests {
                 "Edit => role:undo|Undo ; role:redo|Redo ; --- ; role:cut|Cut ; role:copy|Copy ; role:paste|Paste ; item:delete|Delete||enabled ; --- ; role:selectAll|Select All",
                 "View => item:reload|Reload|CmdOrCtrl+R|enabled ; item:force-reload|Force Reload|Shift+CmdOrCtrl+R|enabled ; item:toggle-dev-tools|Toggle Developer Tools|Ctrl+Shift+I|enabled ; --- ; item:toggle-side-panel|Side Panel|CmdOrCtrl+\\|disabled ; --- ; item:reset-zoom|Actual Size|CmdOrCtrl+0|enabled ; item:zoom-in|Zoom In|CmdOrCtrl+=|enabled ; item:zoom-out|Zoom Out|CmdOrCtrl+-|enabled ; --- ; item:toggle-full-screen|Toggle Full Screen|F11|enabled",
                 "Window => role:minimize|Minimize ; role:zoom|Zoom ; role:close|Close",
-                "Help => role:about|About AgentRQ",
+                "Help => item:open-licences|Open source licences||enabled ; role:about|About AgentRQ",
             ]
         );
     }

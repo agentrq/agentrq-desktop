@@ -194,6 +194,7 @@ const FEED = {
 describe('generateManifest', () => {
   it('keys every leg to its own platform', () => {
     const dir = releaseSigs(path.join(tmp, 'sigs'))
+    fs.writeFileSync(path.join(dir, 'THIRD-PARTY-LICENSES.txt'), 'notices')
     expect(generateManifest({ dir, tag: 'v0.13.4', pubDate: FEED.pub_date })).toEqual(FEED)
   })
 

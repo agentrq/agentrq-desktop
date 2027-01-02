@@ -510,6 +510,7 @@ pub fn listen<T: 'static>(
                             w.zoom_window()
                         }
                         Event::Menu(Print) => printing::prompt(w),
+                        Event::Menu(Action(ActionId::OpenLicences)) => menus::open_licences(w, cx),
                         Event::Menu(Action(ActionId::CheckForUpdates)) => updates::prompt(w, cx),
                         Event::Menu(Action(ActionId::ToggleFullScreen)) => w.toggle_fullscreen(),
                         Event::Menu(Standard(Role::Hide)) => {
