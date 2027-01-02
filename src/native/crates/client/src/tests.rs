@@ -32,6 +32,31 @@ fn wire_records_preserve_omissions_explicit_values_and_extra_keys() {
     );
 }
 
+#[test]
+fn news_policy_is_optional_on_settings_and_mailing_replies() {
+    for policy in [None, Some(false), Some(true)] {
+        let mut raw = json!({"settings":{"email":{"news":"off"}}});
+        if let Some(to_all) = policy {
+            raw["newsToAll"] = json!(to_all);
+        }
+        let read: GetAccountSettingsReply = serde_json::from_value(raw.clone()).unwrap();
+        let saved: PutAccountSettingsReply = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(read.news_to_all, policy);
+        assert_eq!(saved.news_to_all, policy);
+        assert_eq!(serde_json::to_value(saved).unwrap(), raw);
+    }
+
+    let old: AdminMailings = serde_json::from_value(json!({"newsRecipients":1})).unwrap();
+    assert_eq!(old.news_to_all, None);
+    assert_eq!(old.news_lacks, None);
+    let new: AdminMailings = serde_json::from_value(json!({
+        "newsToAll":true, "newsLacks":"Missing sender"
+    }))
+    .unwrap();
+    assert_eq!(new.news_to_all, Some(true));
+    assert_eq!(new.news_lacks.as_deref(), Some("Missing sender"));
+}
+
 #[tokio::test]
 async fn server_failures_and_encoded_routes() {
     let server = TestServer::start(|r| match r.target.as_str() {
