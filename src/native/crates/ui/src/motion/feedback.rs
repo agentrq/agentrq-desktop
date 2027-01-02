@@ -43,13 +43,14 @@ struct Feedback {
     down: Rc<Cell<bool>>,
 }
 
-/// Build the hover and press layers for the current interaction.
-pub fn control(p: crate::theme::Palette, radius: f32) -> impl IntoElement {
+/// Start a control with its hover and press layers already behind the content.
+/// GPUI paints siblings in insertion order, even for absolute children.
+pub fn control(p: crate::theme::Palette, radius: f32) -> gpui::Div {
     let (color, alpha) = p.hover_layer();
-    layers(color, alpha, p.press_ink(), radius)
+    gpui::div().child(layers(color, alpha, p.press_ink(), radius))
 }
 /// Build interaction feedback using an explicit tint and opacity.
-pub fn feedback(color: u32, alpha: f32, radius: f32) -> impl IntoElement {
+pub(crate) fn feedback(color: u32, alpha: f32, radius: f32) -> impl IntoElement {
     layers(color, alpha, color, radius)
 }
 fn layers(color: u32, alpha: f32, pressed: u32, radius: f32) -> impl IntoElement {
@@ -117,15 +118,15 @@ fn layers(color: u32, alpha: f32, pressed: u32, radius: f32) -> impl IntoElement
 
 #[gpui::test]
 fn settled_and_reduced_controls_do_not_request_frames(cx: &mut gpui::TestAppContext) {
-    use gpui::{Context, Render, Window, div, point};
+    use gpui::{Context, Render, Window, point};
     struct Sample;
     impl Render for Sample {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
+            control(crate::theme::LIGHT, 4.)
                 .id("button")
                 .size(px(32.))
                 .hover(|d| d)
-                .child(control(crate::theme::LIGHT, 4.))
+                .child("OK")
         }
     }
     let (_, cx) = cx.add_window_view(|_, _| Sample);

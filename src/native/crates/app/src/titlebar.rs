@@ -238,7 +238,7 @@ impl Desktop {
             button(
                 label,
                 label,
-                p.on(theme::Interaction::Menu),
+                p.on(theme::Interaction::Row),
                 cx,
                 move |t, w, cx| {
                     t.dismiss();
@@ -259,6 +259,7 @@ impl Desktop {
             .child(icon(svg, 16., p.muted))
             .child(label)
         };
+        let p = p.on(theme::Interaction::Menu);
         let zoom = |name: &'static str, svg, action| {
             button(name, name, p, cx, move |t, w, _| {
                 if action == ToggleFullScreen {
@@ -638,6 +639,7 @@ impl Desktop {
         let Some(group) = groups.into_iter().nth(index) else {
             return div();
         };
+        let p = p.on(theme::Interaction::Row);
         panel = panel.aria_label(group.label);
         for (i, item) in group.items.into_iter().enumerate() {
             use system::{Command as Cmd, MenuItem};
@@ -668,7 +670,7 @@ impl Desktop {
                 .when_some(accelerator, |d, key| {
                     d.child(
                         div()
-                            .text_color(rgb(p.quiet))
+                            .text_color(rgb(p.control_text()))
                             .child(key.replace("CmdOrCtrl", "Ctrl")),
                     )
                 });

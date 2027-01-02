@@ -385,6 +385,7 @@ impl Desktop {
                 .truncate()
                 .font_weight(FontWeight::BOLD),
         );
+        let p = p.on(theme::Interaction::Row);
         let item = |label: &'static str, change: Change| {
             let k = key.clone();
             button(label, label, p, cx, move |t, _, _| {

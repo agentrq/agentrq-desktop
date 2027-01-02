@@ -1882,3 +1882,7 @@ fn fold_is_shared_across_feeds_and_new_task_uses_parent(cx: &mut TestAppContext)
     click_task_button(cx, "New task in Observatory");
     cx.update(|_, cx| assert_eq!(app.read(cx).path, "/workspaces/w0/tasks/new"));
 }
+
+#[cfg(target_os = "linux")]
+#[path = "tests/menu_pixels.rs"]
+mod menu_pixels;

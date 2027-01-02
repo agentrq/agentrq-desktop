@@ -1029,6 +1029,7 @@ pub(super) fn render(
             ));
     }
     let cancel = back.clone();
+    let cancel_style = p.on(ui::theme::Interaction::Menu);
     column()
         .on_drop(cx.listener(move |t, paths: &gpui::ExternalPaths, _, cx| {
             // An edit saves no new files, so none are taken.
@@ -1114,7 +1115,7 @@ pub(super) fn render(
                         .child(box_)
                         .child(
                             row().justify_end().mt(px(16.)).child(
-                                button("cancel", "Cancel", p, cx, move |t, _, _| {
+                                button("cancel", "Cancel", cancel_style, cx, move |t, _, _| {
                                     t.visit(back.clone())
                                 })
                                 .h(px(38.))
@@ -1123,7 +1124,7 @@ pub(super) fn render(
                                     "CANCEL",
                                     11.,
                                     1.1,
-                                    p.quiet,
+                                    p.control_text(),
                                     FontWeight::BLACK,
                                 )),
                             ),

@@ -327,6 +327,7 @@ impl Desktop {
             })
             .child(self.theme_picker(p, cx))
             .child(separator());
+        let p = p.on(theme::Interaction::Menu);
         for (name, svg) in [("Settings", SETTINGS), ("Log out", LOGOUT)] {
             menu = menu.child(
                 button(name, name, p, cx, move |t, _, _| {
@@ -349,6 +350,7 @@ impl Desktop {
     }
 
     pub(in crate::shell) fn profile_list(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let p = p.on(theme::Interaction::Row);
         let mut list = column().py(px(6.)).child(
             text(
                 "Other Profiles",
@@ -376,7 +378,7 @@ impl Desktop {
                         .truncate(),
                 )
                 .child(
-                    text(sub.clone(), 10., 15., p.muted)
+                    text(sub.clone(), 10., 15., p.control_text())
                         .font_weight(FontWeight::MEDIUM)
                         .truncate(),
                 );
@@ -708,7 +710,7 @@ fn organization_rows(
         let mut item = ui::rows::button(
             format!("org-{to}-{id}"),
             name.to_owned(),
-            p,
+            p.on(theme::Interaction::Menu),
             cx.listener(move |page: &mut Page, _, _, cx| {
                 if page.busy {
                     return;

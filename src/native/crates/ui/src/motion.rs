@@ -15,7 +15,8 @@ pub struct Curve(f32, f32, f32, f32);
 mod clock;
 pub use clock::Cadence;
 mod feedback;
-pub use feedback::{Hover, control, feedback};
+pub(crate) use feedback::feedback;
+pub use feedback::{Hover, control};
 mod indicators;
 pub use indicators::*;
 

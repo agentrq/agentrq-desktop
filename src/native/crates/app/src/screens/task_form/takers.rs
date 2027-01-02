@@ -47,6 +47,7 @@ pub(super) fn taker_row(
 ) -> Stateful<Div> {
     let label = format!("{name}, {detail}");
     let picked = id.clone();
+    let p = p.on(ui::theme::Interaction::Menu);
     button(format!("taker-{id}"), label, p, cx, move |t, _, _| {
         t.work.set("target", &picked);
         t.work.set("option", "");
@@ -77,7 +78,7 @@ pub(super) fn taker_row(
             }),
     )
     .child(
-        text(detail, 11., 16., p.muted)
+        text(detail, 11., 16., p.control_text())
             .flex_1()
             .min_w_0()
             .truncate()
