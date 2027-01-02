@@ -13,10 +13,12 @@ pub(super) struct TitleBar {
     pub lights: Option<gpui::Pixels>,
 }
 
+const LIGHT_INSET: f32 = 16.;
+
 /// Centre the 14 pt window buttons in the bar, which grows with the zoom
 /// while AppKit keeps the buttons' size.
 pub(crate) fn traffic_lights(bar: gpui::Pixels) -> gpui::Point<gpui::Pixels> {
-    gpui::point(gpui::px(16.), (bar - gpui::px(14.)) / 2.)
+    gpui::point(gpui::px(LIGHT_INSET), (bar - gpui::px(14.)) / 2.)
 }
 
 fn page_title(path: &str) -> String {
@@ -113,7 +115,13 @@ impl Desktop {
             #[cfg(target_os = "macos")]
             _w.set_traffic_light_position(traffic_lights(height));
         }
-        let left = px(80.).max(gpui::px(80.));
+        // Mirror the inset before the red button. Offscreen windows have
+        // no AppKit controls, so use the standard 60 pt group there.
+        #[cfg(target_os = "macos")]
+        let edge = system::traffic_light_edge(_w);
+        #[cfg(not(target_os = "macos"))]
+        let edge = None;
+        let left = edge.unwrap_or(gpui::px(LIGHT_INSET + 60.)) + gpui::px(LIGHT_INSET);
         let title = self.window_title(route);
         let middle = text(
             title.clone(),
@@ -467,7 +475,7 @@ mod tests {
             cx.simulate_resize(gpui::size(px(width), px(680.)));
             cx.update(|w, cx| w.draw(cx).clear(cx));
             let title = cx.debug_bounds("window-title").unwrap();
-            assert_eq!(title.left(), px(80.));
+            assert_eq!(title.left(), gpui::px(92.));
             assert_eq!(title.right(), px(width - 132.));
         }
         cx.simulate_resize(gpui::size(px(1050.), px(720.)));
@@ -486,6 +494,18 @@ mod tests {
         }
         cx.simulate_click(gpui::point(px(984.), px(20.)), Default::default());
         cx.update(|_, cx| assert!(app.read(cx).panel));
+        cx.update(|w, cx| {
+            app.update(cx, |d, cx| {
+                d.zoom.apply(system::ActionId::ZoomIn);
+                d.zoom.apply(system::ActionId::ZoomIn);
+                cx.notify();
+            });
+            w.draw(cx).clear(cx);
+        });
+        let title = cx.debug_bounds("window-title").unwrap();
+        assert_eq!(title.left(), gpui::px(92.));
+        assert_eq!(title.right(), gpui::px(1050. - 132. * 1.25));
+        ui::scale::configure(1., 1.);
     }
 }
 
@@ -715,6 +735,38 @@ fn frame_menu_accepts_mouse_mnemonics_and_arrow_keys(cx: &mut gpui::TestAppConte
                 }))
         );
     });
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn help_focuses_the_licences_menu_item_for_keyboard_and_screen_reader(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (events, _inbox) = system::channel();
+    cx.update(|cx| cx.set_global(events));
+    let (app, win) = cx.add_window_view(|_, _| Desktop::new("/login".into(), true, false));
+    win.simulate_accessibility_activation();
+    win.simulate_resize(gpui::size(px(1050.), px(720.)));
+    win.update(|w, cx| w.draw(cx).clear(cx));
+    win.simulate_keystrokes("alt-h");
+    win.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        w.simulate_next_frame(cx);
+        w.draw(cx).clear(cx);
+        let tree: serde_json::Value =
+            serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap();
+        let focused = &tree["nodes"][tree["gpui_focus"].as_str().unwrap()]["aria"];
+        assert_eq!(focused["role"], "MenuItem");
+        assert_eq!(focused["label"], "Open source licences");
+    });
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    win.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    win.simulate_event(gpui::KeyUpEvent { keystroke });
+    win.update(|_, cx| assert!(app.read(cx).popup.is_none()));
 }
 
 #[gpui::test]

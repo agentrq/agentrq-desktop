@@ -412,6 +412,13 @@ pub fn get_admin_v1_addons_stripe_free_organizations() -> Request<FreeListRespon
 pub fn post_admin_v1_addons_stripe_free_find(body: &FindRequest) -> Request<FindResponse> {
     Request::new(Method::POST, "/admin/v1/addons/stripe/free/find", &[]).json(body)
 }
+record!(TeamEmailsReply { offered: bool });
+
+/// GET /api/v1/public/addons/stripe/emails — teamEmailsOffered
+pub fn get_public_addons_stripe_emails() -> Request<TeamEmailsReply> {
+    Request::new(Method::GET, "/api/v1/public/addons/stripe/emails", &[]).without_refresh()
+}
+
 /// Read the current plan without initiating a refresh.
 /// GET /api/v1/billing — fetchBilling
 pub fn get_billing() -> Request<Billing> {

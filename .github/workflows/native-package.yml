@@ -11,6 +11,10 @@ on:
         description: Build side-by-side Preview packages
         type: boolean
         default: true
+      upgrade:
+        description: Test updates from 1.2.0 after all five non-Preview packages finish
+        type: boolean
+        default: false
   push:
     branches: [rust-desktop, replace-tauri]
 
@@ -42,14 +46,13 @@ jobs:
         with:
           node-version: '26'
       - run: node src/native/scripts/check-versions.mjs
-      - run: node --test src/native/package.test.mjs src/native/fonts.test.mjs
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev xwayland
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev xwayland squashfs-tools
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -59,6 +62,7 @@ jobs:
       - name: Install the pinned bundler
         working-directory: src/native
         run: npm ci --ignore-scripts
+      - run: node --test src/native/package.test.mjs src/native/fonts.test.mjs
       - name: Measure Preview without voice on the same runner
         if: env.PREVIEW == 'true' && contains(github.event.head_commit.message, '[voice-cost]')
         shell: bash
@@ -74,6 +78,18 @@ jobs:
         run: node src/native/package.mjs ${{ matrix.arch }} ${{ env.PREVIEW == 'true' && '--preview' || '' }}
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
+      - name: Check installer names
+        shell: bash
+        run: |
+          prefix=AgentRQ
+          if [[ "$PREVIEW" == true ]]; then prefix=AgentRQ-Preview; fi
+          version=$(node -p "require('./src/native/package.json').version")
+          base="src/native/target/packages/$prefix-$version-${{ matrix.arch }}"
+          case "${{ matrix.platform }}" in
+            macos) test -s "$base.dmg" && test -s "$base.app.tar.gz" ;;
+            linux) test -s "$base.deb" && test -s "$base.AppImage" ;;
+            windows) test -s "$base.exe" ;;
+          esac
       - name: Report package sizes with voice
         if: env.PREVIEW == 'true' && contains(github.event.head_commit.message, '[voice-cost]')
         shell: bash
@@ -94,13 +110,38 @@ jobs:
             binary=agentrq-preview
           else
             grep -Fx "Exec=agentrq-tauri %u" "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
-            grep -F x-scheme-handler/agentrq-tauri "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
+            grep -Fx 'MimeType=x-scheme-handler/agentrq;x-scheme-handler/agentrq-tauri;' "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
             binary=agentrq-tauri
           fi
           mkdir "$RUNNER_TEMP/screens"
           "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /tasks/active "$RUNNER_TEMP/screens/tasks.png"
           "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /tasks/active/w2/t2 "$RUNNER_TEMP/screens/conversation.png"
           "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /login "$RUNNER_TEMP/screens/login.png"
+      - name: Check the archived macOS URL schemes
+        if: runner.os == 'macOS' && env.PREVIEW != 'true'
+        run: |
+          tar -xzf src/native/target/packages/*.app.tar.gz -C "$RUNNER_TEMP"
+          plist="$RUNNER_TEMP/AgentRQ.app/Contents/Info.plist"
+          plutil -extract CFBundleURLTypes json -o - "$plist" | jq -e \
+            '[.[].CFBundleURLSchemes[]] | sort == ["agentrq", "agentrq-tauri"]'
+      - name: Check Windows URL registration and removal
+        if: runner.os == 'Windows' && env.PREVIEW != 'true'
+        shell: pwsh
+        run: |
+          $setup = Get-Item src/native/target/packages/*.exe
+          $dir = "$env:RUNNER_TEMP\AgentRQ"
+          $keys = 'agentrq', 'agentrq-tauri' | ForEach-Object { "HKCU:\Software\Classes\$_" }
+          $install = Start-Process $setup.FullName -ArgumentList "/S /D=$dir" -Wait -PassThru
+          if ($install.ExitCode) { throw "Install failed" }
+          foreach ($key in $keys) {
+            $command = (Get-Item "$key\shell\open\command").GetValue('')
+            if ($command -ne ('"{0}\agentrq-tauri.exe" "%1"' -f $dir)) { throw "Unexpected handler for $key" }
+          }
+          $remove = Start-Process "$dir\uninstall.exe" -ArgumentList "/S _?=$dir" -Wait -PassThru
+          if ($remove.ExitCode) { throw "Uninstall failed" }
+          foreach ($key in $keys) {
+            if (Test-Path $key) { throw "Handler remains at $key" }
+          }
       - name: Launch the archived macOS application
         if: runner.os == 'macOS' && env.PREVIEW == 'true'
         run: |
@@ -193,3 +234,80 @@ jobs:
           $installed = Get-FileHash "$env:LOCALAPPDATA\AgentRQ Preview\agentrq-preview.exe"
           $tested = Get-FileHash "$env:RUNNER_TEMP\preview\agentrq-preview.exe"
           if ($installed.Hash -ne $tested.Hash) { throw "Installed executable differs from the tested one" }
+
+  upgrade:
+    name: Update from 1.2.0 (${{ matrix.platform }}, ${{ matrix.arch }})
+    if: inputs.upgrade && !inputs.preview
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos
+            arch: arm64
+            asset: AgentRQ-Tauri-1.2.0-arm64.app.tar.gz
+            digest: 84121bebb8b6f0189ea8cf214924a1370e36b78fedd1702ab77d2035573bc691
+          - os: macos-26-intel
+            platform: macos
+            arch: x64
+            asset: AgentRQ-Tauri-1.2.0-x64.app.tar.gz
+            digest: c2420a7ae1c9a93a4d51b6fd672668675f91870199a0af2c1a6a94947dcc164b
+          - os: windows-latest
+            platform: windows
+            arch: x64
+            asset: AgentRQ-Tauri-1.2.0-x64.exe
+            digest: 7590d671e489c3b19c1116bd4c7fe30b761d1e0ffe88593de25b099909726fdb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ba243dc657822e0fc8f7f63fe679837b4b85ab22 # v1.2.0
+          path: previous
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: native-${{ matrix.platform }}-${{ matrix.arch }}
+          path: candidate
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26'
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - name: Get the published starting version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v1.2.0 --pattern "${{ matrix.asset }}"
+      - name: Build only the previous updater with a disposable test key
+        shell: bash
+        run: |
+          npm ci --prefix src/native --ignore-scripts
+          node src/native/node_modules/@tauri-apps/cli/tauri.js signer generate --ci -w test.key > /dev/null
+          node .github/upgrade.mjs prepare
+          cd previous/src/native
+          cargo build --locked -p system --example rehearse --features distribution
+      - name: Use software Vulkan for Windows screenshots
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm install --no-save playwright@1.66.1
+          npx playwright install chromium
+          $chrome = Split-Path (node -p "require('playwright').chromium.executablePath()")
+          "$chrome" >> $env:GITHUB_PATH
+          "VK_DRIVER_FILES=$chrome\vk_swiftshader_icd.json" >> $env:GITHUB_ENV
+          "VK_ICD_FILENAMES=$chrome\vk_swiftshader_icd.json" >> $env:GITHUB_ENV
+          reg.exe add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "$chrome\vk_swiftshader_icd.json" /t REG_DWORD /d 0 /f
+      - name: Install 1.2.0 and apply the package from this run
+        env:
+          PREVIOUS_SHA256: ${{ matrix.digest }}
+        run: node .github/upgrade.mjs
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: upgrade-${{ matrix.platform }}-${{ matrix.arch }}
+          path: evidence/
+          retention-days: 14

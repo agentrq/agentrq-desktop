@@ -84,6 +84,14 @@ async fn signed_in(
     commands: Vec<Command>,
     mut done: impl FnMut(Update) -> bool,
 ) -> Option<Command> {
+    drive(server, commands, |u, _| done(u)).await
+}
+
+async fn drive(
+    server: &TestServer,
+    commands: Vec<Command>,
+    mut done: impl FnMut(Update, &Sender<Command>) -> bool,
+) -> Option<Command> {
     let folder = Folder::new();
     let mut profiles = on(server, &folder).await;
     let session = profiles.active().unwrap();
@@ -94,7 +102,7 @@ async fn signed_in(
     }
     let watch = async {
         while let Ok(update) = updates.recv().await {
-            if done(update) {
+            if done(update, &tx) {
                 break;
             }
         }
@@ -323,6 +331,9 @@ async fn each_way_a_session_ends_keeps_or_deletes_what_is_on_disk() {
         *down.lock().unwrap() = true;
         commands.try_send(Command::Logout).unwrap();
         screen.until(|u| matches!(u, Update::StillSigned)).await;
+        screen
+            .until(|u| matches!(u, Update::TitleInbox(inbox) if !inbox.is_closed()))
+            .await;
         assert!(screen.drafts.is_some() && kept(&drafts).contains("secret message"));
 
         // Signing out deletes it, with what was written at the last moment.
@@ -355,6 +366,71 @@ async fn each_way_a_session_ends_keeps_or_deletes_what_is_on_disk() {
     let (end, ()) = soon(async { tokio::join!(work, story) }).await;
     end.unwrap();
     assert!(kept(&folder.0.join("local/other")).contains("other"));
+}
+
+#[test]
+fn local_titles_are_opt_out_per_workspace() {
+    let folder = Folder::new();
+    let mut local =
+        client::local::Local::open(&folder.0, "default", "http://localhost", "owner", "").unwrap();
+    assert!(titles::enabled(Some(&local), "w"));
+    device::update(&mut local, serde_json::json!({"auto_title_w":"off"})).unwrap();
+    assert!(!titles::enabled(Some(&local), "w"));
+    assert!(titles::enabled(Some(&local), "other"));
+}
+
+#[tokio::test]
+async fn local_titles_recheck_before_writing_and_ignore_old_sessions() {
+    for (title, switch, patches) in [
+        ("Untitled", false, 1),
+        ("Their choice", false, 0),
+        ("Untitled", true, 0),
+    ] {
+        let (session, _rx) = async_channel::unbounded();
+        let before_patch = session.clone();
+        let server = TestServer::start(move |req| {
+            if req.method == "GET" && switch {
+                before_patch.close();
+            }
+            reply(
+                "200 OK",
+                &[],
+                &serde_json::json!({"task":{"id":"t","title":title}}).to_string(),
+            )
+        })
+        .await;
+        let api = Api::new(&server.url).unwrap();
+        let (tx, events) = async_channel::unbounded();
+        tx.try_send(title::Event::Finished(Ok("New title".into())))
+            .unwrap();
+        titles::name(api, key(), events, session).await;
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1 + patches);
+        assert_eq!(requests[0].method, "GET");
+        if patches == 1 {
+            assert_eq!(requests[1].method, "PATCH");
+            assert_eq!(requests[1].target, "/api/v1/workspaces/w/tasks/t/title");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&requests[1].body).unwrap(),
+                serde_json::json!({"title":{"value":"New title"}})
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn local_title_telemetry_contains_only_action_and_workspace() {
+    let server = TestServer::start(|_| reply("204 No Content", &[], "")).await;
+    titles::count(&Api::new(&server.url).unwrap(), "w".into())
+        .await
+        .unwrap();
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].target, "/api/v1/telemetry");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&requests[0].body).unwrap(),
+        serde_json::json!({"action":"local_ai_title_generate","workspaceId":"w"})
+    );
 }
 
 #[tokio::test]
@@ -486,4 +562,291 @@ async fn removing_a_profile_during_a_lookup_discards_the_reply() {
     assert!(updates.is_empty());
     assert_eq!(profiles.list().profiles.len(), 1);
     assert_eq!(profiles.list().active_profile_id, active);
+}
+
+fn png(request: u64) -> Command {
+    Command::File(
+        key(),
+        request,
+        Attachment {
+            id: "a".into(),
+            filename: "sample.png".into(),
+            mime: "image/png".into(),
+            ..Default::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn preview_bypasses_independent_server_commands() {
+    let pick = Pick {
+        agent: "agent".into(),
+        model: "model".into(),
+        ..Default::default()
+    };
+    for (slow_path, command) in [
+        ("/session", Command::Terminal(key(), "agent".into(), 0)),
+        ("/status", Command::Status(key(), "ongoing".into())),
+        ("/teams", Command::Teams),
+        ("/teams/group/workspaces", Command::Team("group".into())),
+        ("/teams/group/tasks/t", Command::Open(Some(key()))),
+        ("/machines", Command::Machines),
+        (
+            "/permission",
+            Command::Permission(key(), "m".into(), "r".into(), true),
+        ),
+        (
+            "/permission",
+            Command::AlwaysAllow(key(), "m".into(), "r".into()),
+        ),
+        (
+            "/title",
+            Command::Change(key(), crate::shell::actions::Change::Rename("name".into())),
+        ),
+        (
+            "/tasks/counts",
+            Command::Workspace(1, "w".into(), WorkspaceRequest::Count),
+        ),
+        ("/allow_all", Command::Yolo(key(), true)),
+        ("/agent/model", Command::Configure(key(), pick.clone())),
+        (
+            "/handoff",
+            Command::Handoff(key(), pick, String::new(), false),
+        ),
+        ("/a2ui/actions", Command::Card(key(), serde_json::json!({}))),
+    ] {
+        let server = TestServer::start(move |r| {
+            let mut steps = config();
+            if r.target.ends_with(slow_path) {
+                steps.insert(0, Step::Wait(700));
+            }
+            steps
+        })
+        .await;
+        let mut commands = vec![];
+        if matches!(command, Command::Open(_)) {
+            commands.push(Command::Team("group".into()));
+        }
+        commands.push(command);
+        // Issue the click only once the server has seen the slow request.
+        let clicked = Arc::new(std::sync::OnceLock::new());
+        drive(&server, commands, |u, tx| {
+            if let Update::ShowTools(_) = u {
+                let tx = tx.clone();
+                let log = server.seen.clone();
+                let clicked = clicked.clone();
+                tokio::spawn(async move {
+                    while !log
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r.target.ends_with(slow_path))
+                    {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    clicked.set(std::time::Instant::now()).unwrap();
+                    tx.try_send(png(1)).unwrap();
+                });
+            }
+            matches!(u, Update::Preview(_, 1, _))
+        })
+        .await;
+        let delay = clicked.get().unwrap().elapsed();
+        eprintln!("{slow_path} then preview {delay:?}");
+        assert!(delay < Duration::from_millis(600), "{slow_path}: {delay:?}");
+    }
+}
+
+#[tokio::test]
+async fn preview_from_new_message_and_reconnect() {
+    use crate::shell::actions::test_server::send;
+    let server = TestServer::start(|r| match r.target.as_str() {
+        "/api/v1/events/stream" => vec![
+            send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"),
+            Step::Wait(100),
+            send(concat!(r#"data: {"type":"reply.received","payload":{"id":"t","workspaceId":"w","messages":[{"id":"m","sender":"agent","attachments":[{"id":"a","filename":"a.png"},{"id":"b","filename":"b.png"},{"id":"c","filename":"c.png"}]}]}}"#, "\r\n\r\n")),
+            Step::Wait(300),
+        ],
+        "/api/v1/workspaces" => reply("200 OK", &[], r#"{"workspaces":[{"id":"w"}]}"#),
+        "/api/v1/workspaces/w/tasks/t" => reply("200 OK", &[], r#"{"task":{"id":"t","workspaceId":"w"}}"#),
+        "/api/v1/teams" => {
+            let mut steps = config();
+            steps.insert(0, Step::Wait(700));
+            steps
+        }
+        _ => config(),
+    }).await;
+    let mut count = 0;
+    let mut start = std::time::Instant::now();
+    drive(&server, vec![Command::Open(Some(key()))], |u, tx| {
+        let file = match u {
+            Update::Feed(_, _, rows, _) if count == 0 => {
+                let Some(m) = rows.iter().find(|m| m.files.len() == 3) else {
+                    return false;
+                };
+                m.files[0].clone()
+            }
+            Update::Disconnected if count == 1 => Attachment {
+                id: "b".into(),
+                filename: "b.png".into(),
+                ..Default::default()
+            },
+            Update::Reconnected if count == 2 => Attachment {
+                id: "c".into(),
+                filename: "c.png".into(),
+                ..Default::default()
+            },
+            Update::Preview(_, n, _) => {
+                eprintln!("preview {n} {:?}", start.elapsed());
+                assert!(start.elapsed() < Duration::from_millis(600));
+                return n == 3;
+            }
+            _ => return false,
+        };
+        start = std::time::Instant::now();
+        count += 1;
+        tx.try_send(Command::File(key(), count, file)).unwrap();
+        false
+    })
+    .await;
+    assert_eq!(count, 3);
+}
+
+#[tokio::test]
+async fn other_tasks_can_write_while_messages_and_permission_answers_keep_order() {
+    let server = TestServer::start(|r| {
+        let mut steps = config();
+        if r.target.ends_with("/t/respond") || r.target.ends_with("/permission") {
+            steps.insert(0, Step::Wait(200));
+        }
+        steps
+    })
+    .await;
+    let other = Key {
+        space: "w".into(),
+        id: "other".into(),
+    };
+    let commands = vec![
+        Command::Queued(key(), "first".into(), vec![], "one".into()),
+        Command::Queued(key(), "second".into(), vec![], "two".into()),
+        Command::Permission(key(), "m".into(), "first".into(), false),
+        Command::AlwaysAllow(key(), "m".into(), "second".into()),
+        Command::Queued(other, "independent".into(), vec![], "three".into()),
+        Command::Activate("next".into()),
+    ];
+    let mut sent = Vec::new();
+    let end = signed_in(&server, commands, |update| {
+        if let Update::QueueResult(k, None) = update {
+            sent.push(k.id);
+        }
+        false
+    })
+    .await;
+    assert!(matches!(end, Some(Command::Activate(_))));
+    assert_eq!(sent, ["other", "t", "t"]);
+    let writes: Vec<_> = server
+        .requests()
+        .into_iter()
+        .filter(|r| r.target.contains("/tasks/t/"))
+        .map(|r| String::from_utf8(r.body).unwrap())
+        .collect();
+    assert_eq!(writes.len(), 4);
+    for (body, word) in writes
+        .iter()
+        .zip(["first", "second", "deny", "allow_always"])
+    {
+        assert!(body.contains(word), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn preview_reopen_shares_one_transfer_until_the_task_closes() {
+    const PNG: &[u8] = include_bytes!("../../../../bundle/icons/32x32.png");
+    let server = TestServer::start(|r| {
+        if r.target.contains("/attachments/") {
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+                PNG.len()
+            );
+            return vec![
+                Step::Wait(700),
+                Step::Send(headers.into_bytes()),
+                Step::Send(PNG.to_vec()),
+            ];
+        }
+        config()
+    })
+    .await;
+    let mut start = std::time::Instant::now();
+    let mut seen = vec![];
+    drive(&server, vec![png(1)], |update, tx| {
+        match update {
+            Update::ShowTools(_) => {
+                start = std::time::Instant::now();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    tx.try_send(png(2)).unwrap();
+                });
+            }
+            Update::Preview(_, n, Ok(crate::attachment::Display::Panel(panel))) => {
+                eprintln!("file {n} {:?}", start.elapsed());
+                assert_eq!(&*panel.download(), PNG);
+                seen.push(n);
+                match n {
+                    2 => tx.try_send(png(3)).unwrap(),
+                    3 => {
+                        tx.try_send(Command::Open(None)).unwrap();
+                        tx.try_send(png(4)).unwrap();
+                    }
+                    4 => return true,
+                    _ => panic!("stale preview"),
+                }
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+    assert_eq!(seen, [2, 3, 4]);
+    assert_eq!(
+        server
+            .requests()
+            .iter()
+            .filter(|r| r.target.contains("/attachments/"))
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn preview_retries_when_a_new_attachment_is_not_ready() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = AtomicUsize::new(0);
+    let server = TestServer::start(move |r| {
+        if r.target.contains("/attachments/") {
+            let mut steps = match count.fetch_add(1, Ordering::SeqCst) {
+                0 => reply("404 Not Found", &[], ""),
+                1 => reply("403 Forbidden", &[], ""),
+                _ => config(),
+            };
+            steps.insert(0, Step::Wait(100));
+            return steps;
+        }
+        config()
+    })
+    .await;
+    drive(&server, vec![png(1)], |u, tx| {
+        if let Update::Preview(_, n, result) = u {
+            match n {
+                1 => assert_eq!(result.err(), Some("File no longer available")),
+                2 => assert_eq!(result.err(), Some("Could not load this file")),
+                3 => return result.is_ok(),
+                _ => panic!(),
+            }
+            tx.try_send(png(n + 1)).unwrap();
+        }
+        false
+    })
+    .await;
 }

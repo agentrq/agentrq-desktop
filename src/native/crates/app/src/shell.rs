@@ -21,6 +21,7 @@ use ui::{
     theme::{self, Palette, Tone},
 };
 
+mod find;
 mod frame;
 mod popups;
 pub(crate) mod receipt;
@@ -116,6 +117,16 @@ enum Popup {
 }
 #[cfg(feature = "preview")]
 pub use connection::smoke;
+enum FilePreview {
+    Fetch {
+        key: Key,
+        file: Attachment,
+        request: u64,
+        error: Option<&'static str>,
+    },
+    Ready(crate::attachment::Document),
+}
+
 pub struct Desktop {
     #[cfg(feature = "voice")]
     voice: Option<dictation::State>,
@@ -146,6 +157,7 @@ pub struct Desktop {
     zoom: system::Zoom,
     menu: bool,
     collapsed: bool,
+    unfolded_at: Option<gpui::Point<gpui::Pixels>>,
     prefer_board: bool,
     help_scroll: ScrollHandle,
     maintenance: Option<client::routes::MaintenanceNotice>,
@@ -200,8 +212,9 @@ pub struct Desktop {
     pub(crate) new_hook_url: Option<(String, String)>,
     account: String,
     trajectory: bool,
+    find: Option<find::Find>,
     panel: bool,
-    preview: Option<crate::attachment::Document>,
+    preview: Option<FilePreview>,
     connection: connection::Connection,
     work: work::Pages,
     profile: String,
@@ -513,6 +526,7 @@ impl Desktop {
     pub fn new(path: String, demo: bool, dark: bool) -> Self {
         let signup = path == "/signup";
         Self {
+            find: None,
             trajectory: demo && path.ends_with("?view=trajectory"),
             path: landing(path),
             #[cfg(feature = "voice")]
@@ -549,6 +563,7 @@ impl Desktop {
             zoom: Default::default(),
             menu: false,
             collapsed: false,
+            unfolded_at: None,
             prefer_board: false,
             help_scroll: Default::default(),
             banners: Default::default(),
@@ -1228,7 +1243,7 @@ impl Desktop {
                         p.downloading = false;
                         cx.notify()
                     });
-                } else if let Some(doc) = &mut t.preview
+                } else if let Some(FilePreview::Ready(doc)) = &mut t.preview
                     && std::sync::Arc::ptr_eq(&doc.data, &bytes)
                 {
                     doc.downloading = false;
@@ -1255,7 +1270,7 @@ impl Desktop {
                 self.panel = true;
             }
             crate::attachment::Display::Native(doc) => {
-                self.preview = Some(doc);
+                self.preview = Some(FilePreview::Ready(doc));
             }
         }
     }

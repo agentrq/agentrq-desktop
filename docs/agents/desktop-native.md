@@ -20,7 +20,7 @@ cd native
 git submodule update --init --depth 1
 box=native-$(date +%s)
 docker run -d --name "$box" -e CARGO_TARGET_DIR=/target -w /repo/src/native rust:1.100.1-trixie sleep infinity
-docker exec "$box" sh -c 'apt-get update && apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev fonts-inter xvfb xdotool cmake'
+docker exec "$box" sh -c 'apt-get update && apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev fonts-inter xvfb xdotool cmake squashfs-tools'
 tar --owner=0 --group=0 -cf - . | docker cp - "$box":/repo
 docker exec "$box" cargo build --workspace --locked
 docker exec "$box" cargo test --workspace --locked
@@ -102,13 +102,49 @@ The first microphone click asks before downloading multilingual Whisper Base
 language and can remove the shared model. Leaving the screen or closing the
 window drops the session, including when macOS hides the window.
 
+## Deep links
+
+Use `agentrq://` for new links. Keep `agentrq-tauri://` registered for
+saved links. Both go through `core::deep_link` on first launch, single-instance
+forwarding and macOS URL events. Sign-in uses the side panel cookies.
+
+Check both names on upgrade from 1.2.0. Windows runs NSIS again, macOS
+reopens the replacement bundle and Debian replaces its launcher on upgrade.
+An AppImage replaces only itself, so `system::links` refreshes its per-user
+handler on launch. Test with a temporary home and an existing default too.
+Preview must continue to register neither scheme.
+
+## Third-party notices
+
+`npm test` reads locked Cargo metadata for the five release targets. For
+a missing licence text, check the published crate’s repository revision
+and record the source in `src/native/licenses/README.md`.
+
+Build Linux packages on Ubuntu or Debian with `squashfs-tools` installed.
+The AppImage step looks up each copied library with dpkg, including GTK
+modules, and adds its source version and copyright file before signing.
+Review the library’s own files in the distribution copyright before
+adding a binary package to `scripts/appimage.mjs`. GTK’s TIFF loader uses
+the host’s libtiff.so.6. The .deb uses the host’s GTK and WebKitGTK.
+
 ## Release compatibility
 
 The Release workflow runs `src/native/package.mjs` on five targets. The
 installer CLI runs only at build time in a temporary project. Keep
-`bundle/tauri.conf.json` for the installed identifier, executable, URL scheme,
+`bundle/tauri.conf.json` for the installed identifier, executable, URL schemes,
 feed endpoints and public key. Keep the signed archive byte-for-byte.
 The draft must contain all five signed updater targets before publication.
+
+- Name the seven downloads `AgentRQ-<version>-<arch>.<ext>` (dmg, deb,
+  AppImage and Windows exe). Installers select exact names. In 0.x the
+  short name could be Electron, so only select the Tauri package there.
+- Keep `latest-tauri.json` pointing at `AgentRQ-Tauri-` archives. Version
+  1.2.0 compares the full URL and rejects the short name before download.
+  Version 0.38.0 reads this feed too. Copy the AppImages and exe unchanged
+  under both names. The two app.tar.gz archives and all five signatures
+  need only the old names. New clients accept either exact URL.
+- Keep the installed identity, command, URL scheme and data paths unchanged.
+  Coordinate changes to the website installers before publishing.
 
 Before the first release, verify the paired pins, review the reference tests
 and confirm that the version exceeds the last published one. Record its tag
@@ -119,3 +155,26 @@ Check that branch protection requires the native Test jobs. Exercise upgrade
 and rollback on a copy of each installed platform with the signed updater
 feed before enabling automatic tagging. See
 [upgrade behavior](../../README.md#upgrading-and-going-back).
+
+In Native desktop packages, turn Preview off and upgrade on to exercise
+updates from 1.2.0. After all five builds pass, the three upgrade jobs use
+the same run’s archives and installer. Each signs a byte-identical copy
+with a disposable key. A helper built from the 1.2.0 updater reads the
+local feed and package instead of contacting the release service. It checks
+the URL, signature and version before installing over the published app.
+The jobs check the installed executable and notices and save screenshots
+before and after. The production feed and update prompt are outside this test.
+
+## Local task titles
+
+The title crate links ONNX Runtime statically. The Intel Mac build uses the
+last Intel archive. It also omits the graph’s empty twelfth attention input
+which that runtime rejects. Both graphs have pinned checksums. Keep the model revision, three
+file hashes, Granite chat template and tensor shapes in sync. Run the real
+download and CPU test with `cargo test -p title real_title -- --ignored`.
+
+V027 owns only manual requests. The signed-in worker owns background naming,
+including the device preference from Settings → Input. Close its inbox on
+account changes. The pinned API offers separate GET and PATCH requests.
+Checking for Untitled immediately before PATCH protects edits made during
+generation. Closing the remaining race requires a conditional server update.

@@ -23,6 +23,7 @@ const STILL_SIGNED: &str =
 #[derive(Default)]
 pub(super) struct Connection {
     pictures: pictures::Pictures,
+    pub(super) titles: Option<worker::titles::Inbox>,
     pub(super) user: String,
     pub(super) people: HashMap<String, (String, String)>,
     requested: HashSet<String>,
@@ -136,6 +137,7 @@ impl Desktop {
             self.path = self.banners.pages[0].clone();
         }
         // A link can arrive while a confirmation for another page has focus.
+        self.find = None;
         self.commands = None;
         self.announcements.clear();
         self.navigation = Default::default();
@@ -204,7 +206,7 @@ impl Desktop {
         self.dispatch(Command::Open(key))
     }
     /// The task on the page, by itself or beside a board.
-    fn task_shown(&self) -> Option<Key> {
+    pub(super) fn task_shown(&self) -> Option<Key> {
         let r = router::resolve(&self.path);
         (r.main == "V026" || r.chat == Some("V026"))
             .then(|| Key::from_path(&self.path))
@@ -245,6 +247,9 @@ impl Desktop {
             && self.path.contains('#')
             && !self.profile_server().is_empty())
         .then(|| self.profile_server().to_owned());
+        if let Some(titles) = self.connection.titles.take() {
+            titles.close();
+        }
         self.flush_all();
         self.dispatch(cmd);
         self.connection.leaving = true;
@@ -304,6 +309,13 @@ impl Desktop {
                 if self.maintenance.is_none() && self.connection.signed {
                     self.pages.refresh();
                     self.dispatch(Command::Open(self.task_shown()));
+                }
+            }
+            Update::TitleInbox(inbox) => {
+                if self.connection.leaving {
+                    inbox.close();
+                } else {
+                    self.connection.titles = Some(inbox);
                 }
             }
             Update::Banners(banners) => self.banners = banners,
@@ -527,6 +539,9 @@ impl Desktop {
                 self.resume_workspace_changes(cx);
             }
             Update::SignedOut(expired) => {
+                if let Some(titles) = self.connection.titles.take() {
+                    titles.close();
+                }
                 self.reads = Default::default();
                 self.connection.previous_teams.clear();
                 self.connection.leaving = false;
@@ -1042,7 +1057,23 @@ impl Desktop {
                 }
                 self.toast = Some(error);
             }
-            Update::Preview(k, request, display) => self.show_file(&k, request, display),
+            Update::Preview(k, serial, result) => {
+                // Closing, navigating or opening another file retires this request.
+                if let Some(FilePreview::Fetch {
+                    key,
+                    request,
+                    error,
+                    ..
+                }) = &mut self.preview
+                    && k == *key
+                    && serial == *request
+                {
+                    match result {
+                        Ok(display) => self.present_file(display),
+                        Err(reason) => *error = Some(reason),
+                    }
+                }
+            }
             Update::Notice(error) => self.toast = Some(error),
         }
     }
@@ -2083,3 +2114,125 @@ mod day_of_use;
 #[cfg(test)]
 #[path = "sweep.rs"]
 mod sweep;
+
+#[gpui::test]
+fn local_titles_outlive_pages_but_not_a_profile_change_or_logout(cx: &mut gpui::TestAppContext) {
+    for cmd in [
+        Command::Logout,
+        Command::Activate("other".into()),
+        Command::AccountGone,
+    ] {
+        let app = cx.new(|_| Desktop::new("/workspaces/w0/tasks/new".into(), true, false));
+        app.update(cx, |t, cx| {
+            let (inbox, _rx) = async_channel::unbounded();
+            t.receive(Update::TitleInbox(inbox.clone()), cx);
+            t.route_changed();
+            assert!(!inbox.is_closed());
+            t.leave(cmd);
+            assert!(inbox.is_closed());
+        });
+    }
+}
+
+#[gpui::test]
+fn preview_opens_before_the_answer_and_ignores_repeat_clicks_and_late_answers(
+    cx: &mut gpui::TestAppContext,
+) {
+    let route = "/tasks/active/w0/t0";
+    let key = Key::from_path(route).unwrap();
+    let file = Attachment {
+        id: "photo".into(),
+        filename: "photo.png".into(),
+        mime: "image/png".into(),
+        ..Default::default()
+    };
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
+    cx.simulate_resize(gpui::size(px(1050.), px(720.)));
+    let commands = cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let rx = app.update(cx, |d, cx| {
+            d.demo = false;
+            d.connection.signed = true;
+            let rx = d.connection.record_commands();
+            d.file(key.clone(), file.clone(), cx);
+            d.file(key.clone(), file.clone(), cx);
+            rx
+        });
+        w.draw(cx).clear(cx);
+        rx
+    });
+    let request = || {
+        let mut files =
+            std::iter::from_fn(|| commands.try_recv().ok()).filter_map(|cmd| match cmd {
+                Command::File(k, n, f) => {
+                    assert_eq!(k, key);
+                    assert_eq!(f.id, file.id);
+                    Some(n)
+                }
+                _ => None,
+            });
+        let n = files.next().unwrap();
+        assert!(files.next().is_none());
+        n
+    };
+    let first = request();
+    assert!(cx.debug_bounds("preview-loading").is_some());
+    assert!(cx.debug_bounds("Download").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.update(|w, cx| {
+        app.update(cx, |d, cx| {
+            assert!(d.preview.is_none());
+            d.stream_update(
+                Update::Preview(
+                    key.clone(),
+                    first,
+                    Ok(crate::attachment::open(
+                        file.filename.clone(),
+                        &file.mime,
+                        vec![],
+                    )),
+                ),
+                cx,
+            );
+            assert!(d.pending_file.is_none());
+            d.file(key.clone(), file.clone(), cx);
+            let second = request();
+            d.stream_update(Update::Preview(key.clone(), first, Err("late")), cx);
+            assert!(matches!(
+                d.preview,
+                Some(FilePreview::Fetch { error: None, .. })
+            ));
+            d.stream_update(
+                Update::Preview(key.clone(), second, Err("Could not load this file")),
+                cx,
+            );
+        });
+        w.draw(cx).clear(cx);
+    });
+    let retry_button = cx.debug_bounds("Try again").unwrap().center();
+    cx.simulate_click(retry_button, Default::default());
+    let retry = request();
+    cx.update(|w, cx| {
+        app.update(cx, |d, cx| {
+            assert!(matches!(
+                d.preview,
+                Some(FilePreview::Fetch { error: None, .. })
+            ));
+            d.stream_update(
+                Update::Preview(
+                    key.clone(),
+                    retry,
+                    Ok(crate::attachment::open(
+                        file.filename.clone(),
+                        &file.mime,
+                        vec![],
+                    )),
+                ),
+                cx,
+            );
+            assert!(d.preview.is_none());
+            assert_eq!(d.pending_file.as_ref().unwrap().name, file.filename);
+        });
+        w.draw(cx).clear(cx);
+    });
+}

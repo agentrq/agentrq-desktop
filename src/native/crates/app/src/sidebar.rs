@@ -247,13 +247,26 @@ fn selected_section_tracks_descendants_without_matching_similar_ids() {
     assert!(!section("/tasks/active/w/t", "/tasks/active"));
 }
 
+fn member_mark(id: &str, tone: Tone, p: Palette) -> gpui::Svg {
+    icons::mark(tone, p, 0, false).debug_selector(|| format!("member-mark-{id}"))
+}
+
 fn agent_status(space: &Space, tone: Tone, p: Palette) -> Stateful<Div> {
     let (color, status) = dot(space, tone, p);
     div()
         .id("agent-status")
-        .size(px(6.))
-        .rounded_full()
-        .bg(rgb(color))
+        .size(px(theme::MARK))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .debug_selector(|| format!("agent-dot-{}", space.id))
+                .size(px(6.))
+                .rounded_full()
+                .bg(rgb(color)),
+        )
         .role(Role::Status)
         .aria_label(status)
         .tooltip(ui::tooltip::title(status))
@@ -478,6 +491,9 @@ impl Desktop {
                 .when(parent.asking, |d| {
                     d.aria_label(format!("{name}, Waiting for you in its terminal"))
                 })
+                // On phones the action menu is always visible. Reserve
+                // its column on the header and every member, even the parent.
+                .when(phone, |d| d.pr(px(26.)))
                 .when(parent.queued > 0, |d| {
                     d.child(
                         ui::rows::badge(parent.queued, p)
@@ -487,7 +503,6 @@ impl Desktop {
                                 "{} queued for the agent",
                                 parent.queued
                             )))
-                            .when(phone, |d| d.mr(px(20.)))
                             .when(!phone, |d| {
                                 d.group_hover("workspace-row", |s| s.opacity(0.))
                             }),
@@ -517,7 +532,7 @@ impl Desktop {
                         .flex_none()
                         .child(ui::motion::Chevron(
                             icon(
-                                r#"<path stroke-width="2.5" d="m19 9-7 7-7-7"/>"#,
+                                r#"<path stroke-width="2.5" d="m19 8.5-7 7-7-7"/>"#,
                                 12.,
                                 p.muted,
                             ),
@@ -531,7 +546,7 @@ impl Desktop {
                         active_menu,
                         header,
                         parent,
-                        Some(if group.len() > 1 { 26. } else { 4. }),
+                        Some(if group.len() > 1 && !phone { 26. } else { 6. }),
                         phone,
                         p,
                         cx,
@@ -576,22 +591,22 @@ impl Desktop {
                     workspace_icon(w, fork, 10., p),
                     div()
                         .flex_none()
-                        .when(fork && phone, |d| d.mr(px(20.)))
+                        .when(phone, |d| d.mr(px(20.)))
                         .when(fork && !phone, |d| {
                             d.group_hover("workspace-row", |s| s.opacity(0.))
                         })
                         .child(match tone {
                             Tone::Idle if fork => agent_status(w, tone, p).into_any_element(),
                             Tone::Ongoing => {
-                                ui::motion::spin(icons::mark(tone, p, 0, false)).into_any_element()
+                                ui::motion::spin(member_mark(&w.id, tone, p)).into_any_element()
                             }
                             Tone::Stalled => ui::motion::pulse(
-                                icons::mark(tone, p, 0, false),
+                                member_mark(&w.id, tone, p),
                                 ui::motion::PULSE_MS,
                                 0.5,
                             )
                             .into_any_element(),
-                            _ => icons::mark(tone, p, 0, false).into_any_element(),
+                            _ => member_mark(&w.id, tone, p).into_any_element(),
                         }),
                     cx.listener(move |t, _, _, cx| {
                         t.visit(path.clone());
@@ -612,7 +627,7 @@ impl Desktop {
                 })
                 .mt(px(0.));
                 let member =
-                    Self::workspace_row(active_menu, member, w, fork.then_some(4.), phone, p, cx);
+                    Self::workspace_row(active_menu, member, w, fork.then_some(6.), phone, p, cx);
                 let member = member.mt(px(if i == 0 { 2. } else { 1. }));
                 nav = nav.child(member);
             }
@@ -666,6 +681,11 @@ impl Desktop {
         let tips = folded && window.viewport_size().width >= px(1024.);
         let workspaces = (!closed && !folded && !team_mode && !self.board.spaces.is_empty())
             .then(|| self.workspace_list(window, cx));
+        // Expanding from Workspaces puts a different link under the
+        // stationary pointer. Wait for movement before showing its hover.
+        let stationary = self.unfolded_at == Some(window.mouse_position()) && !folded;
+        let navigation =
+            |active| p.selectable(active || stationary, theme::Interaction::Navigation);
         let projects = || {
             let active = self.popup == Some(Popup::Projects);
             let bounds = self.pro_row.clone();
@@ -681,7 +701,7 @@ impl Desktop {
                     button(
                         "projects-pro",
                         "Projects",
-                        p.selectable(active, theme::Interaction::Navigation),
+                        navigation(active),
                         cx,
                         |t, w, _| {
                             t.pro_size = w.viewport_size();
@@ -726,11 +746,7 @@ impl Desktop {
             button(
                 format!("nav{path}"),
                 name,
-                p.on(if active {
-                    theme::Interaction::Selected
-                } else {
-                    theme::Interaction::Navigation
-                }),
+                navigation(active),
                 cx,
                 move |t, _, _| t.visit(path.clone()),
             )
@@ -791,7 +807,11 @@ impl Desktop {
                             "Workspaces",
                             p.on(theme::Interaction::Navigation),
                             cx,
-                            |t, _, _| t.collapsed = false,
+                            |t, w, _| {
+                                t.collapsed = false;
+                                t.unfolded_at =
+                                    (!w.last_input_was_keyboard()).then(|| w.mouse_position());
+                            },
                         )
                         .flex_none()
                         .h(px(28.))
@@ -1021,6 +1041,14 @@ impl Desktop {
         let scroll = self.scrolls.entry("navigation".into()).or_default();
         let mut nav = div()
             .id("navigation")
+            .when(self.unfolded_at.is_some(), |d| {
+                d.on_mouse_move(cx.listener(|t, e: &gpui::MouseMoveEvent, _, cx| {
+                    if t.unfolded_at.is_some_and(|at| at != e.position) {
+                        t.unfolded_at = None;
+                        cx.notify();
+                    }
+                }))
+            })
             .role(Role::Navigation)
             .aria_label("Workspace navigation")
             .track_scroll(scroll)
@@ -1237,11 +1265,9 @@ fn project_note_position_and_exact_status_routes() {
     }
 }
 impl Desktop {
-    /// Space above the logo row. Under the Mac's title bar its centre, and so
-    /// the fold arrow's, is level with the back arrow and title of a task. The
-    /// web leaves 16 pt there: this differs on purpose.
+    /// The 40 pt brand row follows the same card inset as the page.
     fn sidebar_top(&self) -> f32 {
-        if self.titlebar.mac { 7.5 } else { 16. }
+        guest::CardInsets::new(self.menu, self.titlebar.mac).top + screens::TITLE_CENTER - 20.
     }
 
     pub(super) fn pro_note(

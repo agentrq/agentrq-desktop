@@ -50,11 +50,13 @@ impl Desktop {
             }
         }
         let mut bar = row()
+            .min_h(px(36.))
             .w_full()
             .child(
                 button("team-pano", "Pano", p, cx, move |t, _, _| {
                     t.visit(back.clone())
                 })
+                .debug_selector(|| "page-heading".into())
                 .child(caps("← Pano", p.quiet).font_weight(FontWeight::BLACK)),
             )
             .child(fill());
@@ -80,6 +82,7 @@ impl Desktop {
         let narrow = w.viewport_size().width < px(1024.);
         let mut page = column()
             .p(px(if narrow { 24. } else { 16. }))
+            .pt(crate::screens::page_top(36.))
             .when(narrow, |page| page.pb(px(56.)))
             .flex_none()
             .gap(px(24.))

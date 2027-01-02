@@ -26,6 +26,10 @@ pub(super) fn task_tools(
     let _ = (body, busy);
     let assigned = original["assignee"].as_str().unwrap_or("agent");
     let agent = t.work.or("assignee", assigned) == "agent";
+    let picker_space = if target == "new" { &home } else { &target };
+    if agent {
+        t.offer_terminal(picker_space, crate::agent_picker::Purpose::Task, true, cx);
+    }
     for (key, field) in CHOICE {
         t.field(key, string(original, field), 1, p, cx);
     }
@@ -195,6 +199,8 @@ pub(super) fn task_tools(
                     != "none";
         let (color, fill, border) = match (opt, active, t.dark) {
             // The agent chip stays light while its picker is open.
+            ("Default", false, false) => (0x4a5565, 0xf3f4f6, p.line),
+            ("Default", false, true) => (0xd4d4d8, p.line, 0x3f3f46),
             ("Default", true, false) => (p.ink, 0xe5e7eb, p.line),
             ("Default", true, true) => (p.ink, 0x3f3f46, p.line),
             ("Wait for", true, false) => (0xbb4d00, 0xfffbeb, 0xfee685),
@@ -206,7 +212,7 @@ pub(super) fn task_tools(
             (_, true, _) => (p.stage, p.ink, p.line),
             (_, false, _) => (p.quiet, if t.dark { p.line } else { 0xf3f4f6 }, p.line),
         };
-        let space = target.clone();
+        let space = picker_space.clone();
         let tip = match opt {
             "Fork" if target == "new" => Some("Goes to a new fork".into()),
             "Fork" => t.board.space(&target).map(|space| {
@@ -249,11 +255,18 @@ pub(super) fn task_tools(
             } else if opt == "Default" {
                 t.work.set("option", "");
                 let draft = task_choice(t, &space, cx);
+                // A saved blank model/effort means the task's own defaults.
+                // Only an untouched form follows a late session answer.
+                let live = if t.work.value("Agent", cx).is_empty() {
+                    draft.clone()
+                } else {
+                    Pick::default()
+                };
                 t.open_agent_panel(
                     space.clone(),
                     crate::agent_picker::Purpose::Task,
-                    draft.clone(),
                     draft,
+                    live,
                     p,
                     cx,
                 )
@@ -284,12 +297,15 @@ pub(super) fn task_tools(
         .border_1()
         .border_color(rgb(border))
         .bg(rgb(fill));
+        let mut reserve_terminal = false;
         if opt == "Default" {
-            let selection = task_choice(t, &target, cx);
-            let live = t
-                .board
-                .space(&target)
-                .and_then(|s| s.current(&selection.agent));
+            let selection = task_choice(t, picker_space, cx);
+            reserve_terminal = !compact && selection.agent == crate::agent_picker::TERMINAL;
+            let live = t.picker_agent(
+                picker_space,
+                &selection.agent,
+                crate::agent_picker::Purpose::Task,
+            );
             let (name, label) = chip_names(live, &selection, &t.registry);
             let tip = format!("{name} · {label}");
             let anchor = t.agent_anchor.clone();
@@ -315,9 +331,11 @@ pub(super) fn task_tools(
                 );
             if !compact {
                 item = item
-                    .px(px(6.))
+                    .pl(px(8.))
+                    .pr(px(6.))
+                    .gap(px(6.))
                     .child(
-                        text(label.to_owned(), 10., 14., color)
+                        text(label.to_owned(), 10., 15., color)
                             .font_weight(FontWeight::SEMIBOLD)
                             .max_w(px(140.))
                             .truncate(),
@@ -412,6 +430,10 @@ pub(super) fn task_tools(
                 popup,
             );
             toolbar = toolbar.child(div().relative().child(menu).child(item))
+        } else if reserve_terminal {
+            // This is the last item on a wrapping row. Reserve the chip's
+            // maximum footprint so an arriving model name cannot add a row.
+            toolbar = toolbar.child(row().w(px(194.)).flex_none().child(item))
         } else {
             toolbar = toolbar.child(item)
         }

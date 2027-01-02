@@ -18,6 +18,9 @@ pub(super) async fn online(
     organization: bool,
 ) -> Result<Option<Command>> {
     let api = &session.api;
+    let (mut titles_tx, mut titles_rx) = async_channel::unbounded();
+    let _ = out.send(Update::TitleInbox(titles_tx.clone())).await;
+    let mut titles = tokio::task::JoinSet::new();
     let mut notices = api.page_notices();
     let mut checks = tokio::task::JoinSet::new();
     let mut maintenance = false;
@@ -31,17 +34,19 @@ pub(super) async fn online(
     enum Input {
         Live(Arc<Frame>),
         Request(Command),
+        Detail(Key, Result<Box<r::TeamTaskDetail>>),
     }
     // One request in flight, plus one refresh if another event arrived.
-    let mut team_reads = tokio::task::JoinSet::new();
+    let mut team_reads = tokio::task::JoinSet::<Update>::new();
     let mut directory = tokio::task::JoinSet::<Directory>::new();
     let mut names = tokio::task::JoinSet::new();
     let mut requested = HashMap::new();
     let mut previews = tokio::task::JoinSet::new();
-    // Files take as long as the connection needs, so neither way holds up the
-    // stream or the next page.
-    let mut sends = tokio::task::JoinSet::new();
-    let mut files = tokio::task::JoinSet::<Update>::new();
+    let mut dispatch = dispatch::Dispatch::default();
+    let mut leaving = None;
+    let mut team_list = tokio::task::JoinSet::<Result<Vec<r::Team>>>::new();
+    let mut details = tokio::task::JoinSet::<(Key, Result<Box<r::TeamTaskDetail>>)>::new();
+    let mut files = files::Files::default();
     let mut refresh = false;
     let mut next_overview = tokio::time::Instant::now();
     let mut latest: Option<Arc<Frame>> = None;
@@ -70,7 +75,31 @@ pub(super) async fn online(
         })
         .unwrap_or_default();
     loop {
+        // Once the account changes, later commands belong to its successor.
+        if !dispatch.writing()
+            && let Some(cmd) = leaving.take()
+        {
+            if !matches!(cmd, Command::Logout | Command::AccountGone)
+                || session::sign_out(session, &cmd, out).await
+            {
+                return Ok(Some(cmd));
+            }
+            // A refused logout keeps the session, but leaving closed its title inbox.
+            (titles_tx, titles_rx) = async_channel::unbounded();
+            let _ = out.send(Update::TitleInbox(titles_tx.clone())).await;
+        }
         let cmd = tokio::select! {
+            Ok((key, body)) = titles_rx.recv(), if !titles_rx.is_closed() => {
+                if titles::enabled(local.as_ref(), &key.space) && title::eligible(&body) {
+                    let events = title::generate(titles::CACHE, &body);
+                    let client = api.clone();
+                    let space = key.space.clone();
+                    titles.spawn(async move { let _ = titles::count(&client, space).await; });
+                    titles.spawn(titles::name(api.clone(), key, events, titles_tx.clone()));
+                }
+                continue;
+            }
+            Some(_) = titles.join_next(), if !titles.is_empty() => continue,
             Some(answer) = setup.join_next(), if !setup.is_empty() => {
                 match answer {
                     Ok(Ok(true)) => live.reload(),
@@ -115,16 +144,30 @@ pub(super) async fn online(
                 }
                 continue;
             }
-            Some(result) = team_reads.join_next(), if !team_reads.is_empty() => {
-                if let Ok((id, result)) = result && id == state.team {
-                    let update = match result {
-                        Ok(tasks) => Update::Team(id, tasks),
-                        Err(e) => team_error(id, e),
-                    };
-                    let _ = out.send(update).await;
+            Some(Ok(Ok(rows))) = team_list.join_next() => {
+                if links.projects {
+                    directory = tokio::task::JoinSet::new();
+                    directory.spawn(Directory::load(api.clone(), rows.clone()));
                 }
+                let _ = out.send(Update::Teams(rows)).await;
                 continue;
             }
+            Some(Ok(update)) = team_reads.join_next() => {
+                if let Update::TeamSpaces(id, ..) = &update {
+                    let api = api.clone();
+                    let id = id.clone();
+                    team_reads.spawn(async move {
+                        let (id, result) = team_tasks(api, id).await;
+                        match result {
+                            Ok(tasks) => Update::Team(id, tasks),
+                            Err(e) => team_error(id, e),
+                        }
+                    });
+                }
+                let _ = out.send(update).await;
+                continue;
+            }
+            Some(Ok((k, result))) = details.join_next() => Input::Detail(k, result),
             Some(result) = reads.jobs.join_next() => {
                 reads.publish(result, profiles_store, out).await;
                 continue;
@@ -169,17 +212,24 @@ pub(super) async fn online(
                 }
                 continue;
             }
-            Some(result) = sends.join_next(), if !sends.is_empty() => {
-                if !sent(result, &live, &state, out).await {
-                    break;
+            Some(result) = dispatch.next(api) => {
+                match result {
+                    Err(Error::Expired) => break,
+                    Err(e) => { let _ = out.send(Update::Notice(e.to_string())).await; }
+                    Ok(effects) => {
+                        if effects.reload { live.reload(); }
+                        if let Some(k) = effects.refresh && state.current.as_ref() == Some(&k) {
+                            live.open_task(&k.space, &k.id);
+                        }
+                        for update in effects.updates {
+                            let _ = out.send(update).await;
+                        }
+                    }
                 }
                 continue;
             }
-            Some(result) = files.join_next(), if !files.is_empty() => {
-                match result {
-                    Ok(update) => { let _ = out.send(update).await; }
-                    Err(_) => eprintln!("An attachment could not be opened"),
-                }
+            Some(update) = files.next() => {
+                let _ = out.send(update).await;
                 continue;
             }
             result = directory.join_next(), if !directory.is_empty() => {
@@ -208,16 +258,60 @@ pub(super) async fn online(
                 continue;
             }
             frame = events.recv() => match frame { Some(frame) => Input::Live(frame), None => break },
-            cmd = rx.recv() => match cmd { Ok(cmd) => Input::Request(cmd), Err(_) => break },
+            cmd = rx.recv(), if leaving.is_none() => match cmd { Ok(cmd) => Input::Request(cmd), Err(_) => break },
         };
-        // What changes a task, or leaves the account, follows the messages
-        // written before it.
-        if matches!(&cmd, Input::Request(c) if c.follows_messages())
-            && !settle(&mut sends, &live, &state, out).await
-        {
-            break;
-        }
         match cmd {
+            Input::Detail(k, result) => {
+                use client::live::DetailRead;
+                let detail = match result {
+                    Ok(detail) => detail,
+                    Err(e) => {
+                        let _ = out
+                            .send(Update::TaskRead(k, Some(DetailRead::failure(&e))))
+                            .await;
+                        continue;
+                    }
+                };
+                let Some(t) = detail.task else {
+                    let _ = out.send(Update::TaskRead(k, Some(DetailRead::Gone))).await;
+                    continue;
+                };
+                let plan = detail.plan.map(|v| {
+                    crate::conversation::plan::Plan::parse(v.content.as_deref().unwrap_or_default())
+                });
+                let _ = out.send(Update::Plan(k.clone(), plan)).await;
+                let mut messages = vec![records::message(r::Message {
+                    by_user_id: t.created_by_user_id,
+                    text: t.body,
+                    attachments: t.attachments,
+                    ..Default::default()
+                })];
+                messages.extend(
+                    t.messages
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(records::message),
+                );
+                links.replace(0, &messages, &[]);
+                let groups = links.resolve(&k.id, api, &mut names, &mut requested);
+                let _ = out.send(Update::Links(k.clone(), groups)).await;
+                let _ = out
+                    .send(Update::Feed(
+                        k.clone(),
+                        0,
+                        messages,
+                        t.tool_calls
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(Arc::new)
+                            .collect(),
+                    ))
+                    .await;
+                let _ = out
+                    .send(Update::TaskRead(k, Some(DetailRead::Loaded)))
+                    .await;
+            }
+
             Input::Live(frame) => {
                 if frame
                     .events
@@ -285,17 +379,8 @@ pub(super) async fn online(
                 }
                 if !state.first && frame.state.status == Status::Online {
                     state.first = true;
-                    if let Ok(team) = r::get_teams().send(api).await {
-                        if links.projects {
-                            directory.spawn(Directory::load(
-                                api.clone(),
-                                team.teams.clone().unwrap_or_default(),
-                            ));
-                        }
-                        let _ = out
-                            .send(Update::Teams(team.teams.unwrap_or_default()))
-                            .await;
-                    }
+                    team_list = tokio::task::JoinSet::new();
+                    team_list.spawn(fetch_teams(api.clone()));
                 }
                 if let Some(old) = &previous
                     && old.state.workspaces.ptr_eq(&frame.state.workspaces)
@@ -464,72 +549,62 @@ pub(super) async fn online(
                         }
                     }
                 }
-                Command::Logout | Command::AccountGone => {
-                    if session::sign_out(session, &cmd, out).await {
-                        return Ok(Some(cmd));
-                    }
-                }
-                Command::Activate(_) | Command::Add => return Ok(Some(cmd)),
-                Command::Machines => {
-                    let machines = r::get_machines()
-                        .send(api)
-                        .await
-                        .map(|m| m.machines.unwrap_or_default())
-                        .map_err(|e| e.to_string());
-                    let _ = out.send(Update::Machines(machines)).await;
+                Command::Logout | Command::AccountGone | Command::Activate(_) | Command::Add => {
+                    leaving = Some(cmd)
                 }
                 Command::ReloadWorkspaces => {
                     live.reload();
                     refresh = true;
                 }
                 Command::Teams => {
-                    if let Ok(reply) = r::get_teams().send(api).await {
-                        let _ = out
-                            .send(Update::Teams(reply.teams.unwrap_or_default()))
-                            .await;
-                    }
+                    team_list = tokio::task::JoinSet::new();
+                    team_list.spawn(fetch_teams(api.clone()));
                 }
                 Command::Team(id) => {
-                    team_reads.abort_all();
+                    if state.team != id {
+                        files = files::Files::default();
+                        details = tokio::task::JoinSet::new();
+                    }
+                    team_reads = tokio::task::JoinSet::new();
                     state.team = id.clone();
                     if !id.is_empty() {
-                        match r::get_teams_team_id_workspaces(&id).send(api).await {
-                            Err(error) => {
-                                let _ = out.send(team_error(id, error)).await;
-                            }
-                            Ok(reply) => {
-                                let shares = reply.workspaces.unwrap_or_default();
-                                let spaces = shares
-                                    .iter()
-                                    .filter_map(|w| {
-                                        Some(Space {
-                                            id: w.id.clone()?,
-                                            name: w.name.clone()?,
-                                            parent: w.fork_of_id.clone().unwrap_or_default(),
-                                            connected: w
-                                                .additional
-                                                .get("agentConnected")
-                                                .and_then(|v| v.as_bool())
-                                                .unwrap_or(false),
-                                            asking: w
-                                                .additional
-                                                .get("agentAsking")
-                                                .and_then(|v| v.as_bool())
-                                                .unwrap_or(false),
-                                            ..Default::default()
+                        let api = api.clone();
+                        team_reads.spawn(async move {
+                            match r::get_teams_team_id_workspaces(&id).send(&api).await {
+                                Ok(reply) => {
+                                    let shares = reply.workspaces.unwrap_or_default();
+                                    let spaces = shares
+                                        .iter()
+                                        .filter_map(|w| {
+                                            Some(Space {
+                                                id: w.id.clone()?,
+                                                name: w.name.clone()?,
+                                                parent: w.fork_of_id.clone().unwrap_or_default(),
+                                                connected: w
+                                                    .additional
+                                                    .get("agentConnected")
+                                                    .and_then(|v| v.as_bool())
+                                                    .unwrap_or(false),
+                                                asking: w
+                                                    .additional
+                                                    .get("agentAsking")
+                                                    .and_then(|v| v.as_bool())
+                                                    .unwrap_or(false),
+                                                ..Default::default()
+                                            })
                                         })
-                                    })
-                                    .collect();
-                                let _ = out
-                                    .send(Update::TeamSpaces(id.clone(), spaces, shares))
-                                    .await;
-                                team_reads.spawn(team_tasks(api.clone(), id));
+                                        .collect();
+                                    Update::TeamSpaces(id, spaces, shares)
+                                }
+                                Err(error) => team_error(id, error),
                             }
-                        }
+                        });
                     }
                 }
                 Command::Page(filter, offset) => live.page(filter, offset),
                 Command::Open(key) => {
+                    files.select(key.as_ref());
+                    details = tokio::task::JoinSet::new();
                     if let Some(previous) = state.current.take() {
                         live.close_task(&previous.id);
                     }
@@ -543,124 +618,16 @@ pub(super) async fn online(
                             live.mark_read(&k.id);
                             identities.spawn(suggestions(api.clone(), k, teams));
                         } else {
-                            use client::live::DetailRead;
-                            let detail =
-                                match r::get_teams_team_id_tasks_task_id(&state.team, &k.id)
-                                    .send(api)
-                                    .await
-                                {
-                                    Ok(detail) => detail,
-                                    Err(e) => {
-                                        let _ = out
-                                            .send(Update::TaskRead(
-                                                k,
-                                                Some(DetailRead::failure(&e)),
-                                            ))
-                                            .await;
-                                        continue;
-                                    }
-                                };
-                            let Some(t) = detail.task else {
-                                let _ = out.send(Update::TaskRead(k, Some(DetailRead::Gone))).await;
-                                continue;
-                            };
-                            let plan = detail.plan.map(|v| {
-                                crate::conversation::plan::Plan::parse(
-                                    v.content.as_deref().unwrap_or_default(),
-                                )
+                            let team = state.team.clone();
+                            let api = api.clone();
+                            details.spawn(async move {
+                                let result = r::get_teams_team_id_tasks_task_id(&team, &k.id)
+                                    .send(&api)
+                                    .await;
+                                (k, result.map(Box::new))
                             });
-                            let _ = out.send(Update::Plan(k.clone(), plan)).await;
-                            let mut messages = vec![records::message(r::Message {
-                                by_user_id: t.created_by_user_id,
-                                text: t.body,
-                                attachments: t.attachments,
-                                ..Default::default()
-                            })];
-                            messages.extend(
-                                t.messages
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .map(records::message),
-                            );
-                            links.replace(0, &messages, &[]);
-                            let groups = links.resolve(&k.id, api, &mut names, &mut requested);
-                            let _ = out.send(Update::Links(k.clone(), groups)).await;
-                            let _ = out
-                                .send(Update::Feed(
-                                    k.clone(),
-                                    0,
-                                    messages,
-                                    t.tool_calls
-                                        .unwrap_or_default()
-                                        .into_iter()
-                                        .map(Arc::new)
-                                        .collect(),
-                                ))
-                                .await;
-                            let _ = out
-                                .send(Update::TaskRead(k, Some(DetailRead::Loaded)))
-                                .await;
                         }
                     }
-                }
-                Command::Workspace(serial, id, request) => {
-                    if matches!(request, WorkspaceRequest::Open(_)) {
-                        live.reload();
-                    }
-                    let reply = request.send(api, &id).await;
-                    match reply {
-                        Err(Error::Expired) => break,
-                        Ok(
-                            WorkspaceReply::Forked(_)
-                            | WorkspaceReply::Merged(..)
-                            | WorkspaceReply::Restored,
-                        ) => live.reload(),
-                        _ => {}
-                    }
-                    let _ = out.send(Update::Workspace(serial, reply)).await;
-                }
-                Command::Change(key, change) => {
-                    let asked = change.awaited().then(|| change.clone());
-                    match crate::shell::actions::submit(api, &key, change).await {
-                        Err(Error::Expired) => break,
-                        Ok(path) => {
-                            live.reload();
-                            if let Some(asked) = asked {
-                                let _ =
-                                    out.send(Update::Answered(key.clone(), asked, Ok(()))).await;
-                            }
-                            if let Some(path) = path {
-                                let _ = out.send(Update::Changed(key, path)).await;
-                            }
-                        }
-                        Err(e) => {
-                            // A fork can be there although the move into it failed.
-                            live.reload();
-                            let said = match asked {
-                                Some(asked) => Update::Answered(key, asked, Err(e)),
-                                None => Update::Notice(e.to_string()),
-                            };
-                            let _ = out.send(said).await;
-                        }
-                    }
-                }
-                Command::Terminal(key, agent, request) => {
-                    let result = match r::get_workspaces_id_session(&key.space).send(api).await {
-                        Ok(reply) => {
-                            let sessions = reply
-                                .sessions
-                                .unwrap_or_else(|| reply.session.into_iter().collect());
-                            match terminal_for(sessions, &agent) {
-                                Some(id) => Update::Terminal(request, id),
-                                None => {
-                                    Update::Notice("No terminal session in this workspace".into())
-                                }
-                            }
-                        }
-                        Err(Error::Expired) => break,
-                        Err(e) => Update::Notice(e.to_string()),
-                    };
-                    let _ = out.send(result).await;
                 }
                 Command::CardMedia(key, id, sender) => {
                     let api = api.clone();
@@ -675,143 +642,30 @@ pub(super) async fn online(
                     });
                 }
                 Command::File(key, request, file) => {
-                    let (api, team) = (api.clone(), state.team.clone());
-                    files.spawn(async move {
-                        use crate::attachment::{Display, open};
-                        let bytes = match attachment_bytes(&api, &team, &key, &file.id).await {
-                            Ok(bytes) => bytes,
-                            Err(Error::Http(404, _)) => {
-                                return Update::Preview(key, request, Display::Unavailable);
-                            }
-                            Err(e) => return Update::Notice(e.to_string()),
-                        };
-                        // Encoding a large one or drawing a diagram takes a while.
-                        let link = file.url.filter(|_| team.is_empty());
-                        tokio::task::spawn_blocking(move || {
-                            open(file.filename, &file.mime, bytes).with_link(link)
-                        })
-                        .await
-                        .map(|display| Update::Preview(key, request, display))
-                        .unwrap_or_else(|_| Update::Notice("Could not open this file".into()))
-                    });
+                    files.fetch(api, &state.team, key, request, file);
                 }
-                Command::Queued(ref key, ..) => {
-                    let (k, api) = (key.clone(), api.clone());
-                    sends.spawn(async move {
-                        let result = post(&api, cmd).await;
-                        (k, result)
-                    });
-                }
-                Command::Status(ref key, _)
-                | Command::Yolo(ref key, ..)
-                | Command::Configure(ref key, ..)
-                | Command::Handoff(ref key, ..)
-                | Command::AlwaysAllow(ref key, ..)
-                | Command::Permission(ref key, ..)
-                | Command::Card(ref key, ..) => {
-                    let k = key.clone();
-                    let configure = matches!(cmd, Command::Configure(..));
-                    let handoff = matches!(cmd, Command::Handoff(..));
-                    let request = match &cmd {
-                        Command::Permission(_, message, request, _) => {
-                            Some((message.clone(), request.clone()))
-                        }
-                        _ => None,
-                    };
-                    let verdict = matches!(cmd, Command::AlwaysAllow(..) | Command::Permission(..));
-                    let start = match &cmd {
-                        Command::Handoff(_, pick, _, true) => Some(pick.agent.clone()),
-                        _ => None,
-                    };
-                    let yolo = match &cmd {
-                        Command::Yolo(_, value) => Some(*value),
-                        _ => None,
-                    };
-                    match post(api, cmd).await {
-                        Ok(()) => {
-                            if configure {
-                                let _ = out.send(Update::Configured(k.clone(), None)).await;
-                            }
-                            live.reload();
-                            if state.current.as_ref() == Some(&k) {
-                                live.open_task(&k.space, &k.id);
-                            }
-                            if handoff {
-                                let _ = out.send(Update::HandedOff(k.clone())).await;
-                            }
-                            if let Some(value) = yolo {
-                                let _ = out.send(Update::Yolo(k.clone(), value)).await;
-                            }
-                            if let Some(agent) = start
-                                && let Err(e) = start_agent(api, &k.space, &agent).await
-                            {
-                                let _ = out
-                                    .send(Update::Notice(format!(
-                                        "Task handed over. {}",
-                                        match e {
-                                            Error::Invalid(reason) => reason.to_owned(),
-                                            _ => e.to_string(),
-                                        }
-                                    )))
-                                    .await;
-                            }
-                        }
-                        Err(Error::Expired) => break,
-                        Err(e) if configure => {
-                            let _ = out.send(Update::Configured(k, Some(e.to_string()))).await;
-                        }
-                        Err(e) => {
-                            if let Some((message, request)) = request {
-                                let _ = out
-                                    .send(Update::AnswerRefused(k.clone(), message, request))
-                                    .await;
-                            }
-                            let _ = out
-                            .send(Update::Failed(handoff.then_some(k), if verdict {"Not sent: the server could not take your answer. Please answer again.".into()}else{e.to_string()}))
-                            .await;
-                        }
+                Command::Machines
+                | Command::Terminal(..)
+                | Command::Workspace(..)
+                | Command::Change(..)
+                | Command::Queued(..)
+                | Command::Status(..)
+                | Command::Yolo(..)
+                | Command::Configure(..)
+                | Command::Handoff(..)
+                | Command::AlwaysAllow(..)
+                | Command::Permission(..)
+                | Command::Card(..) => {
+                    if matches!(cmd, Command::Workspace(_, _, WorkspaceRequest::Open(_))) {
+                        live.reload();
                     }
+                    dispatch.push(api, cmd);
                 }
                 Command::Login(..) | Command::Browser(..) => {}
             },
         }
     }
     Ok(None)
-}
-
-type Sent = (Key, Result<()>);
-/// Wait for the messages on their way. False when the session has ended.
-async fn settle(
-    sends: &mut tokio::task::JoinSet<Sent>,
-    live: &Live,
-    state: &Stream,
-    out: &Sender<Update>,
-) -> bool {
-    let mut signed = true;
-    while let Some(result) = sends.join_next().await {
-        signed &= sent(result, live, state, out).await;
-    }
-    signed
-}
-/// Report a queued message that was sent. False when the session has ended.
-async fn sent(
-    result: std::result::Result<Sent, tokio::task::JoinError>,
-    live: &Live,
-    state: &Stream,
-    out: &Sender<Update>,
-) -> bool {
-    let Ok((key, result)) = result else {
-        eprintln!("A queued message was not sent");
-        return true;
-    };
-    if matches!(result, Err(Error::Expired)) {
-        return false;
-    }
-    if result.is_ok() && state.current.as_ref() == Some(&key) {
-        live.open_task(&key.space, &key.id);
-    }
-    let _ = out.send(delivery(key, result)).await;
-    true
 }
 
 async fn publish_events(
@@ -1069,4 +923,8 @@ fn linked_task_events_refresh_detail_across_workspaces() {
     assert!(!refresh(event("task.deleted", "new", 1)));
     assert!(!refresh(event("task.updated", "new", 0)));
     assert!(!refresh(event("reply.received", "other", 1)));
+}
+
+async fn fetch_teams(api: Api) -> Result<Vec<r::Team>> {
+    Ok(r::get_teams().send(&api).await?.teams.unwrap_or_default())
 }

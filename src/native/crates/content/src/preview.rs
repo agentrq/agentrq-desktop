@@ -228,6 +228,21 @@ fn sparse_csv() {
     assert!(csv("").is_empty())
 }
 #[::core::prelude::v1::test]
+fn task_preview_keeps_the_source_marker_only_in_raw_text() {
+    let text = "- [x] Shift the north log to UTC";
+    let Preview::File {
+        rendered: Some(doc),
+        source,
+        ..
+    } = Preview::parse(FileKind::Markdown, text.as_bytes())
+    else {
+        panic!("expected a Markdown preview")
+    };
+    assert_eq!(doc.blocks[0].1.line.text, "☑ Shift the north log to UTC");
+    assert_eq!(source.blocks[0].1.line.text, text);
+}
+
+#[::core::prelude::v1::test]
 fn file_breaks_and_limit() {
     assert!(matches!(
         Preview::parse(FileKind::Text, &vec![0; LIMIT]),

@@ -7,7 +7,7 @@ use super::*;
 
 pub(crate) struct TitleEdit {
     pub(super) key: Key,
-    pub(super) field: Entity<ui::editor::Editor>,
+    pub(in crate::shell) field: Entity<ui::editor::Editor>,
 }
 
 pub(super) fn title_open(

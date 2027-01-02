@@ -144,6 +144,8 @@ record!(AdminMailings {
     test_address: String,
     recipients: i64,
     news_recipients: i64,
+    news_to_all: bool,
+    news_lacks: String,
     per_minute: i64,
     mailings: Vec<AdminMailing>,
 });

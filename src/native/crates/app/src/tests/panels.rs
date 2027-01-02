@@ -358,53 +358,192 @@ fn pages_start_at_one_height_below_the_title_bar(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn sidebar_arrow_is_level_with_the_back_arrow_of_a_task(cx: &mut TestAppContext) {
-    for path in [
-        ROUTE,
-        "/workspaces/w2/tasks/t2",
-        "/teams/sky/tasks/active/w3/t3",
+fn sidebar_arrow_is_level_with_page_titles(cx: &mut TestAppContext) {
+    let (events, _inbox) = system::channel();
+    cx.update(|cx| cx.set_global(events));
+    const WORKSPACE: &[&str] = &[
+        "workspace-name",
+        "page-dot",
+        "page-tabs",
+        "New task",
+        "Analytics",
+    ];
+    const LIST: &[&str] = &["page-heading", "task-tools", "New task"];
+    const TASK: &[&str] = &["task-title", "Back", "Change Task Status"];
+    const SECTION: &[&str] = &[
+        "page-heading",
+        "workspace-section",
+        "New task",
+        "Analytics",
+        "page-dot",
+        "Back to workspace",
+    ];
+    let mut failures = Vec::new();
+    for (path, parts) in [
+        ("/workspaces/w1", WORKSPACE),
+        (
+            "/workspaces/w2",
+            &[
+                "workspace-name",
+                "page-dot",
+                "page-tabs",
+                "Parent",
+                "New task",
+                "Analytics",
+            ],
+        ),
+        ("/workspaces/w0", WORKSPACE),
+        ("/workspaces/w1?filter=pending", WORKSPACE),
+        ("/workspaces/w1?filter=notstarted", WORKSPACE),
+        ("/workspaces/w1?filter=ongoing", WORKSPACE),
+        (
+            "/teams/sky/tasks/active?workspace=Observatory",
+            &["page-heading", "task-tools"],
+        ),
+        ("/workspaces/w1?filter=scheduled", WORKSPACE),
+        ("/workspaces/w1?filter=completed", WORKSPACE),
+        ("/tasks/active", LIST),
+        ("/tasks/ongoing", LIST),
+        ("/tasks/notstarted", LIST),
+        ("/tasks/blocked", LIST),
+        ("/tasks/pending", LIST),
+        ("/tasks/scheduled", LIST),
+        ("/tasks/completed", LIST),
+        ("/tasks/rejected", LIST),
+        ("/tasks/paused", &["page-heading"]),
+        ("/workspaces/w1/tasks/t1", TASK),
+        ("/tasks/active/w1/t1", TASK),
+        ("/workspaces/w2/tasks/t2", TASK),
+        (
+            "/workspaces/w1/tasks/t1/instances",
+            &["page-heading", "Back to tasks"],
+        ),
+        ("/kanban", &["page-heading", "page-tabs", "New task"]),
+        (
+            "/workspaces/w1/board",
+            &[
+                "page-heading",
+                "page-dot",
+                "page-tabs",
+                "New task",
+                "Analytics",
+            ],
+        ),
+        ("/pano", &["page-heading"]),
+        ("/pano/new", &["page-heading"]),
+        ("/pano/d0", &["page-heading", "Edit"]),
+        ("/pano/d0?edit=1", &["page-heading"]),
+        ("/analytics", &["page-heading"]),
+        ("/workspaces/w1/analytics", SECTION),
+        ("/events", &["page-heading", "ops-create"]),
+        (
+            "/events/e0",
+            &["page-heading", "ops-tabs", "edit-guidelines"],
+        ),
+        ("/events/hooks", &["page-heading", "ops-create"]),
+        ("/events/hooks/new", &["page-heading", "hook-back"]),
+        (
+            "/events/hooks/r0",
+            &["page-heading", "ops-tabs", "hook-back", "hook-switch"],
+        ),
+        ("/workflows", &["page-heading", "ops-create"]),
+        ("/workflows/wf1", &["page-heading", "ops-tabs"]),
+        ("/machines", &["page-heading", "ops-create"]),
+        ("/machines/m0", &["page-heading", "machine-back"]),
+        ("/sessions/s0", &["page-heading"]),
+        ("/teams/sky/projects", &["page-heading", "create-project"]),
+        (
+            "/teams/sky/projects/p0",
+            &["page-heading", "project-tabs", "projects-back"],
+        ),
+        ("/teams/sky/issues/i0", &["page-heading", "issue-back"]),
+        ("/teams/sky/settings", &["page-heading"]),
+        ("/teams/sky/team-workspaces/w1/settings", &["page-heading"]),
+        ("/teams/sky/pano", &["page-heading"]),
+        ("/teams/sky/pano/d0", &["page-heading"]),
+        ("/teams/sky/tasks/active", &["page-heading", "task-tools"]),
+        ("/teams/sky/tasks/active/w3/t3", TASK),
+        (
+            "/teams/sky/workspaces/w1",
+            &["workspace-name", "page-dot", "page-tabs", "Parent"],
+        ),
+        ("/teams/sky/kanban", &["page-heading", "page-tabs"]),
+        ("/teams/sky/skills", &["page-heading", "Analytics"]),
+        ("/teams/sky/analytics", &["page-heading", "Analytics"]),
+        ("/team/new", &["page-heading"]),
+        ("/invitations", &["page-heading"]),
+        ("/billing", &["page-heading"]),
+        ("/settings", &["page-heading"]),
+        ("/workspaces/w1/settings", SECTION),
+        ("/workspaces/new", &["page-heading", "form-close"]),
+        ("/workspaces/w1/tasks/new", &["page-heading", "form-close"]),
+        (
+            "/workspaces/w1/tasks/t1/edit",
+            &["page-heading", "form-close"],
+        ),
     ] {
-        for (width, collapsed, panel, scale) in [
-            (1280., false, false, 1.),
-            (1280., false, false, 2.),
-            (1280., true, false, 2.),
-            (1280., false, true, 2.),
-            (900., false, false, 2.),
+        for (mac, width, collapsed, panel, scale, zoom) in [
+            (true, 1280., false, false, 2., 0),
+            (false, 1280., false, false, 1., 0),
+            (true, 900., false, false, 2., 0),
+            (true, 1280., true, false, 2., 0),
+            (true, 1280., false, true, 2., 0),
+            (true, 1600., false, false, 2., 2),
         ] {
             let (_, view) = cx.add_window_view(|_, _| {
                 let mut d = Desktop::new(path.into(), true, false);
-                d.titlebar.mac = true;
+                d.titlebar.mac = mac;
                 d.panel = panel;
                 d.collapsed = collapsed;
                 d.sidebar_initialized = true;
+                for _ in 0..zoom {
+                    d.zoom.apply(system::ActionId::ZoomIn);
+                }
                 d
             });
             let window = view.update(|w, _| w.window_handle());
             view.simulate_window_scale_factor_change(window, scale);
-            view.simulate_resize(size(px(width), px(720.)));
+            view.simulate_resize(size(gpui::px(width), gpui::px(720.)));
             view.update(|w, cx| {
                 cx.set_reduce_motion(true);
                 w.draw(cx).clear(cx);
                 w.draw(cx).clear(cx);
             });
-            let mut centre = |name| f32::from(view.debug_bounds(name).expect(name).center().y);
-            let back = centre("Back");
-            assert!((back - 67.5).abs() <= 0.5, "{path}: {back}");
-            assert!((centre("task-title") - back).abs() <= 0.5);
+            if path == "/events/e0" && mac && width == 1280. && !panel && !collapsed {
+                click_task_button(view, "edit-guidelines");
+                assert!(view.debug_bounds("operation-modal").is_some());
+            }
+            let mut centre = |name| view.debug_bounds(name).map(|b| f32::from(b.center().y));
             let arrow = if collapsed {
                 "sidebar-brand"
             } else {
                 "collapse-sidebar"
             };
-            for name in ["sidebar-brand", arrow] {
-                let gap = (centre(name) - back).abs();
-                assert!(
-                    gap <= 0.5,
-                    "{name} is {gap} pt off at {path}, {width}×{scale}"
-                );
+            let reference = centre(arrow).unwrap();
+            if mac && zoom == 0 {
+                assert!((reference - 67.5).abs() <= 0.5);
+            }
+            for name in parts.iter().copied().chain(["sidebar-brand"]) {
+                let y = centre(name);
+                // At the compact breakpoints the filters and tabs have
+                // their own row below the title.
+                let stacked = (width == 900.
+                    && (matches!(name, "ops-tabs" | "hook-switch")
+                        || name == "task-tools" && path.starts_with("/teams/")))
+                    || name == "project-tabs" && (width == 900. || panel);
+                if y.is_none_or(|y| {
+                    if stacked {
+                        y <= reference
+                    } else {
+                        (y - reference).abs() > 0.5
+                    }
+                }) {
+                    failures.push(format!("{path} {name} {y:?} expected {reference} mac={mac} width={width} panel={panel} folded={collapsed} zoom={zoom}"));
+                }
             }
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[gpui::test]

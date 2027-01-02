@@ -101,6 +101,14 @@ pub fn host(window: &gpui::Window) -> Option<Retained<NSWindow>> {
     view.window()
 }
 
+/// GPUI places the three buttons in the same title bar coordinate space.
+/// AppKit chooses their width and spacing independently of content zoom.
+pub fn traffic_light_edge(window: &gpui::Window) -> Option<gpui::Pixels> {
+    let zoom = host(window)?.standardWindowButton(objc2_app_kit::NSWindowButton::ZoomButton)?;
+    let frame = zoom.frame();
+    Some(gpui::px((frame.origin.x + frame.size.width) as f32))
+}
+
 /// What prints one picture, fitted to the paper the person picks.
 fn print_job(main: MainThreadMarker, png: &[u8], wide: bool) -> Option<Retained<NSPrintOperation>> {
     let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))?;

@@ -101,8 +101,7 @@ jobs:
             echo "Created draft release $TAG"
           fi
 
-  # The release's assets are named AgentRQ-Tauri-*, which the installer's
-  # asset selection and the updater feed both require.
+  # Upload both the public installers and the exact signed names used by 1.2.0.
   build:
     name: Build native ${{ matrix.platform }}-${{ matrix.arch }}
     needs: versions
@@ -140,7 +139,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev xwayland
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev xwayland squashfs-tools
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -224,9 +223,17 @@ jobs:
       - name: Check the updater feed for this leg
         shell: bash
         run: |
+          version=$(node -p "require('./src/native/package.json').version")
+          base="src/native/target/packages/AgentRQ-$version-${{ matrix.arch }}"
+          update="src/native/target/packages/AgentRQ-Tauri-$version-${{ matrix.arch }}"
+          case "${{ matrix.platform }}" in
+            macos) test -s "$base.dmg"; test -s "$update.app.tar.gz" ;;
+            linux) test -s "$base.deb"; cmp "$base.AppImage" "$update.AppImage" ;;
+            windows) cmp "$base.exe" "$update.exe" ;;
+          esac
           mkdir -p "$RUNNER_TEMP/feed"
           cp src/native/target/packages/*.sig "$RUNNER_TEMP/feed/"
-          node src/native/scripts/collect-artifacts.mjs --manifest --dir "$RUNNER_TEMP/feed" --tag "v$(node -p "require('./src/native/package.json').version")"
+          node src/native/scripts/collect-artifacts.mjs --manifest --dir "$RUNNER_TEMP/feed" --tag "v$version"
           cat "$RUNNER_TEMP/feed/latest-tauri.json"
 
       - name: Upload artifacts
@@ -271,6 +278,9 @@ jobs:
           merge-multiple: true
           path: packages
 
+      - name: Combine the five verified notice files
+        run: node src/native/scripts/package-notices.mjs packages
+
       # `versions` created the draft before the builds started.
       - name: Upload the packages to the release
         env:
@@ -286,6 +296,11 @@ jobs:
           node src/native/scripts/collect-artifacts.mjs --manifest --dir sigs --tag "$TAG" --repo "$GITHUB_REPOSITORY"
           jq -e '(.platforms | length) == 5 and all(.platforms[]; .signature | length > 0)' sigs/latest-tauri.json
           gh release upload "$TAG" sigs/latest-tauri.json --clobber --repo "$GITHUB_REPOSITORY"
+          # Compare the draft to the collected files before allowing publication.
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > assets.txt
+          for file in packages/* sigs/latest-tauri.json; do
+            grep -Fxq "${file##*/}" assets.txt || { echo "::error::Missing $file"; exit 1; }
+          done
 
   # Published only once every platform and the feed are in, so nobody sees a
   # release missing their installer, and the updater never reads a partial feed.

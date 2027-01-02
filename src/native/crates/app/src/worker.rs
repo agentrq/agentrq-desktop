@@ -24,10 +24,13 @@ use crate::shell::workspace_menu::{Reply as WorkspaceReply, Request as Workspace
 mod responses;
 pub use responses::preview;
 use responses::terminal_for;
-pub(crate) use responses::{encode_files, launchable, machine, post, start_agent};
+pub(crate) use responses::{encode_files, launchable, post, start_agent};
 mod profile_reads;
 use profile_reads::ProfileReads;
+mod dispatch;
+mod files;
 mod online;
+pub(crate) mod titles;
 use online::online;
 #[cfg(test)]
 #[path = "worker/tests.rs"]
@@ -86,25 +89,6 @@ pub enum Command {
     Terminal(Key, String, u64),
 }
 impl Command {
-    /// Whether this must not overtake a message still on its way.
-    fn follows_messages(&self) -> bool {
-        matches!(
-            self,
-            Self::Change(..)
-                | Self::Workspace(..)
-                | Self::Status(..)
-                | Self::Yolo(..)
-                | Self::Configure(..)
-                | Self::Handoff(..)
-                | Self::AlwaysAllow(..)
-                | Self::Permission(..)
-                | Self::Card(..)
-                | Self::Activate(..)
-                | Self::Add
-                | Self::Logout
-                | Self::AccountGone
-        )
-    }
     /// Whether this means the same whoever is signed in. Anything else is
     /// about the account it was asked in, and must not reach another.
     pub(crate) fn names_no_account(&self) -> bool {
@@ -123,6 +107,7 @@ impl Command {
 }
 /// UI events for the active profile. The sign-in handoff contains private data.
 pub enum Update {
+    TitleInbox(titles::Inbox),
     /// Whether the chat shows tool calls on this device.
     ShowTools(bool),
     RetryProbe,
@@ -195,7 +180,11 @@ pub enum Update {
     Terminal(u64, String),
     AnswerRefused(Key, String, String),
     Failed(Option<Key>, String),
-    Preview(Key, u64, crate::attachment::Display),
+    Preview(
+        Key,
+        u64,
+        std::result::Result<crate::attachment::Display, &'static str>,
+    ),
     Notice(String),
     /// What became of a change its screen waits for.
     Answered(Key, crate::shell::actions::Change, Result<()>),

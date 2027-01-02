@@ -1,0 +1,28 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+[package]
+name = "title"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel = "2.5.0"
+dirs = "7.0.0"
+regex = "1.13.2"
+reqwest = { version = "0.13.6", features = ["blocking"] }
+sha2 = "0.11.3"
+tempfile = "3.27.0"
+tokenizers = { version = "1.0.1", default-features = false, features = ["bpe", "convert", "regex"] }
+
+# API 21 keeps the default CPU session. From API 22 ort sets an automatic
+# device policy, which requires providers missing in the Intel Mac runtime.
+[target.'cfg(not(all(target_os = "macos", target_arch = "x86_64")))'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-21"] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "x86_64"))'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-21"] }
+ort-sys = { version = "=2.0.0-rc.15", default-features = false, features = ["disable-linking"] }

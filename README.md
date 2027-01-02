@@ -7,12 +7,16 @@ previews and the side panel browser use embedded web content.
 ## Install
 
 Builds are on the [releases](https://github.com/agentrq/agentrq-desktop/releases)
-page, named `AgentRQ-Tauri-<version>-<arch>.<ext>`. The install scripts
-below pick the right one, check it against the SHA-256 GitHub records for it,
-and install it. The historical file names keep existing installers and updates working.
+page. Choose `AgentRQ-<version>-<arch>.<ext>` for your computer. Versions
+through 1.2.0 use older filenames. New releases still
+include files under those names for automatic updates. The scripts below
+select the installer and verify its SHA-256 against GitHub's record.
 The AppImage, macOS and Windows packages check for signed updates at launch
 and every 15 minutes. Choose Install to download and apply one. For Debian
 packages, install the newer .deb with your package manager.
+
+Choose **Help → Open source licences** to open `THIRD-PARTY-LICENSES.txt`, also available on the release page.
+The system libraries in the Linux AppImage have their own licences, listed with their versions and source links in that file.
 
 Every script takes `--version <tag>` (`-Version` on Windows, or
 `AGENTRQ_VERSION` anywhere) to install a given release, and `--help`.
@@ -27,7 +31,7 @@ curl -fsSL https://agentrq.com/install.sh | sh          # macOS, Linux
 irm https://agentrq.com/install.ps1 | iex               # Windows
 ```
 
-### macOS (Apple silicon and Intel)
+### macOS (Apple Silicon and Intel)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/agentrq/agentrq-desktop/main/install.sh | sh
@@ -35,7 +39,8 @@ curl -fsSL https://raw.githubusercontent.com/agentrq/agentrq-desktop/main/instal
 
 The script installs `AgentRQ.app` in `/Applications` or `~/Applications`.
 Quit AgentRQ first or pass `-s -- --quit`. For a manual install, open the
-matching disk image and drag AgentRQ into Applications.
+matching disk image (`arm64.dmg` for Apple Silicon or `x64.dmg` for Intel)
+and drag AgentRQ into Applications.
 
 The Mac build is not notarized by Apple. If macOS blocks the copy you
 downloaded in a browser, check that it came from the official release,
@@ -61,7 +66,7 @@ Or, on Debian and Ubuntu, install the `.deb`, which also pulls in its
 dependencies:
 
 ```sh
-sudo apt install ./AgentRQ-Tauri-<version>-x64.deb
+sudo apt install ./AgentRQ-<version>-x64.deb
 ```
 
 On v0.38.0, the Debian package can offer an AppImage update that it cannot
@@ -84,10 +89,26 @@ irm https://raw.githubusercontent.com/agentrq/agentrq-desktop/main/install.ps1 |
 Run the same command again to update. If the app is running, set
 `$env:AGENTRQ_QUIT = '1'` first to have the script close it.
 
-Or download `AgentRQ-Tauri-<version>-x64.exe` and run it. Either way it
+Or download `AgentRQ-<version>-x64.exe` and run it. Either way it
 installs for the current user only, so it needs no administrator rights, and
 adds a Start menu entry. If SmartScreen warns about an unrecognised app, choose **More info** →
 **Run anyway**. Uninstall it from **Settings → Apps**.
+
+## Open a task from a link
+
+Use `agentrq://workspaces/<workspaceId>/tasks/<taskId>` to open a task
+or `agentrq://events` to open Events. Saved `agentrq-tauri://` links still
+work. After updating an AppImage, launch it once to refresh its handlers.
+If a discontinued Electron installation opens instead, select the native
+app as the default for `agentrq` or remove the old copy.
+
+Removing the Windows or Debian package or trashing the Mac app removes
+its handlers. AppImages have no uninstaller. Quit the app, delete the
+AppImage and remove its entries from the applications directory
+(`~/.local/share/applications` by default). Remove `agentrq-tauri.desktop`
+if installed by the script and `agentrq-tauri-handler.desktop` if it points
+to that image. Run `update-desktop-database ~/.local/share/applications`
+to refresh the cache.
 
 ## Printing
 
@@ -115,7 +136,7 @@ To go back, quit AgentRQ and install the last known good version from
 version option above. If the installer refuses a downgrade, remove the
 application first and retain its data. The previous version reads its own
 profiles and sessions. Expired sessions require sign-in. New local changes
-do not sync back. The previous Tauri app downloads the newer release by itself
+do not sync back. The previous app downloads the newer release by itself
 and installs it when you quit, so going back to it lasts only until then.
 
 ## Build from source

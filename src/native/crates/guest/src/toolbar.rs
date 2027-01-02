@@ -75,55 +75,7 @@ pub fn resize_grip(p: Palette, dragging: bool) -> Div {
         })
 }
 
-fn button(
-    label: &'static str,
-    svg: &'static str,
-    enabled: bool,
-    p: Palette,
-    cx: &mut Context<Panel>,
-    action: impl Fn(&mut Panel, &mut Window, &mut Context<Panel>) + 'static,
-) -> Stateful<Div> {
-    row()
-        .id(label)
-        .role(Role::Button)
-        .aria_label(label)
-        .tooltip(ui::tooltip::title(if label == "Close" {
-            "Close (Esc)"
-        } else {
-            label
-        }))
-        .flex_shrink_0()
-        .size(px(28.))
-        .justify_center()
-        .rounded(px(6.))
-        .group("panel-icon")
-        .when(!enabled, |el| {
-            el.opacity(0.4)
-                .aria_description("Disabled")
-                .a11y_synthetic_children(ui::rows::disabled)
-        })
-        .when(enabled, |el| {
-            el.focusable()
-                .tab_stop(true)
-                .focus_visible(move |s| s.bg(rgb(p.line)).border_2().border_color(rgb(p.ink)))
-                .cursor_pointer()
-                .hover(|el| el)
-                .child(ui::motion::control(p.on(ui::theme::Interaction::Menu), 6.))
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    action(this, w, cx);
-                    cx.notify()
-                }))
-        })
-        .child(icon(svg, 16., p.quiet).when(enabled, |i| {
-            i.group_hover("panel-icon", move |s| {
-                s.text_color(rgb(if p.stage == ui::theme::DARK.stage {
-                    0xffffff
-                } else {
-                    p.ink
-                }))
-            })
-        }))
-}
+use ui::find::{CLOSE, FIND_NEXT, FIND_PREVIOUS, button};
 fn text_action(label: &'static str, p: Palette) -> Stateful<Div> {
     row()
         .id(label)
@@ -636,6 +588,7 @@ impl Render for Panel {
                 name: &file.name,
                 mime: &file.display_type,
                 link: file.public_link.as_deref(),
+                available: true,
                 downloading: self.downloading,
             };
             panel = panel.child(bar.render(
@@ -780,9 +733,6 @@ const PERMISSIONS_TOGGLE: &str =
 const EXTERNAL: &str = r#"<path stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>"#;
 const FULL: &str = r#"<path stroke-width="2" d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/>"#;
 const COLLAPSE: &str = r#"<path stroke-width="2" d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5"/>"#;
-const CLOSE: &str = r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#;
-const FIND_NEXT: &str = r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#;
-const FIND_PREVIOUS: &str = r#"<path stroke-width="2" d="M5 15l7-7 7 7"/>"#;
 
 #[cfg(test)]
 mod browser_tests {

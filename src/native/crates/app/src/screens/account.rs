@@ -887,8 +887,7 @@ impl Page {
                 if self.data["public"] != true {
                     return None;
                 }
-                let d = self.desktop.upgrade()?;
-                Api::new(&d.read(cx).invitation_server(cx)).ok()
+                Api::new(&self.invitation_server(cx)?).ok()
             })
         else {
             self.error = "Sign in again to continue.".into();
@@ -1258,7 +1257,7 @@ impl Page {
         )
     }
     pub fn page_title(&self, title: &str) -> Div {
-        ui::typography::page_title(title.to_owned(), self.small, false, self.p)
+        ui::typography::page_title(title.to_owned(), self.small, false, self.p).line_height(px(32.))
     }
     pub fn with_header(&self, header: Div, body: Div) -> Div {
         let inset = if self.compact { 24. } else { 16. };
@@ -1284,7 +1283,7 @@ impl Page {
                         } else {
                             0.
                         }))
-                    .pt(px(inset))
+                    .pt(crate::screens::page_top(32.))
                     .pb(px(80.))
                     .child(header.flex_shrink_0().mb(px(32.)))
                     .child(body.flex_shrink_0()),
@@ -1345,6 +1344,9 @@ impl Page {
                 .desktop
                 .update(cx, |d, _| d.dispatch(crate::worker::Command::Device(prefs)));
         }
+    }
+    pub(super) fn invitation_server(&self, cx: &Ctx<Self>) -> Option<String> {
+        Some(self.desktop.upgrade()?.read(cx).invitation_server(cx))
     }
     pub(super) fn invitation_login(&self, token: &str, cx: &mut Context<Self>) {
         let _ = self

@@ -130,6 +130,11 @@ fn standard_bindings(items: &[menu::MenuItem]) -> Vec<KeyBinding> {
                 .map(|key| KeyBinding::new(key, Command::Standard(*role), Some(MENU_ONLY)))
                 .into_iter()
                 .collect(),
+            menu::MenuItem::Action(a) if a.id == ActionId::FindInTask => vec![KeyBinding::new(
+                "cmd-f",
+                Command::Action(a.id),
+                Some(MENU_ONLY),
+            )],
             menu::MenuItem::Submenu(m) => standard_bindings(&m.items),
             _ => Vec::new(),
         })
@@ -187,6 +192,71 @@ fn application_menu_uses_the_installed_product_for_every_role() {
             if *role == wanted && label == &format!("{verb} {name}")))
         );
     }
+}
+
+// Tauri installs resources beside the Windows executable, in the app's
+// Resources directory on macOS, and under usr/lib in both Linux layouts.
+// Resolve from the running binary so an AppImage opens its own inventory.
+fn licence_path(exe: &std::path::Path, platform: Platform) -> Option<std::path::PathBuf> {
+    let bin = exe.parent()?;
+    let dir = match platform {
+        Platform::Windows => bin.to_owned(),
+        Platform::MacOs => bin.parent()?.join("Resources"),
+        Platform::Linux => bin.parent()?.join("lib").join(super::PRODUCT),
+    };
+    Some(dir.join("THIRD-PARTY-LICENSES.txt"))
+}
+
+pub(super) fn open_licences(w: &mut gpui::Window, cx: &mut App) {
+    if let Some(file) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| licence_path(&exe, options(false).platform))
+        .filter(|file| file.is_file())
+    {
+        cx.open_with_system(&file);
+    } else {
+        drop(w.prompt(
+            gpui::PromptLevel::Warning,
+            "Open source licences",
+            Some("This installation is missing THIRD-PARTY-LICENSES.txt."),
+            &["OK"],
+            cx,
+        ));
+    }
+}
+
+#[test]
+fn licences_follow_the_installed_executable() {
+    use std::path::Path;
+    for (platform, exe, dir) in [
+        (
+            Platform::Windows,
+            "Program Files/App/app.exe",
+            "Program Files/App",
+        ),
+        (
+            Platform::MacOs,
+            "App.app/Contents/MacOS/app",
+            "App.app/Contents/Resources",
+        ),
+        (Platform::Linux, "/usr/bin/app", "/usr/lib"),
+        (
+            Platform::Linux,
+            "/tmp/mount/usr/bin/app",
+            "/tmp/mount/usr/lib",
+        ),
+    ] {
+        let mut expected = Path::new(dir).to_owned();
+        if platform == Platform::Linux {
+            expected.push(super::PRODUCT);
+        }
+        expected.push("THIRD-PARTY-LICENSES.txt");
+        assert_eq!(licence_path(Path::new(exe), platform), Some(expected));
+    }
+    assert!(commands(false, false).contains(&(
+        "Help  ·  Open source licences".into(),
+        Command::Action(ActionId::OpenLicences),
+    )));
 }
 
 /// Register application shortcuts and initial menus before the first event.
@@ -275,6 +345,7 @@ pub fn commands(updates: bool, signed: bool) -> Vec<(String, Command)> {
 pub(crate) fn edit(command: Command) -> Option<&'static str> {
     use Command::*;
     match command {
+        Action(ActionId::FindInTask) => Some("f"),
         Standard(Role::Copy) => Some("c"),
         Standard(Role::Cut) => Some("x"),
         Standard(Role::Paste) => Some("v"),

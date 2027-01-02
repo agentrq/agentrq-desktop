@@ -1097,7 +1097,7 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     let shell = column()
         .size_full()
         .px(px(if small { 24. } else { 16. }))
-        .pt(px(if small { 24. } else { 16. }))
+        .pt(crate::screens::page_top(32.))
         .pr(px(if small { 24. } else { 16. }))
         .child(header);
     let requested = if waiting_for_dates(&selected, t.work.get("From"), t.work.get("To")) {
@@ -1243,7 +1243,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         p,
         small,
         cx,
-        heading("Analytics", small, p).mb(px(32.)),
+        heading("Analytics", small, p)
+            .line_height(px(32.))
+            .mb(px(32.)),
         true,
         false,
         account,

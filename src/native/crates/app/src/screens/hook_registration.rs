@@ -180,9 +180,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         });
     let heading = col()
         .flex_1()
-        .child(o.breadcrumb(cx))
+        .min_w_0()
         .child(
             line()
+                .child(o.breadcrumb(cx))
                 .child(hooks::tile(
                     module.unwrap_or(&Value::Null),
                     s(&reg["hookName"]),
@@ -191,6 +192,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 ))
                 .child(
                     text(name(&reg), if o.narrow { 18. } else { 24. }, 30., p.button)
+                        .debug_selector(|| "page-heading".into())
                         .font_weight(FontWeight::BLACK)
                         .truncate(),
                 ),
@@ -200,13 +202,12 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         .tabs(&["Configure", "Runs"], cx)
         .debug_selector(|| "hook-tabs".to_owned());
     let toolbar = line()
-        .items_start()
+        .when(!o.narrow, |d| d.h(px(32.)))
         .gap(px(16.))
         .when(o.narrow, |row| row.justify_between())
         .child(tabs)
         .child(
             line()
-                .pt(px(4.))
                 .gap_0()
                 .child(
                     o.action("toggle", "", cx, move |o, cx| {

@@ -109,15 +109,18 @@ fn select(feed: &Value, current: &Version, os: &str, arch: &str) -> Result<Optio
         _ => return Err("Unsupported architecture".into()),
     };
     let record = &feed["platforms"][format!("{platform}-{arch}")];
-    let url = format!(
-        "https://github.com/agentrq/agentrq-desktop/releases/download/v{version}/AgentRQ-Tauri-{version}-{cpu}.{suffix}"
-    );
-    if text(&record["url"])? != url {
+    let url = text(&record["url"])?;
+    let release =
+        format!("https://github.com/agentrq/agentrq-desktop/releases/download/v{version}");
+    let file = format!("{version}-{cpu}.{suffix}");
+    if url != format!("{release}/AgentRQ-{file}")
+        && url != format!("{release}/AgentRQ-Tauri-{file}")
+    {
         return Err("Unexpected release asset".into());
     }
     Ok(Some(Available {
         version,
-        url,
+        url: url.to_owned(),
         signature: text(&record["signature"])?.to_owned(),
     }))
 }
@@ -532,10 +535,34 @@ fn disabled_and_targets() {
     );
     for (os, key, arch, asset) in [
         ("linux", "linux", "aarch64", "arm64.AppImage"),
+        ("linux", "linux", "x86_64", "x64.AppImage"),
+        ("macos", "darwin", "aarch64", "arm64.app.tar.gz"),
         ("windows", "windows", "x86_64", "x64.exe"),
         ("macos", "darwin", "x86_64", "x64.app.tar.gz"),
     ] {
-        let mut feed = serde_json::json!({"version":"1.0.1","platforms":{format!("{key}-{arch}"):{"signature":"invalid","url":format!("https://github.com/agentrq/agentrq-desktop/releases/download/v1.0.1/AgentRQ-Tauri-1.0.1-{asset}")}}});
+        let record = format!("{key}-{arch}");
+        let release = "https://github.com/agentrq/agentrq-desktop/releases/download/v1.0.1";
+        let mut feed =
+            serde_json::json!({"version":"1.0.1","platforms":{&record:{"signature":"invalid"}}});
+        for prefix in ["AgentRQ", "AgentRQ-Tauri"] {
+            let url = format!("{release}/{prefix}-1.0.1-{asset}");
+            feed["platforms"][&record]["url"] = url.clone().into();
+            assert_eq!(select(&feed, &v, os, arch).unwrap().unwrap().url, url);
+            for bad in [
+                url.replace("github.com", "github.com.example.org"),
+                url.replace("agentrq-desktop", "another"),
+                url.replace("v1.0.1", "v1.0.2"),
+                url.replace("-1.0.1-", "-1.0.2-"),
+                url.replace(asset, &asset.replace("64", "32")),
+                url.replace("AgentRQ-", "AgentRQ-Preview-"),
+                format!("{url}.sig"),
+                format!("{url}?redirect"),
+            ] {
+                feed["platforms"][&record]["url"] = bad.into();
+                assert!(select(&feed, &v, os, arch).is_err());
+            }
+            feed["platforms"][&record]["url"] = url.into();
+        }
         assert!(
             select(&feed, &v, os, arch)
                 .unwrap()

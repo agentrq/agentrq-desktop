@@ -7,17 +7,38 @@ use super::*;
 
 use crate::agent_picker::{self, Commit, Pending, Picker, Purpose};
 impl Desktop {
+    pub(super) fn picker_agent<'a>(
+        &'a self,
+        id: &str,
+        chosen: &str,
+        purpose: Purpose,
+    ) -> Option<&'a Agent> {
+        let space = self.board.space(id)?;
+        let live = if purpose == Purpose::Reply && chosen.is_empty() {
+            space
+                .current(&space.agent_client)
+                .or_else(|| space.current(""))
+        } else {
+            space.current(chosen)
+        };
+        if purpose == Purpose::Task && chosen.is_empty() && live.is_none() {
+            return None;
+        }
+        let terminal = self.work.terminal_agent(id, purpose);
+        agent_picker::resolve(live, chosen, terminal)
+    }
+
     pub(super) fn pick_agent(&mut self, p: Palette, cx: &mut Context<Self>) {
         let Some(key) = Key::from_path(&self.path) else {
             return;
         };
-        let Some(space) = self.board.space(&key.space) else {
+        if self.board.space(&key.space).is_none() {
             return;
         };
         let current = self.board.task(&key).map_or("", |t| &t.chosen);
         let thread = self.threads.get(&key);
-        let live = space
-            .current(current)
+        let live = self
+            .picker_agent(&key.space, current, Purpose::Reply)
             .map(|a| {
                 thread
                     .and_then(|t| t.pending_pick.as_ref())
@@ -47,8 +68,9 @@ impl Desktop {
             .space(&space)
             .map(|s| s.agents.clone())
             .unwrap_or_default();
+        let terminal = self.work.terminal_agent(&space, purpose).cloned();
         let picker = cx.new(|cx| {
-            Picker::new(
+            let mut picker = Picker::new(
                 space,
                 String::new(),
                 purpose,
@@ -58,7 +80,9 @@ impl Desktop {
                 live,
                 p,
                 cx,
-            )
+            );
+            picker.set_terminal(terminal);
+            picker
         });
         cx.subscribe(&picker, |t, source, ev, cx| {
             if t.agent_panel.as_ref() != Some(&source) {
@@ -85,6 +109,7 @@ impl Desktop {
         let result =
             agent_picker::commit(picker.purpose, &picker.opened, &picker.draft, &picker.live);
         let workspace = picker.workspace.clone();
+        let via_terminal = picker.via_terminal();
         if let Commit::Form(pick) = result {
             self.work.set_task_pick(pick, cx);
             return;
@@ -112,6 +137,10 @@ impl Desktop {
             })
         }
         if let Commit::Configure(pick) = result {
+            if via_terminal {
+                self.change_terminal(key, pick, cx);
+                return;
+            }
             let pending = Pending::new(pick.clone());
             let started = pending.started;
             thread.pending_pick = Some(pending);

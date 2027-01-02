@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 use super::*;
+use crate::agent_picker::{self, Purpose};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -20,9 +21,12 @@ pub(in crate::shell) struct TerminalText {
 pub(in crate::shell) struct OfferedTerminal {
     /// The workspace asked about, and whether its agent was connected then.
     asked: Option<(String, bool)>,
-    request: Option<gpui::Task<()>>,
     session: Option<String>,
     starting: bool,
+    agent: Option<Agent>,
+    models_for: Option<String>,
+    generation: Rc<()>,
+    sending: usize,
 }
 
 impl OfferedTerminal {
@@ -36,15 +40,34 @@ impl OfferedTerminal {
         if self.asked.as_ref().is_none_or(|(old, _)| old != space) {
             self.session = None;
         }
+        self.agent = None;
+        self.models_for = None;
+        self.sending = 0;
+        self.generation = Rc::default();
         self.asked = Some(key);
-        self.request = None;
         true
     }
     fn answer(&mut self, session: Option<r::SessionView>) {
+        self.agent = session
+            .as_ref()
+            .filter(|_| self.asked.as_ref().is_some_and(|(_, connected)| *connected))
+            .and_then(agent_picker::terminal_agent);
+        self.models_for = self.agent.as_ref().map(|_| {
+            session
+                .as_ref()
+                .and_then(|s| s.machine_id.clone())
+                .unwrap_or_default()
+        });
         self.starting = session
             .as_ref()
             .is_some_and(|s| s.status.as_deref() == Some("starting"));
         self.session = session.and_then(|s| s.id).filter(|id| !id.is_empty());
+    }
+    fn agent(&self, id: &str) -> Option<&Agent> {
+        self.asked
+            .as_ref()
+            .filter(|(space, connected)| space == id && *connected)?;
+        self.agent.as_ref()
     }
     /// Where the button goes, and what it says when nothing is waiting.
     pub(super) fn offer(&self) -> Option<(String, &'static str)> {
@@ -54,6 +77,26 @@ impl OfferedTerminal {
             "Agent terminal"
         };
         self.session.clone().map(|id| (id, label))
+    }
+}
+
+impl Pages {
+    fn offer(&mut self, purpose: Purpose) -> &mut OfferedTerminal {
+        if purpose == Purpose::Task {
+            &mut self.form_terminal
+        } else {
+            &mut self.offered
+        }
+    }
+    pub(in crate::shell) fn terminal_agent(&self, id: &str, purpose: Purpose) -> Option<&Agent> {
+        if purpose == Purpose::Task {
+            self.form_terminal.agent(id)
+        } else {
+            self.offered.agent(id)
+        }
+    }
+    pub(in crate::shell) fn terminal_sending(&self) -> bool {
+        self.offered.sending != 0
     }
 }
 
@@ -78,6 +121,37 @@ fn the_header_offers_the_session_of_the_workspace_being_read() {
     assert_eq!(offered.offer(), None);
     offered.answer(session("", "running"));
     assert_eq!(offered.offer(), None);
+}
+
+#[test]
+fn terminal_options_are_local_to_one_connection_and_fork() {
+    let mut offered = OfferedTerminal::default();
+    let session = |kind: &str, status: &str| {
+        serde_json::from_value(json!({"id":"s","kind":kind,"status":status,"model":"opus"})).ok()
+    };
+    assert!(offered.ask("parent", true));
+    offered.answer(session("claude-code", "starting"));
+    assert!(offered.agent("parent").is_none());
+    assert!(!offered.ask("parent", true));
+    offered.answer(session("acp-gateway", "running"));
+    assert!(offered.agent("parent").is_none());
+    offered.answer(session("claude-code", "running"));
+    assert_eq!(offered.agent("parent").unwrap().model, "opus");
+    assert!(offered.models_for.is_some());
+    assert!(offered.agent("fork").is_none());
+    let token = offered.generation.clone();
+    offered.sending = 1;
+    assert!(offered.ask("parent", false));
+    offered.answer(session("claude-code", "running"));
+    assert!(offered.agent("parent").is_none());
+    assert!(offered.models_for.is_none());
+    assert_eq!(offered.sending, 0);
+    assert!(!Rc::ptr_eq(&token, &offered.generation));
+    assert!(offered.ask("parent", true));
+    assert!(offered.ask("fork", true));
+    offered.answer(None);
+    assert!(!offered.ask("fork", true));
+    assert!(offered.agent("fork").is_none());
 }
 
 fn destination(text: &r::TerminalText, fallback: Option<String>) -> Option<String> {
@@ -213,36 +287,123 @@ impl Desktop {
         }));
     }
 
-    /// Asks which session runs in the workspace, again when its agent comes or
-    /// goes. A session still starting has no agent yet, and is offered too.
-    pub(in crate::shell) fn offer_terminal(&mut self, id: &str, connected: bool, cx: &mut Cx) {
-        if !self.work.offered.ask(id, connected) || self.demo {
-            return;
+    /// Share the task header's session read with the reply picker. A form
+    /// (including Pano) may target another workspace. Each connection owns
+    /// its reads and writes, so a late answer cannot cross forks or reconnects.
+    pub(in crate::shell) fn offer_terminal(
+        &mut self,
+        id: &str,
+        purpose: Purpose,
+        visible: bool,
+        cx: &mut Cx,
+    ) {
+        let connected = self.board.space(id).is_some_and(|s| s.connected);
+        let state = self.work.offer(purpose);
+        if state.ask(id, connected) {
+            if let Some(panel) = &self.agent_panel
+                && panel.read(cx).purpose == purpose
+                && panel.read(cx).via_terminal()
+            {
+                self.dismiss();
+            }
+            if self.demo || (!connected && purpose == Purpose::Task) {
+                return;
+            }
+            let generation = self.work.offer(purpose).generation.clone();
+            let space = id.to_owned();
+            let request = r::get_workspaces_id_session(id);
+            boards::run(
+                self.profile.clone(),
+                cx,
+                move |api| async move { request.send(&api).await },
+                move |t, result, cx| {
+                    let state = t.work.offer(purpose);
+                    if Rc::ptr_eq(&generation, &state.generation) {
+                        state.answer(result.ok().and_then(|r| r.session));
+                        t.sync_picker(&space, purpose, cx);
+                    }
+                },
+            );
+        } else if visible && let Some(machine) = state.models_for.take() {
+            // Only a mounted chip needs the machine's aliases. Until this
+            // returns (or on failure), the built-in family names are usable.
+            let generation = state.generation.clone();
+            let space = id.to_owned();
+            let request = agent_picker::terminal_request(id, machine);
+            boards::run(
+                self.profile.clone(),
+                cx,
+                move |api| async move { request.send(&api).await },
+                move |t, result, cx| {
+                    let state = t.work.offer(purpose);
+                    if Rc::ptr_eq(&generation, &state.generation)
+                        && let Some(agent) = &mut state.agent
+                        && let Ok(list) = result
+                    {
+                        agent.models = agent_picker::terminal_models(&json!(list.models), false);
+                        t.sync_picker(&space, purpose, cx);
+                    }
+                },
+            );
         }
-        let Some(api) = cx
-            .try_global::<terminal::SessionClient>()
-            .map(|a| a.0.clone())
-        else {
-            return;
-        };
-        let id = id.to_owned();
-        self.work.offered.request = Some(cx.spawn(async move |this, cx| {
-            let session = cx
-                .background_executor()
-                .spawn(async move {
-                    let rt = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .ok()?;
-                    let request = r::get_workspaces_id_session(&id);
-                    rt.block_on(request.send(&api)).ok()?.session
-                })
-                .await;
-            let _ = this.update(cx, |t, cx| {
-                t.work.offered.answer(session);
+    }
+
+    fn sync_picker(&self, space: &str, purpose: Purpose, cx: &mut Cx) {
+        if let Some(panel) = &self.agent_panel
+            && panel.read(cx).workspace == space
+            && panel.read(cx).purpose == purpose
+        {
+            panel.update(cx, |picker, cx| {
+                picker.set_terminal(self.work.terminal_agent(space, purpose).cloned());
                 cx.notify();
             });
-        }));
+        }
+    }
+
+    /// A successful write means /model or /effort was typed. Neither field
+    /// will be confirmed by a later agent report. Keep each result independent.
+    pub(in crate::shell) fn change_terminal(&mut self, key: Key, pick: Pick, cx: &mut Cx) {
+        for (model, value) in [(true, pick.model), (false, pick.effort)] {
+            if value.is_empty() {
+                continue;
+            }
+            let state = &mut self.work.offered;
+            let generation = state.generation.clone();
+            state.sending += 1;
+            let change = if model {
+                Pick {
+                    model: value.clone(),
+                    ..Default::default()
+                }
+            } else {
+                Pick {
+                    effort: value.clone(),
+                    ..Default::default()
+                }
+            };
+            let cmd = Command::Configure(key.clone(), change);
+            boards::run(
+                self.profile.clone(),
+                cx,
+                move |api| async move { crate::worker::post(&api, cmd).await },
+                move |t, result, _| {
+                    let state = &mut t.work.offered;
+                    if !Rc::ptr_eq(&state.generation, &generation) {
+                        return;
+                    }
+                    state.sending -= 1;
+                    if let Err(error) = result {
+                        t.toast = Some(screens::account::explain(error));
+                    } else if let Some(agent) = &mut state.agent {
+                        if model {
+                            agent.model = value;
+                        } else {
+                            agent.effort = value;
+                        }
+                    }
+                },
+            );
+        }
     }
 
     pub(in crate::shell) fn question_row(

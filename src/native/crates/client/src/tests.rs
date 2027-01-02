@@ -32,6 +32,31 @@ fn wire_records_preserve_omissions_explicit_values_and_extra_keys() {
     );
 }
 
+#[test]
+fn news_policy_is_optional_on_settings_and_mailing_replies() {
+    for policy in [None, Some(false), Some(true)] {
+        let mut raw = json!({"settings":{"email":{"news":"off"}}});
+        if let Some(to_all) = policy {
+            raw["newsToAll"] = json!(to_all);
+        }
+        let read: GetAccountSettingsReply = serde_json::from_value(raw.clone()).unwrap();
+        let saved: PutAccountSettingsReply = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(read.news_to_all, policy);
+        assert_eq!(saved.news_to_all, policy);
+        assert_eq!(serde_json::to_value(saved).unwrap(), raw);
+    }
+
+    let old: AdminMailings = serde_json::from_value(json!({"newsRecipients":1})).unwrap();
+    assert_eq!(old.news_to_all, None);
+    assert_eq!(old.news_lacks, None);
+    let new: AdminMailings = serde_json::from_value(json!({
+        "newsToAll":true, "newsLacks":"Missing sender"
+    }))
+    .unwrap();
+    assert_eq!(new.news_to_all, Some(true));
+    assert_eq!(new.news_lacks.as_deref(), Some("Missing sender"));
+}
+
 #[tokio::test]
 async fn server_failures_and_encoded_routes() {
     let server = TestServer::start(|r| match r.target.as_str() {
@@ -425,5 +450,31 @@ async fn database_outages_are_distinct_from_maintenance() {
             crate::live::DetailRead::failure(&err),
             crate::live::DetailRead::DatabaseAway
         );
+    }
+}
+
+#[tokio::test]
+async fn public_team_email_policy_requires_an_explicit_boolean_without_refresh() {
+    for (status, body, expected) in [
+        ("200 OK", r#"{"offered":true}"#, Some(true)),
+        ("200 OK", r#"{"offered":false}"#, Some(false)),
+        ("200 OK", "{}", None),
+        ("200 OK", r#"{"offered":"true"}"#, None),
+        ("200 OK", "unreadable", None),
+        ("404 Not Found", "{}", None),
+        ("401 Unauthorized", r#"{"offered":true}"#, None),
+    ] {
+        let server = TestServer::start(move |_| reply(status, &[], body)).await;
+        let api = Api::new(&format!("{}/base", server.url)).unwrap();
+        let result = get_public_addons_stripe_emails().send(&api).await;
+        assert_eq!(result.ok().and_then(|v| v.offered), expected);
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].target,
+            "/base/api/v1/public/addons/stripe/emails"
+        );
+        assert!(requests[0].header("cookie").is_none());
     }
 }

@@ -62,6 +62,7 @@ pub(super) struct Pages {
     pub(super) confirmation: std::cell::Cell<Option<Div>>,
     terminals: [terminal_text::TerminalText; 2],
     offered: terminal_text::OfferedTerminal,
+    form_terminal: terminal_text::OfferedTerminal,
     reader: skills::Reader,
     list_poll: Option<u64>,
     skill_columns: usize,
@@ -71,6 +72,7 @@ pub(super) struct Pages {
     machine_read: Rc<()>,
     pub(super) signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
     form_size: task_form::FormSize,
+    title_request: Option<task_form::Generation>,
     form_focus: Option<gpui::FocusHandle>,
     stack: bool,
     show_search_hint: bool,
@@ -209,11 +211,13 @@ impl Pages {
         (self.loading && self.retry_seconds == 0) || self.saving
     }
     pub(super) fn leave(&mut self) {
+        self.title_request = None;
         self.gift = None;
         self.launch_panel = None;
         self.signing_in = None;
         self.terminals = Default::default();
         self.offered = Default::default();
+        self.form_terminal = Default::default();
         self.set("confirm", "");
         self.refresh();
         self.route.clear();

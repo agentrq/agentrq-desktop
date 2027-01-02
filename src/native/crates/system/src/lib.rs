@@ -7,6 +7,8 @@ mod instance;
 mod links;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::traffic_light_edge;
 mod menus;
 mod panic_log;
 mod printing;
@@ -170,20 +172,12 @@ fn installed_profile_location_matches_bundle() {
 
 /// Parse a supported deep link into an internal route.
 pub fn route(url: &str) -> Option<String> {
-    deep_link::parse_deep_link(url, deep_link::DEEP_LINK_SCHEME)
-        .or_else(|| deep_link::parse_deep_link(url, deep_link::DEEP_LINK_SCHEME_TAURI))
+    deep_link::parse_deep_link(url)
 }
 /// Whether an argument is one of the app's links, known or not.
 pub fn is_link(arg: &str) -> bool {
-    [
-        deep_link::DEEP_LINK_SCHEME,
-        deep_link::DEEP_LINK_SCHEME_TAURI,
-    ]
-    .iter()
-    .any(|scheme| {
-        arg.strip_prefix(scheme)
-            .is_some_and(|rest| rest.starts_with(':'))
-    })
+    arg.split_once(':')
+        .is_some_and(|(scheme, _)| deep_link::DEEP_LINK_SCHEMES.contains(&scheme))
 }
 impl Events {
     /// Queue an event while its window is alive.
@@ -510,6 +504,7 @@ pub fn listen<T: 'static>(
                             w.zoom_window()
                         }
                         Event::Menu(Print) => printing::prompt(w),
+                        Event::Menu(Action(ActionId::OpenLicences)) => menus::open_licences(w, cx),
                         Event::Menu(Action(ActionId::CheckForUpdates)) => updates::prompt(w, cx),
                         Event::Menu(Action(ActionId::ToggleFullScreen)) => w.toggle_fullscreen(),
                         Event::Menu(Standard(Role::Hide)) => {

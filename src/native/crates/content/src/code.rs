@@ -192,19 +192,16 @@ impl RenderOnce for CodeCopy {
 }
 
 impl Page<'_> {
-    pub(crate) fn code(
-        &mut self,
-        i: usize,
-        lang: &str,
-        raw: &Line,
-        formatted: Option<&Line>,
-    ) -> Div {
+    pub(crate) fn code(&mut self, i: usize, lang: &str, block: &crate::Block) -> Div {
+        let raw = &block.line;
+        let formatted = block.formatted.as_ref();
         let v = self.view;
         let p = v.palette;
         let dark = p.stage == ui::theme::DARK.stage;
         let look = frame(dark);
         let modes = v.raw.clone();
-        let show_raw = modes.borrow().contains(&i);
+        let show_raw =
+            modes.borrow().contains(&i) && !(formatted.is_some() && self.current_block());
         let line = formatted.filter(|_| !show_raw).unwrap_or(raw);
         let copy = raw.text.clone();
         let lines = line.text.lines().count();
@@ -215,11 +212,13 @@ impl Page<'_> {
             .join("\n");
         let mut actions = div().flex();
         let mut drawing = None;
+        let mut error = None;
         let mut expand = None;
-        if preview_language(lang, &raw.text, v.pano, v.workspace_document) {
+        if preview_diagram(block, v.workspace_document) {
             if !show_raw {
                 match cached_diagram(lang, &raw.text, dark) {
-                    Slot::Drawn(drawn) => drawing = drawn,
+                    Slot::Drawn(drawn) => drawing = Some(drawn),
+                    Slot::Failed(reason) => error = Some(reason),
                     Slot::Drawing => actions = actions.child(Redraw),
                 }
             }
@@ -228,7 +227,7 @@ impl Page<'_> {
                 ("diagram-mode", i),
                 "Diagram view",
                 vec!["Preview".into(), "Code".into()],
-                usize::from(show_raw || drawing.is_none()),
+                usize::from(show_raw),
                 ui::forms::SegmentStyle::Default,
                 p,
                 move |index, w, _| {
@@ -243,24 +242,18 @@ impl Page<'_> {
             let send = v.send.clone();
             let language = lang.to_owned();
             let source = raw.text.clone();
-            let button = v.button(
-                ("preview", i),
-                if drawing.is_some() || show_raw {
-                    "Expand"
-                } else {
-                    "Open in preview"
-                },
-                move |w, cx| {
-                    send(
-                        crate::Action::AttachmentPreview {
-                            language: language.clone(),
-                            source: source.clone(),
-                        },
-                        w,
-                        cx,
-                    )
-                },
-            );
+            // The toolbar is right-aligned. Changing this label when a diagram
+            // finishes would move Copy between mouse-down and mouse-up.
+            let button = v.button(("preview", i), "Expand", move |w, cx| {
+                send(
+                    crate::Action::AttachmentPreview {
+                        language: language.clone(),
+                        source: source.clone(),
+                    },
+                    w,
+                    cx,
+                )
+            });
             // The web's arrows, drawn before the word.
             let arrows = ui::icons::icon(
                 r#"<path stroke-width="2" d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>"#,
@@ -269,6 +262,7 @@ impl Page<'_> {
             );
             expand = Some(
                 button
+                    .debug_selector(|| "diagram-expand".into())
                     .flex()
                     .flex_row_reverse()
                     .items_center()
@@ -353,6 +347,17 @@ impl Page<'_> {
                     )
                     .child(actions),
             )
+            .when_some(error, |d, reason| {
+                d.child(
+                    div()
+                        .px(px(12.))
+                        .pt(px(10.))
+                        .text_size(px(11.))
+                        .text_color(rgb(if dark { 0xfde68a } else { 0xb45309 }))
+                        .whitespace_normal()
+                        .child(reason),
+                )
+            })
             .when_some(drawing.clone(), |d, (image, width, height)| {
                 let zoom = *v.zoom.borrow().get(&i).unwrap_or(&0);
                 let scale = 1.25_f32.powi(i32::from(zoom));
@@ -406,10 +411,7 @@ impl Page<'_> {
             })
             .when(drawing.is_none(), |d| {
                 d.child(
-                    div()
-                        .id(("code", i))
-                        .flex()
-                        .overflow_x_scroll()
+                    self.horizontal(div().id(("code", i)).flex().overflow_x_scroll())
                         .py(px(12.))
                         .pr(px(16.))
                         .pl(px(if numbered { 12. } else { 16. }))
@@ -460,8 +462,8 @@ fn json_preserves_tokens() {
 type Drawing = (std::sync::Arc<Image>, f32, f32);
 #[derive(Clone)]
 enum Slot {
-    /// Ready, or None when only the source can be shown.
-    Drawn(Option<Drawing>),
+    Drawn(Drawing),
+    Failed(String),
     Drawing,
 }
 /// Paints its view again shortly, to pick up a drawing that was not ready.
@@ -487,7 +489,7 @@ struct Cached {
     source: String,
     dark: bool,
     used: Instant,
-    state: std::result::Result<Option<Drawing>, crate::diagram::Drawn>,
+    state: std::result::Result<Slot, crate::diagram::Drawn>,
 }
 /// Forget drawings no longer on screen beyond the newest few. One message can
 /// show more than that: dropping those would draw them again on every frame.
@@ -498,8 +500,39 @@ fn forget(cache: &mut VecDeque<Cached>, now: Instant) {
         kept < 8 || now.duration_since(c.used) < Duration::from_secs(10)
     });
 }
+
+thread_local! {
+    static DIAGRAMS: RefCell<VecDeque<Cached>> = const { RefCell::new(VecDeque::new()) };
+}
+
+// Only the first frame may wait for a drawing. Later frames poll the same job.
+fn diagram_job<'a>(
+    cache: &'a mut VecDeque<Cached>,
+    lang: &str,
+    source: &str,
+    dark: bool,
+) -> Option<(&'a mut Cached, Duration)> {
+    let now = Instant::now();
+    if let Some(at) = cache
+        .iter()
+        .position(|c| c.lang == lang && c.source == source && c.dark == dark)
+    {
+        cache[at].used = now;
+        return Some((&mut cache[at], Duration::ZERO));
+    }
+    let drawn = crate::diagram::start(lang, source, dark)?;
+    forget(cache, now);
+    cache.push_front(Cached {
+        lang: lang.into(),
+        source: source.into(),
+        dark,
+        used: now,
+        state: Err(drawn),
+    });
+    Some((&mut cache[0], SOON))
+}
+
 fn cached_diagram(lang: &str, source: &str, dark: bool) -> Slot {
-    thread_local! {static CACHE:RefCell<VecDeque<Cached>>=const{RefCell::new(VecDeque::new())};}
     let image = |png: Vec<u8>| {
         let size = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap()) as f32 / 2.;
         let (w, h) = (size(16), size(20));
@@ -509,61 +542,75 @@ fn cached_diagram(lang: &str, source: &str, dark: bool) -> Slot {
             h,
         )
     };
-    let now = Instant::now();
-    CACHE.with_borrow_mut(|cache| {
-        let found = cache
-            .iter()
-            .position(|c| c.lang == lang && c.source == source && c.dark == dark);
-        let (at, wait) = match found {
-            Some(at) => (at, Duration::ZERO),
-            None => {
-                let Some(drawn) = crate::diagram::start(lang, source, dark) else {
-                    return Slot::Drawn(None);
-                };
-                forget(cache, now);
-                cache.push_front(Cached {
-                    lang: lang.into(),
-                    source: source.into(),
-                    dark,
-                    used: now,
-                    state: Err(drawn),
-                });
-                (0, SOON)
-            }
+    DIAGRAMS.with_borrow_mut(|cache| {
+        let Some((entry, wait)) = diagram_job(cache, lang, source, dark) else {
+            return Slot::Failed(crate::diagram::FAILED.into());
         };
-        let entry = &mut cache[at];
-        entry.used = now;
         if let Err(drawn) = &entry.state {
             match drawn.recv_timeout(wait) {
                 Err(RecvTimeoutError::Timeout) => return Slot::Drawing,
-                done => entry.state = Ok(done.ok().flatten().map(image)),
+                done => {
+                    entry.state = Ok(match done {
+                        Ok(Ok(png)) => Slot::Drawn(image(png)),
+                        Ok(Err(reason)) => Slot::Failed(reason),
+                        Err(_) => Slot::Failed(crate::diagram::FAILED.into()),
+                    })
+                }
             }
         }
-        Slot::Drawn(entry.state.as_ref().ok().cloned().flatten())
+        entry.state.as_ref().cloned().unwrap_or(Slot::Drawing)
     })
 }
+
 #[::core::prelude::v1::test]
 fn a_slow_diagram_does_not_hold_the_frame() {
-    let slow = format!(
-        "sequenceDiagram\n{}A->>B: x\n{}",
-        "opt\n".repeat(600),
-        "end\n".repeat(600)
-    );
-    let start = Instant::now();
-    assert!(matches!(
-        cached_diagram("mermaid", &slow, false),
-        Slot::Drawing
-    ));
-    // Asked again on the next frame it does not wait, nor start over.
-    for _ in 0..50 {
-        cached_diagram("mermaid", &slow, false);
-    }
-    assert!(start.elapsed() < Duration::from_secs(1));
-    assert!(matches!(
-        cached_diagram("d2", "a", false),
-        Slot::Drawn(None)
-    ));
+    let mut cache = VecDeque::new();
+    let source = "graph LR\nA --> B";
+    let (_, first) = diagram_job(&mut cache, "mermaid", source, false).unwrap();
+    assert_eq!(first, SOON);
+    let (_, next) = diagram_job(&mut cache, "mermaid", source, false).unwrap();
+    assert_eq!(next, Duration::ZERO);
+    assert_eq!(cache.len(), 1);
+    assert!(matches!(cached_diagram("d2", "a", false), Slot::Failed(_)));
 }
+
+#[::core::prelude::v1::test]
+fn a_drawing_error_belongs_only_to_its_source() {
+    let preview = |source| {
+        let start = Instant::now();
+        loop {
+            match cached_diagram("mermaid", source, false) {
+                Slot::Drawing if start.elapsed() < Duration::from_secs(10) => {
+                    std::thread::sleep(SOON)
+                }
+                slot => return slot,
+            }
+        }
+    };
+    assert!(
+        matches!(preview("unknown diagram"), Slot::Failed(reason) if reason.starts_with("Line 1,") && !reason.contains('\n'))
+    );
+    assert!(matches!(preview("graph TD\nA --> B"), Slot::Drawn(_)));
+}
+
+// Keep a renderer pending until the test chooses the frame it finishes on.
+#[cfg(test)]
+pub(super) fn pending_diagram(
+    source: &str,
+) -> std::sync::mpsc::Sender<std::result::Result<Vec<u8>, String>> {
+    let (send, drawn) = std::sync::mpsc::channel();
+    DIAGRAMS.with_borrow_mut(|cache| {
+        cache.push_front(Cached {
+            lang: "mermaid".into(),
+            source: source.into(),
+            dark: false,
+            used: Instant::now(),
+            state: Err(drawn),
+        });
+    });
+    send
+}
+
 #[::core::prelude::v1::test]
 fn drawings_on_screen_are_kept() {
     let start = Instant::now();
@@ -572,7 +619,7 @@ fn drawings_on_screen_are_kept() {
         source: "x".into(),
         dark: false,
         used,
-        state: Ok(None),
+        state: Ok(Slot::Failed(String::new())),
     };
     let mut cache: VecDeque<_> = (0..20).map(|_| entry(start)).collect();
     forget(&mut cache, start + Duration::from_secs(1));
@@ -582,30 +629,17 @@ fn drawings_on_screen_are_kept() {
     assert_eq!(cache.len(), 8);
 }
 
-fn preview_language(lang: &str, text: &str, pano: bool, workspace_document: bool) -> bool {
-    if lang == "math" && workspace_document {
-        return false;
-    }
-    if pano || lang == "math" {
-        return matches!(lang, "math" | "mermaid")
-            && !text.trim().is_empty()
-            && text.encode_utf16().count() <= 20_000;
-    }
-    matches!(
-        lang,
-        "mmd" | "mermaid" | "plantuml" | "dot" | "graphviz" | "d2"
-    )
+fn preview_diagram(block: &crate::Block, workspace_document: bool) -> bool {
+    block.diagram
+        && !(workspace_document && matches!(&block.kind, crate::Kind::Code(lang) if lang == "math"))
 }
 
 #[::core::prelude::v1::test]
 fn only_math_fences_preview_formulas() {
-    for pano in [false, true] {
-        assert!(preview_language("math", "x", pano, false));
-        assert!(!preview_language("math", " ", pano, false));
-        assert!(!preview_language("math", &"😀".repeat(10_001), pano, false));
-        for lang in ["latex", "tex", "katex"] {
-            assert!(!preview_language(lang, "x", pano, false));
-        }
+    for lang in ["math", "latex", "tex", "katex"] {
+        let doc = crate::Document::parse(&format!("```{lang}\nx\n```"));
+        let block = &doc.blocks[0].1;
+        assert_eq!(preview_diagram(block, false), lang == "math");
+        assert!(!preview_diagram(block, true));
     }
-    assert!(!preview_language("math", "x", false, true));
 }

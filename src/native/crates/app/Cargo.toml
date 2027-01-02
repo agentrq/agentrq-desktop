@@ -16,6 +16,7 @@ preview = ["system/preview", "guest/preview"]
 distribution = ["system/distribution"]
 
 [dependencies]
+title = { path = "../title" }
 regex = "1.13.2"
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }
 percent-encoding = "2.3.2"

@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex};
 enum State {
     Normal,
     Choices,
+    Closed { news_to_all: bool },
+    TerminalAgent,
     Empty,
     Large,
     Changed,
@@ -83,7 +85,7 @@ impl Data {
             skill: Mutex::new(
                 json!({"id":"review","name":"review","workspaceIds":["w1"],"enabled":true}),
             ),
-            preferences: Mutex::new(json!({"display":{"timeFormat":"24h"}})),
+            preferences: Mutex::new(json!({"display":{"timeFormat":"24h"},"email":{"news":"off"}})),
             dependency: Mutex::new(None),
             workspace: Mutex::new(json!({"id":"w1","name":"North 1"})),
             presets: Mutex::new(vec![
@@ -193,6 +195,9 @@ impl Data {
                     .unwrap()
                     .extend(body["task"].as_object().unwrap().clone());
                 row.clone()
+            }
+            "workspaces/w1/tasks/t1" if state == TerminalAgent => {
+                json!({"task":{"id":"t1","workspaceId":"w1","title":"First task","assignee":"agent","status":"ongoing","chosenAgent":"claude-code","chosenModel":"sonnet","chosenEffort":"medium","messages":[{"id":"m","sender":"agent","text":"Hello"}]}})
             }
             "workspaces/w1/tasks/t1" if state == Choices && req.method == "DELETE" => {
                 self.detail.lock().unwrap()["deleted"] = json!(true);
@@ -378,7 +383,7 @@ impl Data {
                 json!({"eventTypes":[{"type":"task.created"},{"type":"task.status"}]})
             }
             "workspaces/w1/webhooks/wh/deliveries" => json!({"deliveries":[]}),
-            "account/settings" if state == Choices => {
+            "account/settings" if matches!(state, Choices | Changed | Closed { .. }) => {
                 let mut settings = self.preferences.lock().unwrap();
                 if req.method == "PUT" {
                     let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -387,7 +392,11 @@ impl Data {
                         .unwrap()
                         .extend(body.as_object().unwrap().clone());
                 }
-                json!({"settings":*settings})
+                if matches!(state, Changed | Closed { news_to_all: true }) {
+                    json!({"settings":*settings,"newsToAll":true})
+                } else {
+                    json!({"settings":*settings})
+                }
             }
             "skills/review" | "workspaces/w1/skills/review" | "workspaces/w2/skills/review"
                 if state == Choices =>
@@ -614,6 +623,10 @@ impl Data {
                 json!({"version":2})
             }
             "teams/sample/invitations" => json!({"invitations":[]}),
+            "public/addons/stripe/emails" => json!({"offered": state == Choices}),
+            "auth/invitation" => {
+                json!({"invitation":{"id":"sample","organizationName":"Design","email":"kai@example.org","role":"member"}})
+            }
             "auth/config" => {
                 json!({"rootLoginEnabled":true,"oauth2Providers":[{"id":"test","name":"Test"}]})
             }
@@ -627,6 +640,9 @@ impl Data {
                 *self.south.lock().unwrap() =
                     serde_json::from_slice::<Value>(&req.body).unwrap()["accountId"] == "south";
                 json!({})
+            }
+            "auth/user" if matches!(state, Closed { .. }) => {
+                json!({"id":"u","accountId":"u","addons":ADDONS,"closed":{"pages":["/billing"]}})
             }
             "auth/user" if *self.south.lock().unwrap() => {
                 json!({"id":"u","accountId":"south","name":"Tester","organizationName":"South","organizationRole":"member","addons":ADDONS})
@@ -740,6 +756,12 @@ impl Data {
             "sessions/w1/restart" | "sessions/replacement" => {
                 json!({"session":{"id":"replacement","machineId":"w1","workspaceId":"w1","status":"running","kind":"agent"}})
             }
+            "workspaces/w1/session" if state == TerminalAgent => {
+                json!({"session":{"id":"s","machineId":"station","status":"running","kind":"claude-code","model":"opus","effort":"high"}})
+            }
+            "workspaces/w1/acp-models" if state == TerminalAgent => {
+                json!({"models":[{"id":"opus","name":"Opus"},{"id":"sonnet","name":"Sonnet"}]})
+            }
             "workspaces/w1/session" if state == Choices => {
                 json!({"session":{"id":"w1","status":"running"}})
             }
@@ -787,7 +809,9 @@ impl Harness {
                     return data.respond(req, Normal);
                 }
                 let (code, message) = match state {
-                    Normal | Empty | Changed | Choices => return data.respond(req, state),
+                    Normal | Empty | Changed | Choices | Closed { .. } | TerminalAgent => {
+                        return data.respond(req, state);
+                    }
                     Large => return large.respond(req, Large),
                     Forbidden => ("403 Forbidden", "Access denied"),
                     Missing => ("404 Not Found", "Not found"),
@@ -1830,6 +1854,47 @@ fn button_sweep(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn team_email_notice_on_provider_forms(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    for path in ["/login", "/signup", "/organization-invitation#sample"] {
+        for offered in [true, false] {
+            // Start before any provider form has been mounted.
+            h.mode(Normal);
+            let (app, win, rx) = h.open(cx, "/connection", Board::default());
+            h.mode(if offered { Choices } else { Normal });
+            let start = h.count();
+            win.update(|_, cx| {
+                cx.remove_global::<terminal::SessionClient>();
+                app.update(cx, |d, cx| {
+                    d.path = path.into();
+                    d.connection.signup = path == "/signup";
+                    if router::resolve(path).main == "V016" {
+                        d.probe_server(cx);
+                    }
+                    cx.notify();
+                });
+            });
+            let tree = h.settle(&app, win, &rx);
+            let notice = "We may email you about AgentRQ: news, tips and questions. You can unsubscribe at any time.";
+            assert_eq!(
+                nodes(&tree).any(|n| n["label"] == notice),
+                offered,
+                "{path}"
+            );
+            assert_eq!(
+                h.server.requests()[start..]
+                    .iter()
+                    .filter(|r| r.target == "/api/v1/public/addons/stripe/emails")
+                    .count(),
+                1,
+                "{path}"
+            );
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
 fn password_sweep(cx: &mut TestAppContext) {
     let h = Harness::new();
     let mut reached = 0;
@@ -2330,7 +2395,6 @@ fn opener_sweep(cx: &mut TestAppContext) {
                 "Edit",
                 "View",
                 "Window",
-                #[cfg(not(target_os = "macos"))]
                 "Help",
                 "Observatory actions",
             ],

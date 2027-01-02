@@ -205,7 +205,7 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
                 .map(agent_picker::reported)
                 .unwrap_or_default();
             let picker = cx.new(|cx| {
-                Picker::new(
+                let mut picker = Picker::new(
                     ws.clone(),
                     String::new(),
                     Purpose::Task,
@@ -215,7 +215,9 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
                     live,
                     p.p,
                     cx,
-                )
+                );
+                picker.lookup(w["agentConnected"] == true, cx);
+                picker
             });
             p.agent_panel = Some(picker);
         }
@@ -467,7 +469,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         p.set_mode("edit")
     })
     .min_w_0()
-    .child(p.page_title(s(&issue["title"])));
+    .child(p.page_title(s(&issue["title"])).truncate());
     let edit = header_action(p, "Edit issue", PENCIL, "issue-head", cx, |p, _| {
         p.set_mode("edit")
     });
@@ -494,34 +496,26 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             "work",
             cx,
         ));
-    let mut header = if p.small {
-        col()
-            .group("issue-head")
-            .gap(px(8.))
-            .child(
-                row()
-                    .flex_nowrap()
-                    .gap(px(16.))
-                    .child(breadcrumb.flex_1())
-                    .child(actions),
-            )
-            .child(title)
-    } else {
-        row()
-            .group("issue-head")
-            .items_start()
-            .flex_nowrap()
-            .gap(px(16.))
-            .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(4.))
-                    .child(breadcrumb)
-                    .child(title),
-            )
-            .child(actions)
-    };
+    let heading = row()
+        .flex_nowrap()
+        .min_w_0()
+        .child(
+            breadcrumb
+                .max_w(gpui::relative(0.35))
+                .debug_selector(|| "issue-back".into()),
+        )
+        .child(title.flex_1());
+    let mut header = row()
+        .group("issue-head")
+        .flex_nowrap()
+        .gap(px(12.))
+        .when(p.small, |d| d.flex_col().items_start())
+        .child(
+            heading
+                .when(!p.small, |d| d.flex_1())
+                .when(p.small, |d| d.w_full()),
+        )
+        .child(actions);
     let waiting = list(&data["blockedBy"])
         .iter()
         .filter(|v| !closed(v))

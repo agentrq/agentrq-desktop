@@ -227,37 +227,37 @@ impl Desktop {
             .map(|p| p.agent.as_str())
             .or_else(|| task.map(|t| t.chosen.as_str()))
             .unwrap_or_default();
-        let name = self
-            .board
-            .space(&key.space)
-            .and_then(|s| s.current(agent))
-            .map(|a| a.name.as_str())
-            .or_else(|| {
-                self.registry
-                    .iter()
-                    .find(|a| a.0 == agent)
-                    .map(|a| a.1.as_str())
-            })
-            .unwrap_or(if agent.is_empty() { "Agent" } else { agent });
-        let live = self.board.space(&key.space).and_then(|s| s.current(agent));
+        use crate::agent_picker::{self, Purpose};
+        let live = self.picker_agent(&key.space, agent, Purpose::Reply);
+        let name = live
+            .map(|a| agent_picker::display_name(a, staged.is_some()).to_owned())
+            .unwrap_or_else(|| {
+                if staged.is_some() {
+                    crate::conversation::agent_name(None, &self.registry, agent)
+                } else {
+                    "Agent".into()
+                }
+            });
         let pending = self.threads.get(&key).and_then(|t| t.pending_pick.as_ref());
         let waiting = live.and_then(|a| pending.and_then(|pending| pending.shown(a)));
-        let sending = pending.is_some_and(|p| p.sending);
+        let sending = pending.is_some_and(|p| p.sending) || self.work.terminal_sending();
         let selection = staged
             .cloned()
             .or_else(|| waiting.clone())
             .or_else(|| live.map(crate::agent_picker::reported))
             .unwrap_or_default();
-        let chip_label = if let Some(a) = live {
-            crate::agent_picker::title(a, &selection, staged.is_some())
+        let label = if let Some(a) = live {
+            agent_picker::title(a, &selection, staged.is_some())
         } else if staged.is_some() {
-            if selection.model.is_empty() {
-                "Default".to_string()
-            } else {
-                selection.model.clone()
-            }
+            agent_picker::title(&Agent::default(), &selection, true)
         } else {
-            name.to_string()
+            String::new()
+        };
+        let (chip_label, tip) = if label.is_empty() {
+            (name.clone(), name.clone())
+        } else {
+            let tip = format!("{name} · {label}");
+            (label, tip)
         };
         let yolo = task.is_some_and(|t| t.yolo);
         let human = task.is_some_and(|t| t.human);
@@ -337,7 +337,6 @@ impl Desktop {
             false,
             chip,
         );
-        let tip = format!("{name} · {chip_label}");
         let picking = self.popup == Some(Popup::Agent);
         let anchor = self.agent_anchor.clone();
         let picker = button(
@@ -538,13 +537,23 @@ impl Desktop {
             ))
         })
         .when(missing && !self.connection.offline, |d| {
-            d.child(self.waiting_agent(&start_key, agent, name, p, cx))
+            d.child(self.waiting_agent(
+                &start_key,
+                agent,
+                &crate::conversation::agent_name(
+                    self.board.space(&start_key.space),
+                    &self.registry,
+                    agent,
+                ),
+                p,
+                cx,
+            ))
         })
         .child(inner)
         .children(
             Notice::choose(
                 self.threads[&start_key].database_away,
-                staged.map(|_| (name, live.is_some())),
+                staged.map(|_| (name.as_str(), live.is_some())),
                 replies.offline,
                 working,
                 human,
@@ -968,6 +977,14 @@ impl Desktop {
             (content::Document::parse(body), view, false)
         });
         let (doc, mut view, raw) = state.read(cx).clone();
+        let thread = &self.threads[key];
+        let row_index = thread.messages.len() + index;
+        let doc = if let Some(f) = &self.find {
+            view.find = f.highlights(row_index, thread);
+            f.outgoing(row_index, &id).unwrap_or(&doc)
+        } else {
+            &doc
+        };
         view.conversation = true;
         view.container_width = Some(layout.inner);
         view.palette = p;
@@ -976,7 +993,7 @@ impl Desktop {
             bubble
                 .when(!layout.small, |d| d.min_w(px(370.)))
                 .child(field.clone())
-        } else if raw {
+        } else if raw && view.find.hits.is_empty() {
             bubble.child(view.plain("body", body, p.ink))
         } else {
             bubble.child(doc.view(&view))

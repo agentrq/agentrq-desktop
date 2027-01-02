@@ -541,6 +541,9 @@ impl Ops {
     }
     pub(super) fn breadcrumb(&self, cx: &Cx) -> Div {
         line()
+            .h(px(32.))
+            .flex_none()
+            .debug_selector(|| "hook-back".into())
             .gap(px(3.))
             .text_size(px(11.))
             .text_color(rgb(self.p.muted))
@@ -674,12 +677,12 @@ pub(super) fn submit_registration(o: &mut Ops, editing: bool, cx: &mut Cx) {
 
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let mut page = col().flex_none().gap(px(24.)).child(
-        col().child(o.breadcrumb(cx)).child(
+        line().items_start().child(o.breadcrumb(cx)).child(
             o.title(
                 "New registration",
                 "Pick a hook, fill in its inputs, and map its events to yours.",
             )
-            .flex_none(),
+            .min_w_0(),
         ),
     );
     page = page.child(o.registration(false, cx));

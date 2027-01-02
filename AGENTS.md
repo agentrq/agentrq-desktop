@@ -20,8 +20,9 @@ in a reviewed pull request. Keep the nested submodule uninitialized.
   into a draft, writes `latest-tauri.json`, then publishes. The four version
   stamps must agree with the tag (`node src/native/scripts/check-versions.mjs`).
   Apps installed before the move poll agentrq/agentrq's releases, whose release
-  workflow copies `latest-tauri.json` from here; keep that feed's name and the
-  `AgentRQ-Tauri-*` asset names.
+  workflow copies `latest-tauri.json` from here. Keep that feed and its signed
+  `AgentRQ-Tauri-*` assets for 1.2.0. Name manual downloads `AgentRQ-<version>-<arch>.<ext>`.
+  See [release compatibility](docs/agents/desktop-native.md#release-compatibility).
 - **Each agentrq release is paired by a workflow, not by hand**
   (`follow-agentrq.yml`, then `tag-release.yml` once main's Test passes). Only
   a commit whose pin is agentrq's own vX.Y.Z, with agentrq-pro's release on it,

@@ -1172,7 +1172,7 @@ impl Render for Ops {
             .map(|d| ui::scale::scroll(d, &self.scroll))
             .overflow_y_scroll()
             .px(px(if self.narrow { 24. } else { 16. }))
-            .pt(px(if self.narrow { 24. } else { 16. }))
+            .pt(crate::screens::page_top(32.))
             .pb(px(if self.narrow { 80. } else { 32. }))
             .when(self.key == "V017", |d| {
                 // The machine page reserves a 6 px scrollbar when its contents overflow.
@@ -1275,6 +1275,7 @@ impl Render for Ops {
         if let (Some(panel), Some(scope)) = (panel, scope) {
             let backdrop = div()
                 .id("operation-modal")
+                .debug_selector(|| "operation-modal".into())
                 .track_focus(&scope)
                 .occlude()
                 .w(window.viewport_size().width)

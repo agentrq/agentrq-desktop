@@ -19,6 +19,7 @@ pub(super) struct Appearance {
     pub palette: Palette,
     pub paper: bool,
     pub selected: Range<usize>,
+    pub marks: Vec<(Range<usize>, bool)>,
 }
 
 fn font_for(s: &Style, weight: u16) -> Font {
@@ -37,26 +38,43 @@ impl Appearance {
         let mut x = r.start;
         let mut runs = Vec::new();
         let dark = self.palette.stage == ui::theme::DARK.stage;
-        for y in [
-            self.selected.start.min(r.end),
-            self.selected.end.min(r.end),
-            r.end,
-        ] {
+        let mut index = self.marks.partition_point(|(m, _)| m.end <= x);
+        while x < r.end {
+            let mut y = r.end;
+            for edge in [self.selected.start, self.selected.end] {
+                if edge > x {
+                    y = y.min(edge);
+                }
+            }
+            let mut mark = None;
+            if let Some((range, active)) = self.marks.get(index) {
+                if range.start > x {
+                    y = y.min(range.start);
+                } else {
+                    mark = Some(*active);
+                    y = y.min(range.end);
+                    if y == range.end {
+                        index += 1;
+                    }
+                }
+            }
             let y = text.floor_char_boundary(y);
             if y <= x {
-                continue;
+                break;
             }
             let selected = self.selected.contains(&x);
             runs.push(TextRun {
                 len: y - x,
                 font: font_for(s, self.weight),
-                color: rgb(if selected {
+                color: rgb(if selected || mark.is_some() {
                     0
                 } else {
                     s.colors.map_or(self.color, |c| c[usize::from(dark)])
                 })
                 .into(),
-                background_color: if selected {
+                background_color: if let Some(active) = mark {
+                    Some(rgb(crate::find::background(active)).into())
+                } else if selected {
                     Some(rgb(0xfef08a).into())
                 } else if s.mono && !s.inline && s.colors.is_none() {
                     Some(rgb(self.palette.hover).into())
@@ -284,7 +302,7 @@ pub(super) struct Paragraph {
     style: Appearance,
     layouts: Layouts,
     send: SendAction,
-    buttons: Vec<Option<(AnyElement, Size<Pixels>)>>,
+    buttons: Vec<Option<String>>,
 }
 
 impl Paragraph {
@@ -351,33 +369,20 @@ impl Element for Paragraph {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         w: &mut Window,
-        cx: &mut App,
+        _: &mut App,
     ) -> (LayoutId, Rc<Measure>) {
         let style = w.text_style();
         let em = style.font_size.to_pixels(w.rem_size());
         let height = w.pixel_snap(style.line_height.to_pixels(em.into(), w.rem_size()));
-        let p = self.style.palette;
         let mut widths = vec![];
-        for (i, (range, _)) in self.line.runs.iter().enumerate() {
-            let button = action(&self.line, i).map(|value| {
-                let mut button = ui::copy::button(
-                    ("inline-action", self.offset + range.end),
-                    format!("Copy {value}"),
-                    value,
-                    p,
-                )
-                .ink(self.style.color)
-                .inline(units(em), p.stage == ui::theme::DARK.stage)
-                .into_any_element();
-                let size = button.layout_as_root(UNBOUNDED, w, cx);
-                (button, size)
+        for i in 0..self.line.runs.len() {
+            let value = action(&self.line, i);
+            widths.push(if value.is_some() {
+                em * 0.2 + w.pixel_snap(ui::copy::inline_size(units(em))) + em * 0.05
+            } else {
+                px(0.)
             });
-            widths.push(
-                button
-                    .as_ref()
-                    .map_or(px(0.), |(_, size)| em * 0.2 + size.width + em * 0.05),
-            );
-            self.buttons.push(button);
+            self.buttons.push(value);
         }
         let measure = Rc::new(Measure::new(
             &self.line,
@@ -532,20 +537,47 @@ impl Element for Paragraph {
                 children.push(part);
                 pos.x += left + width + right;
                 if r.end == range.end
-                    && let Some((mut button, size)) = self.buttons[i].take()
+                    && let Some(value) = self.buttons[i].take()
                 {
-                    // The web's -0.2em aligns the icon with the chip. GPUI's
-                    // baseline differs by face, so use the shaped chip centre.
+                    // Preserve the hit target, including the distinct offset for a code chip.
+                    let size = w.pixel_snap(ui::copy::inline_size(units(m.em)));
                     let top = if s.link.is_some() {
-                        pos.y + baseline + m.em * 0.12 - size.height
+                        pos.y + baseline + m.em * 0.12 - size
                     } else {
-                        // The 24-unit copy path spans y=3..20. Its visible
-                        // centre is half a unit above the SVG's centre.
-                        origin.y + (m.height - size.height) * 0.5 + m.em * (0.95 / 48.)
+                        origin.y + (m.height - size) * 0.5 + m.em * (0.95 / 48.)
                     };
+                    // StyledText centers the shaped line, then snaps its baseline to
+                    // a device pixel. Use that run's face and size, including mono.
+                    let text_baseline = w.pixel_snap(
+                        w.pixel_snap(origin.y) + (m.height + shaped.ascent - shaped.descent) * 0.5,
+                    );
+                    let system = w.text_system();
+                    let font = system.resolve_font(&font_for(s, self.style.weight));
+                    let mut x_height = system.x_height(font, font_size);
+                    if x_height == px(0.) {
+                        // DejaVu Sans Mono omits sxHeight. Its x is 1120/2048 em,
+                        // almost identical to bundled Inter's 1118/2048.
+                        x_height =
+                            system.x_height(system.resolve_font(&face(false, 400)), font_size);
+                    }
+                    let middle = text_baseline - x_height * 0.5;
+                    let p = self.style.palette;
+                    let mut button = ui::copy::button(
+                        ("inline-action", self.offset + range.end),
+                        format!("Copy {value}"),
+                        value,
+                        p,
+                    )
+                    .ink(self.style.color)
+                    .inline(
+                        units(m.em),
+                        p.stage == ui::theme::DARK.stage,
+                        middle - w.pixel_snap(top),
+                    )
+                    .into_any_element();
                     pos.x += m.em * 0.2;
-                    button.prepaint_at(point(pos.x, top), w, cx);
-                    pos.x += size.width + m.em * 0.05;
+                    button.prepaint_as_root(point(pos.x, top), UNBOUNDED, w, cx);
+                    pos.x += size + m.em * 0.05;
                     children.push(button);
                 }
             }
@@ -591,36 +623,64 @@ mod tests {
     struct Example {
         view: View,
         document: Document,
+        card: Option<crate::card::Card>,
         width: f32,
     }
 
     impl Render for Example {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .w(px(self.width))
-                .child(self.document.view(&self.view))
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(self.width)).child(match &self.card {
+                Some(card) => card.view(&self.view, w, cx),
+                None => self.document.view(&self.view),
+            })
         }
+    }
+
+    fn text_card(text: &str) -> crate::card::Card {
+        crate::card::Surface {
+            id: "example".into(),
+            components: vec![serde_json::json!({
+                "id": "root", "component": "Text", "text": text
+            })],
+            model: Default::default(),
+            status: Default::default(),
+        }
+        .compile()
     }
 
     #[gpui::test]
     fn action_follows_code_and_precedes_the_next_character(cx: &mut TestAppContext) {
-        // Exercise the installed Linux font backend as well as the portable
-        // test layout used on hosts without a display.
-        #[cfg(target_os = "linux")]
+        // CoreText works on the test thread without launching AppKit.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let mut real = TestAppContext::build_with_text_system(
             cx.dispatcher.clone(),
             None,
+            #[cfg(target_os = "linux")]
             gpui_platform::current_platform(true).text_system(),
+            #[cfg(target_os = "macos")]
+            std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new()),
         );
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let cx = &mut real;
         ui::fonts::install(cx.text_system());
         let (article, cx) = cx.add_window_view(|_, cx| Example {
             view: View::new(ui::theme::LIGHT, Rc::new(|_, _, _| {}), cx),
             document: Document::default(),
+            card: None,
             width: 500.,
         });
+        let mut worst = [0_f32; 2];
         for (source, em) in [
+            ("See [routes.rs](https://example.org).", 14.),
+            ("**[routes.rs](https://example.org)**", 12.),
+            ("## [routes.rs](https://example.org)", 13.),
+            ("- [routes.rs](https://example.org)", 13.),
+            ("| File |\n|---|\n| [routes.rs](https://example.org) |", 13.),
+            ("| [routes.rs](https://example.org) |\n|---|\n| body |", 14.),
+            ("> [routes.rs](https://example.org)", 14.),
+            ("> `routes.rs`", 14.),
+            ("card:[routes.rs](https://example.org)", 13.),
+            ("card:`routes.rs`", 13.),
             ("Use `routes.rs`, then check", 13.),
             ("Read `routes.rs`.", 14.),
             ("## See `routes.rs`, too", 13.),
@@ -640,10 +700,12 @@ mod tests {
                 (1.5, ui::theme::LIGHT),
             ] {
                 ui::scale::configure(zoom, 1.);
-                for width in [133., 520.] {
+                for (scale, width) in [(1., 133.), (1., 520.), (2., 133.), (2., 520.)] {
+                    cx.simulate_scale_factor_change(scale);
                     cx.update(|w, cx| {
                         article.update(cx, |article, cx| {
                             article.document = Document::parse(source);
+                            article.card = source.strip_prefix("card:").map(text_card);
                             article.width = width;
                             article.view.palette = theme;
                             article.view.markdown_size = Some(em);
@@ -654,8 +716,9 @@ mod tests {
                     cx.run_until_parked();
                     cx.update(|w, cx| w.draw(cx).clear(cx));
                     let button = cx.debug_bounds("inline-copy-button").expect(source);
+                    let icon = cx.debug_bounds("inline-copy-icon").expect(source);
                     cx.simulate_click(point(px(1.), button.center().y), Default::default());
-                    cx.update(|_, cx| {
+                    cx.update(|w, cx| {
                         let selection = article.read(cx).view.selection.borrow();
                         let text = &selection.text;
                         let end = text.plain.find("routes.rs").expect(source) + "routes.rs".len();
@@ -668,10 +731,27 @@ mod tests {
                         let context =
                             format!("{source} zoom={zoom} width={width} {last:?} {button:?}");
                         assert!(last.x <= button.left(), "{context}");
+                        let line = code.line_layout_for_index(0).unwrap();
+                        let actual = line.font_size();
+                        let baseline = w.pixel_snap(
+                            last.y + (code.line_height() + line.ascent() - line.descent()) * 0.5,
+                        );
+                        let mut x_height = w.text_system().x_height(line.runs()[0].font_id, actual);
+                        if x_height == gpui::px(0.) {
+                            // Measured directly from the unscaled lowercase x outline.
+                            assert!(source.contains('`'), "{context}");
+                            x_height = actual * (1120. / 2048.);
+                        }
+                        let middle = baseline - x_height * 0.5;
+                        let ink = icon.top() + icon.size.height * (11.5 / 24.);
+                        let error = f32::from((ink - middle).abs());
+                        if scale == 2. {
+                            let max = &mut worst[usize::from(source.contains('`'))];
+                            *max = max.max(error);
+                        }
                         assert!(
-                            (last.y + code.line_height() * 0.5 - button.center().y).abs()
-                                < code.line_height() * 0.5,
-                            "{context}"
+                            error <= 0.5,
+                            "{context} scale={scale} icon={icon:?} ink={ink:?} middle={middle:?}"
                         );
                         assert!(button.right() <= px(width) + gpui::px(1.), "{context}");
                         let parent = if source.starts_with("##") {
@@ -681,18 +761,14 @@ mod tests {
                         } else {
                             em
                         };
-                        if !source.starts_with('[') {
-                            // The button sits lower by what its glyph sits higher.
-                            let middle =
-                                last.y + code.line_height() * 0.5 + px(parent * 0.95 / 48.);
-                            assert!(
-                                (middle - button.center().y).abs() <= gpui::px(0.5),
-                                "{context} {middle:?}"
-                            );
-                        }
-                        let actual = code.line_layout_for_index(0).unwrap().font_size();
+                        let factor = if source.contains('`') { 0.84 } else { 1. };
+                        assert_eq!(
+                            button.size.height,
+                            w.pixel_snap(px(1.15 * parent)),
+                            "{context}"
+                        );
                         assert!(
-                            (actual - px(parent * 0.84)).abs() < gpui::px(0.001),
+                            (actual - px(parent * factor)).abs() < gpui::px(0.001),
                             "{context} size={actual:?}"
                         );
                         if !text.plain[end..].is_empty() && !text.plain[end..].starts_with('\n') {
@@ -709,5 +785,14 @@ mod tests {
             }
         }
         ui::scale::configure(1., 1.);
+        // Keep the measured Retina errors visible in the platform test log.
+        use std::io::Write;
+        writeln!(
+            std::io::stdout(),
+            "2x maximum inline copy offset (pt): links {:.3}, code {:.3}",
+            worst[0],
+            worst[1]
+        )
+        .unwrap();
     }
 }

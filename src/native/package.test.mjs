@@ -21,6 +21,7 @@ test('only native release targets, no shell resources or updater signatures', ()
     assert.equal(linux.platform, 'linux')
     assert.equal(linux.formats, 'deb,appimage')
     assert.ok(linux.bundle.linux.deb.depends.includes('xwayland'))
+    assert.ok(linux.bundle.linux.deb.depends.includes('xdg-utils'))
     assert.ok(linux.bundle.linux.deb.depends.includes('cups-client'))
     assert.ok(linux.bundle.linux.deb.depends.some(need => need.includes('libasound2')))
     const mac = packagePlan('darwin', arch, manifest)
@@ -36,6 +37,12 @@ test('only native release targets, no shell resources or updater signatures', ()
     assert.throws(() => packagePlan(os, cpu, manifest), /Unsupported/)
   }
   assert.throws(() => packagePlan('linux', 'x64', manifest.replace(app.version, '0.0.0')), /versions differ/)
+})
+
+test('release packages register both URL schemes with a single launcher', () => {
+  assert.deepEqual(app.plugins['deep-link'].desktop.schemes, ['agentrq', 'agentrq-tauri'])
+  assert.match(read('bundle/Info.plist'), /<key>CFBundleURLSchemes<\/key>\s*<array>\s*<string>agentrq<\/string>\s*<string>agentrq-tauri<\/string>\s*<\/array>/)
+  assert.match(read('bundle/launcher.desktop'), /^MimeType=x-scheme-handler\/agentrq;x-scheme-handler\/agentrq-tauri;$/m)
 })
 
 test('Windows installs WebView2 and carries the installed icon and version', () => {
@@ -138,7 +145,7 @@ test('release staging keeps the installed identity, feed and signing settings', 
     assert.ok(readFileSync(join(project, app.bundle.windows.nsis.installerHooks)).length)
     for (const os of ['darwin', 'linux', 'win32']) {
       const { bundle } = packagePlan(os, 'x64', manifest, true, true)
-      assert.equal(bundle.createUpdaterArtifacts, true)
+      assert.equal(bundle.createUpdaterArtifacts, os !== 'linux')
       assert.equal(bundle.macOS?.signingIdentity, undefined)
     }
   } finally {

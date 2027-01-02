@@ -306,3 +306,4 @@ B007	team_exports	agentrq-pro/stripe/frontend/components/TeamExports.vue
 V036	analytics_view	agentrq/frontend/src/views/AnalyticsView.vue
 C165	linked_tasks	agentrq/frontend/src/components/LinkedTasks.vue
 ORG006	workspace_organization_tab	agentrq-pro/authn/frontend/components/WorkspaceOrganizationTab.vue
+B008	sign_up_note	agentrq-pro/stripe/frontend/components/SignUpNote.vue
