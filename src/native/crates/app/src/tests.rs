@@ -1883,6 +1883,6 @@ fn fold_is_shared_across_feeds_and_new_task_uses_parent(cx: &mut TestAppContext)
     cx.update(|_, cx| assert_eq!(app.read(cx).path, "/workspaces/w0/tasks/new"));
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", feature = "menu-pixels"))]
 #[path = "tests/menu_pixels.rs"]
-mod menu_pixels;
+pub(crate) mod menu_pixels;

@@ -173,6 +173,53 @@ async fn a_transfer_does_not_hold_up_the_rest() {
 }
 
 #[tokio::test]
+async fn archived_writes_show_the_reason_and_hold_the_reply() {
+    const WHY: &str = "workspace is archived and read-only";
+    let server = TestServer::start(|r| {
+        if ["/respond", "/status", "/permission"]
+            .iter()
+            .any(|path| r.target.ends_with(path))
+        {
+            reply(
+                "409 Conflict",
+                &[],
+                &serde_json::json!({"error":{"code":409,"message":WHY}}).to_string(),
+            )
+        } else {
+            config()
+        }
+    })
+    .await;
+    let mut reasons = vec![];
+    signed_in(
+        &server,
+        vec![
+            Command::Queued(key(), "Hello".into(), vec![], "k".into()),
+            Command::Status(key(), "completed".into()),
+            Command::Permission(key(), "message".into(), "request".into(), true),
+            Command::Logout,
+        ],
+        |update| {
+            match update {
+                Update::QueueRefused(_, why) => reasons.push(("reply", why)),
+                Update::Failed(None, why) => reasons.push(("task", why)),
+                _ => {}
+            }
+            false
+        },
+    )
+    .await;
+    assert_eq!(
+        reasons,
+        [
+            ("reply", WHY.into()),
+            ("task", WHY.into()),
+            ("task", WHY.into())
+        ]
+    );
+}
+
+#[tokio::test]
 async fn nothing_overtakes_a_message_on_its_way() {
     let server = TestServer::start(slow).await;
     let commands = vec![
