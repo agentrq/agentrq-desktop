@@ -54,6 +54,13 @@ impl Saved {
             "held": self.held, "refused": self.held})
     }
 
+    fn held(value: &Value) -> bool {
+        // The web names the Stop that held one, so any text counts.
+        value["held"] == true
+            || value["held"].as_str().is_some_and(|s| !s.is_empty())
+            || value["refused"] == true
+    }
+
     pub(crate) fn read(value: &Value) -> Option<Self> {
         let text = value["text"].as_str()?.to_owned();
         let files = value["atts"]
@@ -79,10 +86,7 @@ impl Saved {
             key: value["key"].as_str().unwrap_or_default().to_owned(),
             text,
             files,
-            // The web names the Stop that held one, so any text counts.
-            held: value["held"] == true
-                || value["held"].as_str().is_some_and(|s| !s.is_empty())
-                || value["refused"] == true,
+            held: Self::held(value),
         })
     }
 }
@@ -306,6 +310,23 @@ impl Drafts {
     pub fn waiting(&self) -> usize {
         self.elsewhere + self.queues.values().map(Vec::len).sum::<usize>()
     }
+    /// Only queues with an automatic send need history before a page visit.
+    pub fn pending(&self) -> Vec<Key> {
+        self.queues
+            .iter()
+            .filter_map(|(key, items)| {
+                let (space, id) = key.split_once(':')?;
+                items
+                    .iter()
+                    .any(|item| item["text"].is_string() && !Saved::held(item))
+                    .then(|| Key {
+                        space: space.into(),
+                        id: id.into(),
+                    })
+            })
+            .collect()
+    }
+
     /// What was still queued for a task when the app last ran, once.
     pub fn take_queue(&mut self, k: &Key) -> Vec<Saved> {
         self.queues

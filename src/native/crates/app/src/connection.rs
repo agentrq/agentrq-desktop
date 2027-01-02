@@ -75,6 +75,7 @@ pub(super) struct Connection {
     pub(super) merged: HashMap<String, String>,
     pub(super) moved: HashMap<Key, String>,
     pub(super) by_hand: HashSet<Key>,
+    watching: HashSet<Key>,
     pub(super) resolving: Option<String>,
     pub last_pages: HashMap<String, String>,
     pub shares: HashMap<String, Vec<client::routes::TeamWorkspace>>,
@@ -236,6 +237,7 @@ impl Desktop {
         if let Some(old) = leaving {
             self.flush_delayed(&old);
         }
+        self.watch_queues();
         self.connection.resolving = None;
         // Tasks, boards and reports can be opened without ever reading the
         // workspace. Resolve an ID missing from the sidebar before subscribing.
@@ -301,6 +303,40 @@ impl Desktop {
         self.dispatch(cmd);
         self.connection.leaving = true;
     }
+    fn restore_queues(&mut self) {
+        for key in self.connection.drafts.pending() {
+            let saved = self.connection.drafts.take_queue(&key);
+            let needs_key = saved.iter().any(|p| p.key.is_empty());
+            let queue = &mut self.threads.entry(key.clone()).or_default().chat.queue;
+            queue.restore(saved);
+            // Reconcile client keys with history before retrying a lost POST.
+            queue.relocating = true;
+            if needs_key {
+                self.keep_queue(&key);
+            }
+        }
+    }
+
+    pub(crate) fn watch_queues(&mut self) {
+        if !self.connection.signed || self.connection.leaving {
+            return;
+        }
+        let shown = self.task_shown();
+        let keys = self
+            .threads
+            .iter()
+            .filter(|(key, thread)| {
+                !shown.as_ref().is_some_and(|k| k.id == key.id)
+                    && thread.chat.queue.items.iter().any(|p| !p.held)
+            })
+            .map(|(k, _)| k.clone())
+            .collect::<HashSet<_>>();
+        if self.connection.watching != keys {
+            self.connection.watching.clone_from(&keys);
+            self.dispatch(Command::WatchQueues(keys));
+        }
+    }
+
     /// Tasks with messages queued for an agent that cannot take one.
     fn waiting_replies(&self) -> Vec<Key> {
         self.threads
@@ -311,6 +347,17 @@ impl Desktop {
             .map(|(k, _)| k.clone())
             .collect()
     }
+
+    fn resume_replies(&mut self, waiting: Vec<Key>) {
+        for key in waiting {
+            // History can precede the fork's workspace and its turn capabilities.
+            if let Some(t) = self.threads.get_mut(&key) {
+                t.update_working(&self.board, &key);
+            }
+            self.drain_reply(&key);
+        }
+    }
+
     pub(super) fn stream_update(&mut self, mut event: Update, cx: &mut Context<Self>) {
         match &mut event {
             Update::TaskRead(key, _)
@@ -468,6 +515,7 @@ impl Desktop {
                 self.connection.merged.clear();
                 self.connection.moved.clear();
                 self.connection.by_hand.clear();
+                self.connection.watching.clear();
                 self.connection.resolving = None;
                 self.connection.team_loaded = false;
                 self.page_generation += 1;
@@ -487,6 +535,7 @@ impl Desktop {
                 cx.set_global(drafts.launches());
                 self.panel = drafts.browser.open;
                 self.connection.drafts = drafts;
+                self.restore_queues();
                 if let Some((profile, account, workspace)) = self.connection.moved_workspace.take()
                     && profile == id
                     && api.page_account().unwrap_or(&self.connection.user) == account
@@ -549,7 +598,10 @@ impl Desktop {
                 {
                     thread.load = result;
                 }
-                if arrived && self.connection.team_id.is_empty() {
+                if arrived
+                    && (self.connection.team_id.is_empty()
+                        || self.connection.watching.contains(&key))
+                {
                     self.drain_reply(&key);
                 }
             }
@@ -696,6 +748,7 @@ impl Desktop {
                 self.connection.merged.clear();
                 self.connection.moved.clear();
                 self.connection.by_hand.clear();
+                self.connection.watching.clear();
                 self.connection.resolving = None;
                 self.connection.shares.clear();
                 self.cloning = Default::default();
@@ -745,7 +798,7 @@ impl Desktop {
                     }
                     self.board.patch(&id, task);
                 }
-                waiting.iter().for_each(|k| self.drain_reply(k));
+                self.resume_replies(waiting);
             }
             Update::Overview(mut overview) => {
                 self.families.invalidate();
@@ -821,7 +874,7 @@ impl Desktop {
                 self.task_layout = None;
                 self.board = board;
                 self.families.invalidate();
-                waiting.iter().for_each(|k| self.drain_reply(k));
+                self.resume_replies(waiting);
                 if self.popup == Some(Popup::Workspace)
                     && self.board.space(&self.workspace_menu.id).is_none()
                 {
@@ -934,7 +987,10 @@ impl Desktop {
                 }
             }
             Update::Feed(key, start, changes, activity) => {
-                if self.connection.team_id.is_empty() && !self.connection.user.is_empty() {
+                if self.connection.team_id.is_empty()
+                    && !self.connection.user.is_empty()
+                    && !self.connection.watching.contains(&key)
+                {
                     let mut fetch = false;
                     if start == 0 {
                         self.connection.requested.clear();
@@ -1014,13 +1070,7 @@ impl Desktop {
                     });
                     t.trace.receive(activity);
                     let was = t.chat.queue.working;
-                    t.chat.queue.working = self
-                        .board
-                        .task(&key)
-                        .is_some_and(|task| task.status == "ongoing" && !task.human)
-                        && self.board.space(&key.space).is_some_and(|s| {
-                            s.supports_stop && t.turn_active(s.connected, s.ends_turns)
-                        });
+                    t.update_working(&self.board, &key);
                     let working = t.chat.queue.working;
                     if received {
                         self.keep_queue(&key);
@@ -2583,4 +2633,120 @@ fn preview_opens_before_the_answer_and_ignores_repeat_clicks_and_late_answers(
         });
         w.draw(cx).clear(cx);
     });
+}
+
+#[gpui::test]
+fn moved_task_sends_offscreen_once_after_the_turn_even_after_restart(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::{conversation::Pending, drafts::Drafts};
+    use client::{live::DetailRead, local::Local};
+    for (restart, late_workspace, echoed) in [
+        (false, false, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
+        let root = std::env::temp_dir().join(format!("waiting-{}", getrandom::u64().unwrap()));
+        let open = || {
+            Drafts::start(
+                Local::open(&root, "default", "https://test.invalid", "user", "").unwrap(),
+                async_channel::unbounded().0,
+            )
+        };
+        let app = cx.new(|_| Desktop::new("/tasks/active/w3/t3".into(), true, false));
+        app.update(cx, |d, cx| {
+            d.connection.signed = true;
+            d.connection.drafts = open();
+            let rx = d.connection.record_commands();
+            let old = d.task_shown().unwrap();
+            let mut key = old.clone();
+            key.space = "w1".into();
+            let file = Upload::Stored {
+                name: "a.txt".into(),
+                mime: "text/plain".into(),
+                data: "SGk=".into(),
+            };
+            let pending = Pending::new("waiting".into(), vec![file], false);
+            let id = pending.key.clone();
+            let queue = &mut d.threads.entry(old.clone()).or_default().chat.queue;
+            queue.working = true;
+            queue.items.push(pending);
+            let mut held = Pending::new("held".into(), vec![], false);
+            held.held = true;
+            queue.items.push(held);
+            d.keep_queue(&old);
+            d.visit("/tasks/active".into());
+            assert!(d.connection.watching.contains(&old));
+            d.stream_update(Update::TaskMoved(old, key.space.clone(), false), cx);
+            assert!(d.connection.watching.contains(&key));
+            if restart {
+                d.connection.drafts = Drafts::default();
+                d.threads.clear();
+                d.connection.watching.clear();
+                d.connection.drafts = open();
+                d.restore_queues();
+                d.route_changed();
+                assert!(d.connection.watching.contains(&key));
+            }
+            let board = || {
+                let mut b = Board::demo();
+                b.tasks[3].key = key.clone();
+                b.spaces[1].supports_stop = true;
+                b
+            };
+            if !late_workspace {
+                d.receive(Update::Board(board()), cx);
+            }
+            let mut history = vec![Message::default(), Message {
+                metadata: serde_json::json!({
+                    "type": "agent_usage", "turnStartedAt": "2027-01-01T00:00:00Z"
+                }),
+                ..Default::default()
+            }];
+            if echoed {
+                history.push(Message { client_key: id.clone(), ..Default::default() });
+            }
+            d.stream_update(Update::Feed(key.clone(), 0, history, Default::default()), cx);
+            d.stream_update(Update::TaskRead(key.clone(), Some(DetailRead::Loaded)), cx);
+            if late_workspace {
+                d.receive(Update::Board(board()), cx);
+            }
+            let sent = || {
+                std::iter::from_fn(|| rx.try_recv().ok()).find_map(|cmd| match cmd {
+                    Command::Queued(k, text, files, client_key) => Some((k, text, files, client_key)),
+                    Command::Open(Some(_)) => panic!("the list should stay open"),
+                    _ => None,
+                })
+            };
+            assert!(sent().is_none(), "agent still busy");
+            let ended = Message {
+                metadata: serde_json::json!({
+                    "type": "agent_usage", "reportedAt": "2027-01-01T00:01:00Z"
+                }),
+                ..Default::default()
+            };
+            d.stream_update(Update::Feed(key.clone(), 1, vec![ended], Default::default()), cx);
+            assert_eq!(d.threads[&key].chat.queue.sending, !echoed);
+            d.stream_update(Update::TaskRead(key.clone(), Some(DetailRead::Loaded)), cx);
+            d.receive(Update::Reconnected, cx);
+            if !echoed {
+                let (to, text, files, client_key) = sent().unwrap();
+                assert_eq!(to, key);
+                assert_eq!(text, "waiting");
+                assert_eq!(client_key, id);
+                assert!(matches!(
+                    &files[..],
+                    [Upload::Stored { name, data, .. }] if name == "a.txt" && data.as_ref() == "SGk="
+                ));
+                d.receive(Update::QueueResult(key.clone(), None), cx);
+            }
+            assert!(sent().is_none());
+            assert_eq!(d.path, "/tasks/active");
+            assert!(d.connection.watching.is_empty());
+            assert_eq!(d.threads[&key].chat.queue.items.len(), 1);
+            assert!(d.threads[&key].chat.queue.items[0].held);
+            d.connection.drafts = Drafts::default();
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

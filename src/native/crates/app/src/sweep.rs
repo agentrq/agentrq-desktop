@@ -1021,7 +1021,7 @@ impl Harness {
                             .map(|v| v.machines.unwrap_or_default())
                             .map_err(screens::account::explain),
                     ),
-                    Command::Open(None)
+                    Command::WatchQueues(_) | Command::Open(None)
                     | Command::Team(_)
                     | Command::Picture(_)
                     | Command::People(_)

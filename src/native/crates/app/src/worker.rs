@@ -72,6 +72,8 @@ pub enum Command {
     AccountGone,
     Page(String, usize),
     Open(Option<Key>),
+    /// Personal conversations with replies waiting off screen.
+    WatchQueues(std::collections::HashSet<Key>),
     /// With the client key the server takes once.
     Queued(Key, String, Vec<Upload>, String),
     Machines,

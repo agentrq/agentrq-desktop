@@ -31,6 +31,9 @@ pub(super) async fn online(
     let live = Live::paged(api.clone())?;
     let mut events = live.subscribe();
     let mut state = Stream::default();
+    // Keep only the feed cursor for a waiting conversation. It must not
+    // become the selected task, mark it read or replace the window's links.
+    let mut waiting = HashMap::<Key, Stream>::new();
     enum Input {
         Live(Arc<Frame>),
         Request(Command),
@@ -218,7 +221,7 @@ pub(super) async fn online(
                     Err(e) => { let _ = out.send(Update::Notice(e.to_string())).await; }
                     Ok(effects) => {
                         if effects.reload { live.reload(); }
-                        if let Some(k) = effects.refresh && state.current.as_ref() == Some(&k) {
+                        if let Some(k) = effects.refresh && (state.current.as_ref() == Some(&k) || waiting.contains_key(&k)) {
                             live.open_task(&k.space, &k.id);
                         }
                         for update in effects.updates {
@@ -367,16 +370,19 @@ pub(super) async fn online(
                         .current
                         .as_ref()
                         .filter(|k| k.id == id && state.team.is_empty());
-                    let from = current.map(|k| k.space.as_str()).or_else(|| {
-                        latest
-                            .as_ref()?
-                            .state
-                            .tasks
-                            .get(id)?
-                            .task
-                            .workspace_id
-                            .as_deref()
-                    });
+                    let from = current
+                        .or_else(|| waiting.keys().find(|k| k.id == id))
+                        .map(|k| k.space.as_str())
+                        .or_else(|| {
+                            latest
+                                .as_ref()?
+                                .state
+                                .tasks
+                                .get(id)?
+                                .task
+                                .workspace_id
+                                .as_deref()
+                        });
                     if let Some(old) = from.filter(|old| *old != into && !into.is_empty()) {
                         moved |= current.is_some();
                         let key = Key {
@@ -477,17 +483,27 @@ pub(super) async fn online(
                     }
                     let _ = out.send(feed).await;
                 }
-                if state.team.is_empty()
-                    && let Some(key) = &state.current
-                    && let Some(read) = frame.state.detail_reads.get(&key.id)
-                {
-                    let update = match read {
-                        client::live::DetailRead::Moved(into) => {
-                            Update::TaskMoved(key.clone(), into.clone(), false)
-                        }
-                        _ => Update::TaskRead(key.clone(), Some(read.clone())),
-                    };
-                    let _ = out.send(update).await;
+                for (key, stream) in &mut waiting {
+                    if (stream.previous.is_empty()
+                        || previous
+                            .as_ref()
+                            .is_none_or(|f| feed_changed(f, &frame, key)))
+                        && let Some(feed) = stream.feed(&frame)
+                    {
+                        let _ = out.send(feed).await;
+                    }
+                }
+                let personal = state.current.iter().filter(|_| state.team.is_empty());
+                for key in personal.chain(waiting.keys()) {
+                    if let Some(read) = frame.state.detail_reads.get(&key.id) {
+                        let update = match read {
+                            client::live::DetailRead::Moved(into) => {
+                                Update::TaskMoved(key.clone(), into.clone(), false)
+                            }
+                            _ => Update::TaskRead(key.clone(), Some(read.clone())),
+                        };
+                        let _ = out.send(update).await;
+                    }
                 }
                 if frame.state.status == Status::Online
                     && let Some(error) = frame.errors.first()
@@ -667,10 +683,41 @@ pub(super) async fn online(
                     }
                     live.reload();
                 }
+                Command::WatchQueues(keys) => {
+                    waiting.retain(|key, _| {
+                        if keys.contains(key) {
+                            return true;
+                        }
+                        live.close_task(&key.id);
+                        false
+                    });
+                    let mut refresh_spaces = false;
+                    for key in keys {
+                        if waiting.contains_key(&key) {
+                            continue;
+                        }
+                        refresh_spaces |= latest
+                            .as_ref()
+                            .is_some_and(|f| !f.state.workspaces.contains_key(&key.space));
+                        live.open_task(&key.space, &key.id);
+                        waiting.insert(
+                            key.clone(),
+                            Stream {
+                                current: Some(key),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    if refresh_spaces {
+                        live.reload();
+                    }
+                }
                 Command::Open(key) => {
                     files.select(key.as_ref());
                     details = tokio::task::JoinSet::new();
-                    if let Some(previous) = state.current.take() {
+                    if let Some(previous) = state.current.take()
+                        && !waiting.keys().any(|key| key.id == previous.id)
+                    {
                         live.close_task(&previous.id);
                     }
                     state.current = key.clone();

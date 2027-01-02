@@ -255,7 +255,7 @@ enum Command {
     Resync,
     Sync(u64, Result<(bool, Vec<Workspace>, Vec<Window>)>),
     Plan(String, u64, Option<Plan>),
-    Moved(String, u64, String),
+    Located(String, u64, Result<Option<String>>),
     Detail(String, u64, Result<Box<routes::TaskDetailEnvelope>>),
     Connected,
     Down(Error),
@@ -339,6 +339,8 @@ struct Store {
     opened: HashMap<String, String>,
     workspace_changes: HashMap<String, u64>,
     reads: HashMap<String, u64>,
+    // Only completed, unsuccessful searches in this account.
+    missing: HashSet<String>,
     plan_reads: HashMap<String, u64>,
     // The rows loaded for each filter, which a paged client reads again.
     windows: HashMap<String, usize>,
@@ -421,6 +423,12 @@ impl Store {
             | "status.updated" => {
                 if let Some(id) = id {
                     let task = Task::deserialize(p)?;
+                    if e.kind == "task.created" {
+                        self.missing.remove(id);
+                        if !self.opened.contains_key(id) {
+                            self.reads.remove(id);
+                        }
+                    }
                     if e.kind == "task.created"
                         && let Some(into) = task.workspace_id.as_ref().filter(|w| !w.is_empty())
                         && self.opened.get(id).is_some_and(|old| old != into)
@@ -666,36 +674,58 @@ impl Store {
         t.plan = plan;
         self.state.changed.insert(id.into());
     }
+    /// Return the old workspace only when a 404 still needs a list search.
     fn apply_detail(
         &mut self,
-        id: String,
+        id: &str,
         rev: u64,
         result: Result<Box<routes::TaskDetailEnvelope>>,
-    ) -> Result<()> {
-        if self.reads.get(&id) != Some(&rev) {
-            return Ok(());
+    ) -> Result<Option<String>> {
+        if self.reads.get(id) != Some(&rev) {
+            return Ok(None);
         }
         let mut detail = match result {
             Ok(detail) => detail,
-            Err(error) => {
-                self.reads.remove(&id);
-                if matches!(error, Error::Http(404, _)) {
-                    self.opened.remove(&id);
-                    self.remove(&id);
+            Err(Error::Http(404, _)) => {
+                self.plan_reads.remove(id);
+                let old = self.opened.remove(id);
+                let known = self
+                    .state
+                    .tasks
+                    .get(id)
+                    .and_then(|t| t.task.workspace_id.clone())
+                    .filter(|space| !space.is_empty() && Some(space) != old.as_ref());
+                if let Some(into) = known {
+                    self.state
+                        .detail_reads
+                        .insert(id.into(), DetailRead::Moved(into));
+                } else {
+                    self.remove(id);
+                    self.state.detail_reads.insert(id.into(), DetailRead::Gone);
+                    if old.is_some() && !self.missing.contains(id) {
+                        // Keep the revision until the lookup finishes or is superseded.
+                        return Ok(old);
+                    }
                 }
+                self.reads.remove(id);
+                return Ok(None);
+            }
+            Err(error) => {
+                self.reads.remove(id);
                 self.state
                     .detail_reads
-                    .insert(id, DetailRead::failure(&error));
+                    .insert(id.into(), DetailRead::failure(&error));
                 return Err(error);
             }
         };
         let Some(task) = detail.task.take() else {
-            self.reads.remove(&id);
-            self.state.detail_reads.insert(id, DetailRead::Gone);
+            self.reads.remove(id);
+            self.state.detail_reads.insert(id.into(), DetailRead::Gone);
             return Err(Error::Invalid("missing task"));
         };
-        self.answer(&id, rev, task);
-        if let Some(t) = self.state.tasks.get_mut(&id) {
+        self.missing.remove(id);
+        self.answer(id, rev, task);
+        if let Some(t) = self.state.tasks.get_mut(id) {
             let t = Arc::make_mut(t);
             if t.draft_revision <= rev {
                 t.draft = detail.agent_draft;
@@ -705,8 +735,10 @@ impl Store {
             t.pano_docs = detail.pano_docs.unwrap_or_default();
             t.transitions = detail.state_transitions.unwrap_or_default();
         }
-        self.state.detail_reads.insert(id, DetailRead::Loaded);
-        Ok(())
+        self.state
+            .detail_reads
+            .insert(id.into(), DetailRead::Loaded);
+        Ok(None)
     }
 
     fn answer(&mut self, id: &str, rev: u64, mut task: Task) {
@@ -819,28 +851,27 @@ async fn sync(
     };
     Ok((has_archived, ws, vec![all]))
 }
-// An old notification may be the very first page after a restart. The
-// account list is paged and has no lookup by ID. Stop at the matching row,
-// the last page, or a server that does not advance its offset.
-async fn locate(api: &Api, id: &str) -> Option<String> {
-    let mut seen = HashSet::new();
-    for offset in (0usize..).step_by(50) {
+// Unfiltered tasks are ordered by creation, so an old conversation can
+// be far down the list even just after moving. Mixed statuses use activity
+// within priority groups. Keep the restarted (notstarted) group separate
+// so busy agents cannot crowd it out. Never walk the whole account.
+async fn locate(api: &Api, old: &str, id: &str) -> Result<Option<String>> {
+    for statuses in [
+        "ongoing,blocked,cron",
+        "notstarted,completed,rejected,paused",
+    ] {
         let page = routes::get_tasks()
-            .query("offset", offset)
+            .query("status", statuses)
             .query("limit", 50)
             .send(api)
-            .await
-            .ok()?
-            .tasks?;
-        let full = page.len() == 50;
-        if let Some(task) = page.iter().find(|t| t.id.as_deref() == Some(id)) {
-            return task.workspace_id.clone().filter(|s| !s.is_empty());
-        }
-        if !full || seen.insert(page.last()?.id.clone()?).is_some() {
-            break;
+            .await?
+            .tasks
+            .ok_or(Error::Invalid("no task list"))?;
+        if let Some(task) = page.into_iter().find(|t| t.id.as_deref() == Some(id)) {
+            return Ok(task.workspace_id.filter(|s| !s.is_empty() && s != old));
         }
     }
-    None
+    Ok(None)
 }
 
 fn detail(api: Api, tx: Sender, w: String, id: String, rev: u64) {
@@ -849,13 +880,7 @@ fn detail(api: Api, tx: Sender, w: String, id: String, rev: u64) {
             .send(&api)
             .await
             .map(Box::new);
-        if matches!(result, Err(Error::Http(404, _)))
-            && let Some(into) = locate(&api, &id).await.filter(|new| *new != w)
-        {
-            let _ = tx.send(Command::Moved(id, rev, into));
-        } else {
-            let _ = tx.send(Command::Detail(id, rev, result));
-        }
+        let _ = tx.send(Command::Detail(id, rev, result));
     });
 }
 async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, paged: bool) {
@@ -986,16 +1011,30 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                 thread.queued = thread.queued - thread.local_queue + n;
                 thread.local_queue = n;
             }
-            Some(Command::Moved(id, rev, into)) => {
+            Some(Command::Located(id, rev, result)) => {
                 if store.reads.get(&id) == Some(&rev) {
                     store.reads.remove(&id);
-                    store.opened.remove(&id);
-                    store.plan_reads.remove(&id);
-                    store.state.detail_reads.insert(id, DetailRead::Moved(into));
+                    match result {
+                        Ok(Some(into)) => {
+                            store.state.detail_reads.insert(id, DetailRead::Moved(into));
+                        }
+                        Ok(None) => {
+                            store.missing.insert(id);
+                        }
+                        Err(_) => {} // A transient failure is not a negative result.
+                    }
                 }
             }
             Some(Command::Detail(id, rev, result)) => {
-                match store.apply_detail(id, rev, result) {
+                match store.apply_detail(&id, rev, result) {
+                    Ok(Some(old)) => {
+                        let (api, tx) = (api.clone(), tx.clone());
+                        tokio::spawn(async move {
+                            let result = locate(&api, &old, &id).await;
+                            let _ = tx.send(Command::Located(id, rev, result));
+                        });
+                    }
+                    Ok(None) => {}
                     Err(Error::DatabaseAway) => {
                         // Keep the last good thread and use the existing resync
                         // timer to re-read open tasks after recovery.
@@ -1005,7 +1044,6 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                         retry_delay = sse::next_reconnect_delay(retry_delay);
                     }
                     Err(error) => errors.push(error),
-                    Ok(()) => {}
                 }
             }
             Some(Command::Sync(rev, result)) => {

@@ -493,6 +493,15 @@ impl Thread {
         let mut marks = messages.filter(|m| m.metadata["type"] == "agent_usage");
         (said, marks.next().and_then(marked_start))
     }
+    pub fn update_working(&mut self, board: &Board, key: &Key) {
+        self.chat.queue.working = board
+            .task(key)
+            .is_some_and(|task| task.status == "ongoing" && !task.human)
+            && board
+                .space(&key.space)
+                .is_some_and(|s| s.supports_stop && self.turn_active(s.connected, s.ends_turns));
+    }
+
     pub fn turn_active(&self, connected: bool, ends_turns: bool) -> bool {
         if !connected
             || self

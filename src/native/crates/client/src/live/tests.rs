@@ -527,12 +527,10 @@ fn filtered_pages_are_partial_and_keep_concurrent_changes() {
 fn only_current_detail_reads_reach_the_next_frame() {
     let mut store = Store::default();
     store.reads.insert("t".into(), 2);
-    store
-        .apply_detail("t".into(), 1, Err(Error::Timeout))
-        .unwrap();
+    store.apply_detail("t", 1, Err(Error::Timeout)).unwrap();
     assert!(store.state.detail_reads.is_empty());
     assert!(matches!(
-        store.apply_detail("t".into(), 2, Ok(Box::default())),
+        store.apply_detail("t", 2, Ok(Box::default())),
         Err(Error::Invalid("missing task"))
     ));
     let frame = store.frame(vec![], vec![]);
@@ -542,10 +540,13 @@ fn only_current_detail_reads_reach_the_next_frame() {
     store.thread("t");
     store.opened.insert("t".into(), "w".into());
     store.reads.insert("t".into(), 3);
-    assert!(matches!(
-        store.apply_detail("t".into(), 3, Err(Error::Http(404, Value::Null))),
-        Err(Error::Http(404, _))
-    ));
+    assert_eq!(
+        store
+            .apply_detail("t", 3, Err(Error::Http(404, Value::Null)))
+            .unwrap()
+            .as_deref(),
+        Some("w")
+    );
     assert!(!store.opened.contains_key("t"));
     assert!(!store.state.tasks.contains_key("t"));
     assert_eq!(store.state.detail_reads["t"], DetailRead::Gone);
@@ -654,11 +655,110 @@ fn a_late_delete_does_not_cancel_the_new_detail_read_even_before_creation() {
         ))
         .unwrap();
         assert!(!s.reads.contains_key("t"));
-        s.apply_detail("t".into(), 7, Err(Error::Http(404, Value::Null)))
+        s.apply_detail("t", 7, Err(Error::Http(404, Value::Null)))
             .unwrap();
         assert_eq!(
             s.state.tasks["t"].task.workspace_id.as_deref(),
             Some("next")
         );
     }
+}
+
+#[tokio::test]
+async fn a_deleted_task_in_a_large_account_is_gone_before_the_bounded_search_finishes() {
+    use crate::test_server::{Step, TestServer, reply, send};
+    let server = TestServer::start(|r| match r.target.split('?').next().unwrap() {
+        "/api/v1/events/stream" => vec![
+            send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"),
+            Step::Wait(30_000),
+        ],
+        "/api/v1/workspaces" => reply("200 OK", &[], r#"{"workspaces":[{"id":"w"}]}"#),
+        "/api/v1/tasks" if r.target.contains("limit=50") => {
+            let offset = r
+                .target
+                .split("offset=")
+                .nth(1)
+                .and_then(|s| s.split('&').next()?.parse().ok())
+                .unwrap_or(0);
+            let tasks: Vec<_> = (0..5000)
+                .skip(offset)
+                .take(50)
+                .map(|i| json!({"id":format!("other{i}")}))
+                .collect();
+            let mut answer = reply("200 OK", &[], &json!({"tasks":tasks}).to_string());
+            if r.target.contains("ongoing") {
+                answer.insert(0, Step::Wait(300));
+            }
+            answer
+        }
+        "/api/v1/tasks" => reply(
+            "200 OK",
+            &[],
+            r#"{"tasks":[{"id":"known","workspaceId":"fork"}]}"#,
+        ),
+        _ => reply("404 Not Found", &[], "{}"),
+    })
+    .await;
+    let searches = || {
+        server
+            .requests()
+            .iter()
+            .filter(|r| r.target.contains("limit=50"))
+            .count()
+    };
+    let live = Live::paged(Api::new(&server.url).unwrap()).unwrap();
+    let mut frames = live.subscribe();
+    timeout(Duration::from_secs(8), async {
+        while !frames
+            .recv()
+            .await
+            .unwrap()
+            .state
+            .tasks
+            .contains_key("known")
+        {}
+        live.open_task("w", "known");
+        loop {
+            let frame = frames.recv().await.unwrap();
+            if let Some(read) = frame.state.detail_reads.get("known") {
+                assert_eq!(*read, DetailRead::Moved("fork".into()));
+                assert!(frame.state.tasks.contains_key("known"));
+                assert_eq!(searches(), 0);
+                break;
+            }
+        }
+        for visit in 0..3 {
+            live.open_task("w", "deleted");
+            loop {
+                let frame = frames.recv().await.unwrap();
+                if let Some(read) = frame.state.detail_reads.get("deleted") {
+                    assert_eq!(read, &DetailRead::Gone);
+                    break;
+                }
+            }
+            if visit == 0 {
+                assert!(searches() < 2);
+                while searches() < 2 {
+                    sleep(Duration::from_millis(10)).await;
+                }
+            }
+            sleep(Duration::from_millis(100)).await;
+            live.reload();
+            while !frames.recv().await.unwrap().state.changed.contains("known") {}
+            assert_eq!(searches(), 2);
+            // Only explicit visits read the deleted task or its plan.
+            let requests = server.requests();
+            for suffix in ["deleted", "deleted/plan"] {
+                assert_eq!(
+                    requests
+                        .iter()
+                        .filter(|r| r.target.ends_with(suffix))
+                        .count(),
+                    visit + 1
+                );
+            }
+        }
+    })
+    .await
+    .unwrap();
 }

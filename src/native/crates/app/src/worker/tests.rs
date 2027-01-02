@@ -1014,11 +1014,13 @@ async fn moved_task_old_links_use_the_account_list_or_the_team_detail_by_id() {
     for team in [false, true] {
         let server = TestServer::start(|r| match r.target.split('?').next().unwrap() {
             "/api/v1/workspaces/w/tasks/t" => reply("404 Not Found", &[], "{}"),
-            "/api/v1/tasks" if r.target.contains("offset=50") => reply(
-                "200 OK",
-                &[],
-                r#"{"tasks":[{"id":"t","workspaceId":"fork"}]}"#,
-            ),
+            "/api/v1/tasks" if r.target.contains("notstarted") && r.target.contains("limit=50") => {
+                reply(
+                    "200 OK",
+                    &[],
+                    r#"{"tasks":[{"id":"t","workspaceId":"fork"}]}"#,
+                )
+            }
             "/api/v1/tasks" if r.target.contains("limit=50") => reply(
                 "200 OK",
                 &[],
@@ -1053,7 +1055,14 @@ async fn moved_task_old_links_use_the_account_list_or_the_team_detail_by_id() {
 #[tokio::test]
 async fn moved_task_follows_another_sender_in_both_event_orders() {
     use crate::shell::actions::test_server::send;
-    for delete_first in [true, false] {
+    for (delete_first, background) in [(true, false), (false, false), (true, true), (false, true)] {
+        let subscribe = |key| {
+            if background {
+                Command::WatchQueues([key].into())
+            } else {
+                Command::Open(Some(key))
+            }
+        };
         let server = TestServer::start(move |request| match request.target.split('?').next().unwrap() {
             "/api/v1/events/stream" => {
                 let created = r#"data: {"type":"task.created","payload":{"id":"t","workspaceId":"fork"}}"#;
@@ -1077,14 +1086,20 @@ async fn moved_task_follows_another_sender_in_both_event_orders() {
             _=>config()
         }).await;
         let mut moves = 0;
-        drive(&server, vec![Command::Open(Some(key()))], |u, tx| {
+        let mut loaded = false;
+        drive(&server, vec![subscribe(key())], |u, tx| {
             match u {
                 Update::TaskMoved(mut from, into, false) => {
                     assert_eq!(from, key());
                     assert_eq!(into, "fork");
                     moves += 1;
                     from.space = into;
-                    tx.try_send(Command::Open(Some(from))).unwrap();
+                    tx.try_send(subscribe(from)).unwrap();
+                }
+                Update::TaskRead(k, Some(client::live::DetailRead::Loaded))
+                    if k.space == "fork" =>
+                {
+                    loaded = true;
                 }
                 Update::Feed(k, _, rows, _) => {
                     return k.space == "fork" && rows.iter().any(|m| m.text == "Still open");
@@ -1095,6 +1110,7 @@ async fn moved_task_follows_another_sender_in_both_event_orders() {
         })
         .await;
         assert_eq!(moves, 1);
+        assert!(loaded);
         let requests = server.requests();
         let opened = requests
             .iter()
