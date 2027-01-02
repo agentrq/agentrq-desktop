@@ -213,6 +213,7 @@ impl Desktop {
         p: Palette,
         cx: &Context<Self>,
     ) -> Div {
+        let p = p.on(theme::Interaction::Menu);
         let folded = self.collapsed && !self.menu;
         let width = px(if self.menu { 264. } else { 240. });
         let edge = if self.dark { p.line } else { 0xf3f4f6 };

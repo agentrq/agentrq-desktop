@@ -417,15 +417,10 @@ impl RenderOnce for Pill {
             p.line
         };
         let edge = if dark { p.rail } else { p.line };
-        let ring = if !self.chat && p.ring == DARK.ring {
-            0xffffff33
-        } else {
-            p.ring
-        };
         crate::motion::Hover(("segment-ink", self.index).into(), move |t| {
             self.control
                 .text_color(rgb(pill_ink(p, self.chat, self.disabled, t, amount)))
-                .focus_visible(move |d| d.shadow(crate::theme::ring(ring, 2.)))
+                .focus_visible(move |d| crate::rows::focus_ring(d.text_color(rgb(p.ink))))
                 .when(amount > 0., |d| {
                     let mut shadow = crate::theme::shadow_sm();
                     for layer in &mut shadow {
@@ -1256,7 +1251,9 @@ impl Render for Select {
                     self.label.clone(),
                     // A regular form field keeps its surface when hovered.
                     if form_field {
-                        p.on(crate::theme::Interaction::Selected)
+                        p.on(Interaction::Selected)
+                    } else if self.compact && self.paired_arrows {
+                        p.on(Interaction::Menu)
                     } else {
                         p
                     },
@@ -1424,7 +1421,7 @@ impl Render for Select {
                     button(
                         i,
                         item.name.clone(),
-                        p,
+                        p.on(Interaction::Menu),
                         cx.listener(move |v, _, w, cx| v.pick(i, w, cx)),
                     )
                     .role(Role::ListBoxOption)
@@ -1451,7 +1448,10 @@ impl Render for Select {
                                     .truncate(),
                             )
                             .when(!item.detail.is_empty(), |d| {
-                                d.child(text(item.detail.clone(), 10., 14., p.quiet).truncate())
+                                d.child(
+                                    text(item.detail.clone(), 10., 14., p.control_text())
+                                        .truncate(),
+                                )
                             }),
                     )
                     .when(self.picker.selected == i, |d| {
@@ -1509,7 +1509,7 @@ mod navigation {
                     .map(|name| Choice {
                         id: name.into(),
                         name: name.into(),
-                        detail: String::new(),
+                        detail: format!("{name} model"),
                     })
                     .collect(),
                 "Fast",
@@ -1530,6 +1530,7 @@ mod navigation {
         cx.update(|_, app| {
             let v = view.read(app);
             assert_eq!(v.selected().unwrap().id, "Default");
+            assert_eq!(v.selected().unwrap().detail, "Default model");
             assert!(!v.picker.open)
         })
     }

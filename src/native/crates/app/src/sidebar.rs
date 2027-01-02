@@ -751,6 +751,7 @@ impl Desktop {
                 move |t, _, _| t.visit(path.clone()),
             )
             .aria_selected(active)
+            .when(!active, |d| d.text_color(rgb(p.control_text())))
             .gap(px(10.))
             .px(px(8.))
             .h(px(28.))

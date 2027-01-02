@@ -167,6 +167,7 @@ fn terminal(data: &Value) -> Option<String> {
 impl Desktop {
     pub(in crate::shell) fn session_options(&self, compact: bool, p: Palette, cx: &Cx) -> Div {
         let id = segment(&self.path, "workspaces");
+        let p = p.on(theme::Interaction::Row);
         let mut menu = column().flex_none();
         if self
             .work

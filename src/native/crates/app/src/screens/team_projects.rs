@@ -630,9 +630,11 @@ fn project_row(
     let palette = p.p.on(ui::theme::Interaction::ProjectRow);
     let (fill, alpha) = palette.hover_layer();
     let lead = s(&project["lead"]["name"]);
+    let button = ui::motion::control(palette, 6.).id(path.clone());
+    #[cfg(test)]
+    let button = ui::rows::watch_target(button, name.to_owned());
     div().mx(px(-8.)).child(
-        div()
-            .id(path.clone())
+        button
             .debug_selector(|| format!("project-{name}"))
             .px(px(8.))
             .role(Role::Button)
@@ -648,7 +650,6 @@ fn project_row(
             .rounded(px(6.))
             .cursor_pointer()
             .hover(|s| s)
-            .child(ui::motion::control(palette, 6.))
             .focus_visible(move |d| d.bg(rgb(fill).alpha(alpha)))
             .child(
                 div()

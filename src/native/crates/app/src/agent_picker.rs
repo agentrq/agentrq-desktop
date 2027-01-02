@@ -928,15 +928,7 @@ fn row() -> Div {
     div().flex().items_center().min_w_0()
 }
 fn button(id: String, label: String, p: Palette) -> Stateful<Div> {
-    picker_button(id, label, p, p.focus_edge())
-}
-fn rail_button(id: String, label: String, p: Palette) -> Stateful<Div> {
-    picker_button(id, label, p, ui::theme::LIGHT.focus_edge())
-}
-fn picker_button(id: String, label: String, p: Palette, edge: u32) -> Stateful<Div> {
-    ui::rows::pressable(id, label, p)
-        .flex_none()
-        .focus_visible(move |d| d.shadow(ui::theme::ring((edge << 8) | 255, 1.)))
+    ui::rows::pressable(id, label, p).flex_none()
 }
 fn header(p: Palette) -> Div {
     row()
@@ -1010,7 +1002,7 @@ impl Picker {
             let tile = if dark { 0x27272a } else { 0xffffff };
             let palette = p.selectable(active || disabled.is_some(), Interaction::AgentRail);
             rail = rail.child(
-                rail_button(format!("agent-{id}"), tip.clone(), palette)
+                button(format!("agent-{id}"), tip.clone(), palette)
                     .role(Role::RadioButton)
                     .aria_selected(active)
                     .tooltip(ui::tooltip::title(tip.clone()))
@@ -1066,7 +1058,7 @@ impl Picker {
         if self.disabled("acp").is_none() {
             let palette = p.selectable(self.adding, Interaction::AgentRail);
             rail = rail.child(
-                rail_button("add-agent".into(), "Add an agent".into(), palette)
+                button("add-agent".into(), "Add an agent".into(), palette)
                     .aria_expanded(self.adding)
                     .size(px(35.))
                     .justify_center()
@@ -1117,10 +1109,13 @@ impl Picker {
             })
             .when_some(tip, |d, msg| d.tooltip(ui::tooltip::title(msg.clone())))
             .child(
-                line(label.to_owned(), if active { p.ink } else { p.quiet })
-                    .min_w_0()
-                    .flex_1()
-                    .truncate(),
+                line(
+                    label.to_owned(),
+                    if active { p.ink } else { p.control_text() },
+                )
+                .min_w_0()
+                .flex_1()
+                .truncate(),
             )
             .when(active, |d| d.child(icon(CHECK, 14., p.ink)))
             .on_click(cx.listener(move |t, _, _, cx| t.set(key, value.clone(), cx)))

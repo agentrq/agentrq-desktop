@@ -121,11 +121,45 @@ pub fn click_option(win: &mut VisualTestContext, label: &'static str) {
     win.simulate_click(pos, Default::default());
 }
 
+/// Headless windows support pixel capture but lack VisualTestContext::debug_bounds.
+/// Record the inner bounds of named controls and the first keyboard event recipient.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Default)]
+pub struct PaintedTargets {
+    pub bounds: Vec<(SharedString, Bounds<Pixels>)>,
+    pub focused: Option<SharedString>,
+}
+#[cfg(any(test, feature = "test-support"))]
+impl Global for PaintedTargets {}
+
 /// Give custom options and buttons the same test-only hit probe.
 #[cfg(any(test, feature = "test-support"))]
 pub fn watch_target(control: Stateful<Div>, label: impl Into<SharedString>) -> Stateful<Div> {
     let target = label.into();
+    let name = target.clone();
+    let focused = target.clone();
     control
+        .on_key_down(move |_, _, cx| {
+            if cx.has_global::<PaintedTargets>() {
+                cx.global_mut::<PaintedTargets>()
+                    .focused
+                    .get_or_insert_with(|| focused.clone());
+            }
+        })
+        .child(
+            canvas(
+                move |bounds, _, cx| {
+                    if cx.has_global::<PaintedTargets>() {
+                        cx.global_mut::<PaintedTargets>()
+                            .bounds
+                            .push((name, bounds));
+                    }
+                },
+                |_, _, _, _| (),
+            )
+            .absolute()
+            .inset_0(),
+        )
         .debug_selector(|| target.to_string())
         .on_mouse_move(move |_, _, cx| {
             if cx.has_global::<PointerTarget>() {
@@ -143,7 +177,11 @@ pub fn pressable(
     p: Palette,
 ) -> Stateful<Div> {
     let label = label.into();
-    let control = crate::scale::target(div(), id);
+    let base = match p.interaction {
+        Interaction::Selected | Interaction::Tab => div(),
+        _ => crate::motion::control(p, RADIUS),
+    };
+    let control = crate::scale::target(base, id);
     #[cfg(any(test, feature = "test-support"))]
     let control = watch_target(control, label.clone());
     control
@@ -162,10 +200,6 @@ pub fn pressable(
             | crate::theme::Interaction::Danger => s.text_color(rgb(p.hover_ink())),
             _ => s,
         })
-        .when(
-            !matches!(p.interaction, Interaction::Selected | Interaction::Tab),
-            |d| d.child(crate::motion::control(p, RADIUS)),
-        )
         .focus_visible(focus_ring)
 }
 /// Drops the later clicks of a double click. An answered card goes and the

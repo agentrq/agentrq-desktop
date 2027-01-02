@@ -337,7 +337,7 @@ impl Desktop {
                     button(
                         ("machine-result", i),
                         format!("{name}, {status}"),
-                        p,
+                        p.on(theme::Interaction::Row),
                         cx,
                         move |t, _, _| {
                             t.dismiss();
@@ -383,7 +383,7 @@ impl Desktop {
                         format!("{n} agent{}", if n == 1 { "" } else { "s" }),
                         11.,
                         16.5,
-                        p.muted,
+                        p.control_text(),
                     ))
                     .when(m.enabled != Some(true), |d| {
                         d.child(key("OFF").text_color(rgb(0xd97706)).opacity(0.7))
@@ -747,9 +747,13 @@ impl Desktop {
                         let pointer = key.clone();
                         let keyboard = key.clone();
                         panel = panel.child(
-                            button(status, status, p, cx, move |t, _, _| {
-                                t.choose_task_status(&pointer, status)
-                            })
+                            button(
+                                status,
+                                status,
+                                p.on(theme::Interaction::Row),
+                                cx,
+                                move |t, _, _| t.choose_task_status(&pointer, status),
+                            )
                             .on_key_down(cx.listener(move |t, e: &KeyDownEvent, w, cx| {
                                 if matches!(e.keystroke.key.as_str(), "enter" | "space") {
                                     w.prevent_default();
