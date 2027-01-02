@@ -701,6 +701,56 @@ impl Data {
             "workspaces/w1/skills/pictures/files/SKILL.md" => {
                 json!({"file":{"content":"![Blue sky](/api/v1/pano/images/files/pic)"}})
             }
+            "pano/gallery" => {
+                let messages = json!([{"version":"1.0","createSurface":{"surfaceId":"note","components":[
+                {"id":"root","component":"Column","children":["first","second"]},
+                {"id":"first","component":"Image","description":"Hill","url":"attachment:lake.jpg"},
+                {"id":"second","component":"Image","description":"Cloud","url":"/storage/note.jpg"}
+                ]}}]);
+                json!({"doc":{"id":"gallery","title":"Photo","markdown":format!("```a2ui\n{messages}\n```"),"files":[{"id":"one","filename":"lake.jpg"},{"id":"two","filename":"cloud.jpg","url":"/storage/note.jpg"}]}})
+            }
+            "workspaces/w1/tasks/gallery" | "workspaces/w1/tasks/ask" => {
+                let task = path.rsplit('/').next().unwrap();
+                let components = json!([
+                  {"id":"root","component":"Tabs","tabs":[{"title":"Views","child":"list"},{"title":"Poster","child":"movie"}]},
+                  {"id":"list","component":"List","children":["column"]},
+                  {"id":"column","component":"Column","children":["lake","ridge","snow"]},
+                  {"id":"lake","component":"Image","description":"Lake","url":"attachment:lake.jpg","variant":"smallFeature"},
+                  {"id":"ridge","component":"Image","description":"Ridge","url":"/storage/ridge.jpg","variant":"smallFeature"},
+                  {"id":"snow","component":"Image","description":"Snow","url":format!("/api/v1/workspaces/w1/tasks/{task}/attachments/three"),"variant":"smallFeature"},
+                  {"id":"movie","component":"Video","description":"Mountain film","url":"attachment:film.mp4","posterUrl":"attachment:lake.jpg"}
+                ]);
+                let ask = task == "ask";
+                let mut metadata = json!({"type":"a2ui","messages":[{"createSurface":{"surfaceId":"views","components":components}}]});
+                if ask {
+                    metadata["type"] = json!("elicitation_request");
+                    metadata["mode"] = json!("a2ui");
+                }
+                json!({"task":{"id":task,"workspaceId":"w1","title":"Gallery","status":"ongoing","messages":[{"id":"views","sender":"agent","metadata":metadata,"attachments":[
+                    {"id":"one","filename":"lake.jpg","mimeType":"image/jpeg"},
+                    {"id":"two","filename":"ridge.jpg","url":"/storage/ridge.jpg","mimeType":"image/jpeg"},
+                    {"id":"three","filename":"snow.jpg","mimeType":"image/jpeg"},
+                    {"id":"four","filename":"film.mp4","mimeType":"video/mp4"}
+                ]}]}})
+            }
+            "pano/gallery/files/one" | "workspaces/w1/tasks/ask/attachments/one"
+                if state == Changed =>
+            {
+                return reply("403 Forbidden", &[], "");
+            }
+            "pano/gallery/files/one"
+            | "pano/gallery/files/two"
+            | "workspaces/w1/tasks/ask/attachments/one"
+            | "workspaces/w1/tasks/ask/attachments/two"
+            | "workspaces/w1/tasks/ask/attachments/three"
+            | "workspaces/w1/tasks/gallery/attachments/one"
+            | "workspaces/w1/tasks/gallery/attachments/two"
+            | "workspaces/w1/tasks/gallery/attachments/three" => {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                // Generated 8 x 5 JPEG.
+                let bytes=STANDARD.decode("/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAFAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAeEAABBAEFAAAAAAAAAAAAAAACAAEEEQMFBzFRof/EABQBAQAAAAAAAAAAAAAAAAAAAAX/xAAXEQADAQAAAAAAAAAAAAAAAAAAAREh/9oADAMBAAIRAxEAPwCHG3S1uNDtwj5jOwd8o31xVP6iIkVgFEf/2Q==").unwrap();
+                return vec![Step::Send(format!("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",bytes.len()).into_bytes()),Step::Send(bytes)];
+            }
             "workspaces/w1/tasks/photos" => {
                 json!({"task":{"id":"photos","workspaceId":"w1","title":"Photos","status":"notstarted","body":"![Blue sky](sky.png)","attachments":[{"filename":"sky.png","id":"original","mimeType":"image/png"}],"messages":[{"id":"comment","sender":"agent","text":"![More sky](attachment:cloud.png)","attachments":[{"filename":"cloud.png","id":"reply","mimeType":"image/png"}]}]}})
             }
@@ -2774,5 +2824,88 @@ fn navigation_machine_dialog_keeps_the_indicator_centered_on_resize(cx: &mut Tes
         let mark = win.debug_bounds("loading-sign").unwrap();
         let delta = area.center() - mark.center();
         assert!(delta.x.abs() <= gpui::px(1.) && delta.y.abs() <= gpui::px(1.));
+    }
+}
+
+#[gpui::test]
+fn gallery_images(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    let (app, win, rx) = h.open(cx, "/workspaces/w1/tasks/gallery", h.board().unwrap());
+    win.simulate_resize(gpui::size(px(1200.), px(1000.)));
+    let tree = h.settle(&app, win, &rx);
+    for label in ["Lake", "Ridge", "Snow"] {
+        assert!(buttons(&tree).any(|b| b == label));
+    }
+    for selector in ["image:Lake", "image:Ridge", "image:Snow"] {
+        let b = win.debug_bounds(selector).unwrap();
+        assert_eq!(b.size, gpui::size(px(128.), px(72.)));
+    }
+    assert!(focus(win, &tree, "Poster"));
+    activate(win, 1);
+    let tree = h.settle(&app, win, &rx);
+    assert!(buttons(&tree).any(|b| b == "Mountain film"));
+    assert!(win.debug_bounds("poster:Mountain film").is_some());
+    assert!(focus(win, &tree, "Views"));
+    activate(win, 1);
+    let tree = h.settle(&app, win, &rx);
+    assert!(focus(win, &tree, "Pin card under the timeline"));
+    activate(win, 1);
+    let tree = h.settle(&app, win, &rx);
+    assert!(buttons(&tree).filter(|b| *b == "Lake").count() >= 2);
+}
+
+#[gpui::test]
+fn gallery_question_and_note(cx: &mut TestAppContext) {
+    for path in ["/workspaces/w1/tasks/ask", "/pano/gallery"] {
+        let h = Harness::new();
+        let note = path.starts_with("/pano");
+        h.mode(Changed);
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1200.), px(1400.)));
+        let tree = h.settle(&app, win, &rx);
+        if note {
+            assert!(focus(win, &tree, "Try again"), "{:?}", names(&tree, path));
+            let before = win.debug_bounds("image:Cloud").unwrap();
+            h.mode(Normal);
+            activate(win, 1);
+            let tree = h.settle(&app, win, &rx);
+            assert!(buttons(&tree).any(|b| b == "Hill"));
+            assert_eq!(before, win.debug_bounds("image:Cloud").unwrap());
+        } else {
+            assert!(
+                win.debug_bounds("image:Ridge").is_some(),
+                "{:?}",
+                names(&tree, path)
+            );
+            let key = Key::from_path(path).unwrap();
+            app.update(win, |d, cx| {
+                d.threads[&key].list.scroll_to(gpui::ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(0.),
+                });
+                cx.notify();
+            });
+            let tree = h.settle(&app, win, &rx);
+            let before = win.debug_bounds("image:Ridge").unwrap();
+            assert!(focus(win, &tree, "Try again"));
+            h.mode(Normal);
+            activate(win, 1);
+            h.settle(&app, win, &rx);
+            assert_eq!(before, win.debug_bounds("image:Ridge").unwrap());
+            let start = h.count();
+            let target = win.debug_bounds("image:Lake").unwrap().center();
+            win.simulate_mouse_move(target, None, Default::default());
+            win.simulate_click(target, Default::default());
+            win.update(|_, cx| {
+                let d = app.read(cx);
+                assert!(
+                    d.pending_file.is_some() || d.panel,
+                    "{target:?} {:?} {:?}",
+                    d.toast,
+                    d.preview.is_some()
+                );
+            });
+            assert_eq!(start, h.count());
+        }
     }
 }

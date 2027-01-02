@@ -790,6 +790,7 @@ impl Card {
             "Text" => {
                 if let Some(doc) = &n.document {
                     let mut text = v.clone();
+                    text.inline_image = None;
                     text.markdown_size = Some(if v.markdown_size == Some(10.) {
                         10.
                     } else if c["variant"] == "caption" {
@@ -1232,18 +1233,19 @@ impl Card {
             "Image" | "Video" | "AudioPlayer" => {
                 let url = string(&c["url"]);
                 let alt = string(&c["description"]);
-                if name == "Image" {
-                    if let Some(image) = (v.image)(&url) {
-                        d = d.child(img(image).max_w_full().rounded(px(6.)))
-                    }
-                } else {
+                if name != "Image" {
                     d = d.w_full().max_w(px(576.)).flex().flex_col().gap(px(4.));
                     if name == "AudioPlayer" && !alt.is_empty() {
                         d = d.child(ui::rows::text(alt.clone(), 11., 16.5, p.quiet).truncate());
                     }
                 }
-                if let Some(source) = media_source(&url, &v.media) {
-                    if name == "AudioPlayer"
+                if let Some((index, source)) = media_source(&url, &v.media) {
+                    if name == "Image"
+                        && let Some(resolve) = &v.card_image
+                    {
+                        let style = ImageStyle::new(&c["variant"], &c["fit"]);
+                        d = style.frame(d).child(resolve(index, &alt, style));
+                    } else if name == "AudioPlayer"
                         && let Some(player) = v
                             .audio
                             .as_ref()
@@ -1252,17 +1254,35 @@ impl Card {
                         d = d.child(player);
                     } else if name == "Video" {
                         let poster = string(&c["posterUrl"]);
-                        let image = media_source(&poster, &v.media).and_then(|s| {
-                            (v.image)(&poster)
-                                .map(|img_src| img(img_src).max_w_full().into_any_element())
-                                .or_else(|| v.poster.as_ref()?(s.strip_prefix("attachment:")?))
+                        let image = media_source(&poster, &v.media).and_then(|(index, _)| {
+                            let style = ImageStyle::new(&json!("largeFeature"), &json!("contain"));
+                            Some(style.frame(div()).child(v.card_image.as_ref()?(
+                                index,
+                                &alt,
+                                ImageStyle {
+                                    poster: true,
+                                    ..style
+                                },
+                            )))
                         });
-                        d=d.child(ui::rows::button(("video",i),"Play video",p,move|_,w,cx|send(Action::Media(source.clone()),w,cx))
-                            .relative().justify_center().w_full().min_h(px(150.)).rounded(px(8.)).overflow_hidden().bg(rgb(0))
-                            .children(image)
-                            .child(div().absolute().inset_0().flex().items_center().justify_center().child(
-                            div().rounded_full().bg(rgba(0x252525dd)).size(px(48.)).flex().items_center().justify_center()
-                              .child(ui::icons::icon(r#"<path d="M7 4l13 8-13 8z" fill="currentColor"/>"#,24.,0xffffff)))));
+                        let label = if alt.is_empty() {
+                            "Play video".to_owned()
+                        } else {
+                            alt
+                        };
+                        d = d.child(
+                            ui::rows::button(("video", i), label, p, move |_, w, cx| {
+                                send(Action::Media(source.clone()), w, cx)
+                            })
+                            .relative()
+                            .justify_center()
+                            .w_full()
+                            .min_h(px(150.))
+                            .rounded(px(8.))
+                            .overflow_hidden()
+                            .bg(rgb(0))
+                            .child(image.unwrap_or_else(play_overlay)),
+                        );
                     } else {
                         let label = match name {
                             "AudioPlayer" => "Open audio".to_owned(),
@@ -1273,7 +1293,7 @@ impl Card {
                             send(Action::Media(source.clone()), w, cx)
                         }));
                     }
-                } else if name != "Image" || (v.image)(&url).is_none() {
+                } else {
                     let fallback = match name {
                         "AudioPlayer" => "Audio not shown",
                         "Video" => "Video not shown",
@@ -1438,24 +1458,129 @@ fn track(f: f32, groove: u32, fill: u32) -> Div {
         .bg(rgb(groove))
         .child(div().h_full().rounded_full().w(relative(f)).bg(rgb(fill)))
 }
-// Never pass an arbitrary URL to an opener. The host fetches by attachment ID.
-fn media_source(url: &str, files: &[(String, String)]) -> Option<String> {
+/// Show play only when the poster has loaded, leaving retries unobstructed.
+pub fn play_overlay() -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .rounded_full()
+                .bg(rgba(0x252525dd))
+                .size(px(48.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(ui::icons::icon(
+                    r#"<path d="M7 4l13 8-13 8z" fill="currentColor"/>"#,
+                    24.,
+                    0xffffff,
+                )),
+        )
+}
+
+/// Reserve the same box before and after decode. Attachments have no dimensions.
+#[derive(Clone, Copy)]
+pub struct ImageStyle {
+    width: f32,
+    fixed: bool,
+    header: bool,
+    pub avatar: bool,
+    pub fit: fn() -> ObjectFit,
+    pub poster: bool,
+}
+impl ImageStyle {
+    fn new(variant: &V, fit: &V) -> Self {
+        let avatar = variant == "avatar";
+        let header = variant == "header";
+        Self {
+            avatar,
+            header,
+            poster: false,
+            fixed: avatar || variant == "icon",
+            width: match variant.as_str() {
+                Some("icon") => 24.,
+                Some("avatar") => 40.,
+                Some("smallFeature") => 128.,
+                Some("largeFeature") => 576.,
+                _ => 320.,
+            },
+            fit: match fit.as_str() {
+                Some("cover") => || ObjectFit::Cover,
+                Some("contain") => || ObjectFit::Contain,
+                Some("none") => || ObjectFit::None,
+                Some("scaleDown") => || ObjectFit::ScaleDown,
+                Some("fill") => || ObjectFit::Fill,
+                _ if avatar || header => || ObjectFit::Cover,
+                _ => || ObjectFit::Contain,
+            },
+        }
+    }
+    fn frame(self, d: Div) -> Div {
+        if self.fixed {
+            d.size(px(self.width)).flex_none()
+        } else if self.header {
+            d.w_full().h(px(192.))
+        } else {
+            d.w_full().max_w(px(self.width)).aspect_ratio(16. / 9.)
+        }
+    }
+}
+// Never pass an arbitrary URL to an opener. Resolve the exact listed file by index
+// so two files with the same name can still be distinguished by their URLs.
+fn media_source(url: &str, files: &[(String, String)]) -> Option<(usize, String)> {
     if url.is_empty() {
         return None;
     }
     files
         .iter()
-        .find(|(name, path)| {
+        .enumerate()
+        .find(|(_, (name, path))| {
             !name.is_empty()
                 && (url.strip_prefix("attachment:") == Some(name.as_str()) || url == path)
         })
-        .map(|(name, _)| format!("attachment:{name}"))
+        .map(|(index, (name, _))| (index, format!("attachment:{name}")))
+}
+#[std::prelude::v1::test]
+fn image_variants_reserve_space_and_honor_fit() {
+    let style = |variant: &str, fit: &str| ImageStyle::new(&json!(variant), &json!(fit));
+    for (name, width, fixed) in [
+        ("icon", 24., true),
+        ("avatar", 40., true),
+        ("smallFeature", 128., false),
+        ("mediumFeature", 320., false),
+        ("", 320., false),
+        ("largeFeature", 576., false),
+    ] {
+        let s = style(name, "");
+        assert_eq!((s.width, s.fixed), (width, fixed));
+        assert_eq!(s.avatar, name == "avatar");
+        assert_eq!(matches!((s.fit)(), ObjectFit::Cover), s.avatar);
+        let _ = s.frame(div());
+    }
+    let header = style("header", "");
+    assert!(header.header && matches!((header.fit)(), ObjectFit::Cover));
+    let _ = header.frame(div());
+    assert!(matches!(
+        (style("header", "contain").fit)(),
+        ObjectFit::Contain
+    ));
+    assert!(matches!((style("", "cover").fit)(), ObjectFit::Cover));
+    assert!(matches!(
+        (style("", "scaleDown").fit)(),
+        ObjectFit::ScaleDown
+    ));
+    assert!(matches!((style("", "none").fit)(), ObjectFit::None));
+    assert!(matches!((style("", "fill").fit)(), ObjectFit::Fill));
 }
 #[std::prelude::v1::test]
 fn cards_only_open_listed_media() {
     let media = vec![("a".to_string(), "/storage/a".to_string())];
     for url in ["/storage/a", "attachment:a"] {
-        assert_eq!(media_source(url, &media).as_deref(), Some("attachment:a"))
+        assert_eq!(media_source(url, &media), Some((0, "attachment:a".into())))
     }
     for url in ["", "attachment:b", "https://example.com/a", "/storage/b"] {
         assert!(media_source(url, &media).is_none())
@@ -1641,4 +1766,44 @@ fn a_card_that_says_the_message_stands_alone() {
     }
     assert!(!surface.shows("Which way should I round?"));
     assert!(!surface.shows("hich way"));
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::{IntoElement, Status, Surface, TestAppContext, View, div, json};
+    #[gpui::test]
+    fn card_images_only_request_the_exact_listed_file(cx: &mut TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+        let card=Surface{id:"sample".into(),model:json!({}),status:Status::ReadOnly,components:vec![
+            json!({"id":"root","component":"Column","children":["image","movie","outside","other","badPoster","badVideo","text"]}),
+            json!({"id":"image","component":"Image","url":"/storage/b","description":"Second"}),
+            json!({"id":"movie","component":"Video","url":"/storage/clip","posterUrl":"attachment:view.jpg","description":"Clip"}),
+            json!({"id":"outside","component":"Image","url":"https://example.invalid/image"}),
+            json!({"id":"other","component":"Image","url":"/storage/not-listed"}),
+            json!({"id":"badPoster","component":"Video","url":"attachment:clip.mp4","posterUrl":"data:image/png;base64,AA=="}),
+            json!({"id":"badVideo","component":"Video","url":"attachment:other.mp4","posterUrl":"/storage/a"}),
+            json!({"id":"text","component":"Text","text":"![unlisted](https://example.invalid/image)"}),
+        ]}.compile();
+        cx.update(|cx| {
+            let mut view = View::new(ui::theme::LIGHT, Rc::new(|_, _, _| {}), cx);
+            view.media = vec![
+                ("view.jpg".into(), "/storage/a".into()),
+                ("view.jpg".into(), "/storage/b".into()),
+                ("clip.mp4".into(), "/storage/clip".into()),
+            ];
+            view.inline_image = Some(Rc::new(|_, _| panic!("card used the markdown URL loader")));
+            let requests = Rc::new(RefCell::new(Vec::new()));
+            let seen = requests.clone();
+            view.card_image = Some(Rc::new(move |index, alt, style| {
+                seen.borrow_mut()
+                    .push((index, alt.to_owned(), style.poster));
+                div().into_any_element()
+            }));
+            let _ = card.draw(0, &view, cx);
+            assert_eq!(
+                *requests.borrow(),
+                [(1, "Second".into(), false), (0, "Clip".into(), true)]
+            );
+        });
+    }
 }

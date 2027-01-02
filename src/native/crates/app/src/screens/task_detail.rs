@@ -1376,7 +1376,7 @@ impl Desktop {
                     )
                 });
                 view.palette = p;
-                view.media = media_names(m);
+                inline_image::install_card(view, cx, message_images(&key, m));
                 audio::attach(view, &key, m, cx);
                 view.clock24 = cx
                     .try_global::<AccountClock>()
@@ -2165,7 +2165,7 @@ impl Desktop {
             block = if let Some(activity) = &m.activity {
                 block.child(activity.view_with_preview(view, None, readonly))
             } else if let Some(card) = &m.card {
-                view.media = media_names(m);
+                inline_image::install_card(view, cx, message_images(key, m));
                 audio::attach(view, key, m, cx);
                 view.clock24 = cx
                     .try_global::<AccountClock>()
@@ -2187,18 +2187,7 @@ impl Desktop {
                         .child(card.view(view, w, cx)),
                 )
             } else if let Some(doc) = &m.document {
-                let files = m
-                    .files
-                    .iter()
-                    .map(|f| {
-                        (
-                            f.filename.clone(),
-                            f.url.clone(),
-                            inline_image::Source::Task(key.clone(), f.id.clone()),
-                        )
-                    })
-                    .collect();
-                inline_image::install(view, cx, files);
+                inline_image::install(view, cx, message_images(key, m));
                 block.child(doc.view(view))
             } else {
                 block
@@ -3782,11 +3771,17 @@ impl Desktop {
     }
 }
 
-fn media_names(message: &Message) -> Vec<(String, String)> {
+fn message_images(key: &Key, message: &Message) -> Vec<inline_image::File> {
     message
         .files
         .iter()
-        .map(|a| (a.filename.clone(), a.url.clone().unwrap_or_default()))
+        .map(|f| {
+            (
+                f.filename.clone(),
+                f.url.clone(),
+                inline_image::Source::Task(key.clone(), f.id.clone()),
+            )
+        })
         .collect()
 }
 
