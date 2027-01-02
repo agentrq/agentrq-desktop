@@ -587,6 +587,8 @@ impl Desktop {
             Update::TaskRead(key, result) => {
                 let thread = self.threads.entry(key.clone()).or_default();
                 let arrived = result == Some(client::live::DetailRead::Loaded)
+                    // Only the personal history can reconcile a saved outgoing reply.
+                    && (self.connection.team_id.is_empty() || self.connection.watching.contains(&key))
                     && std::mem::take(&mut thread.chat.queue.relocating);
                 if let Some(read) = &result {
                     thread.database_away = *read == client::live::DetailRead::DatabaseAway;
@@ -598,10 +600,7 @@ impl Desktop {
                 {
                     thread.load = result;
                 }
-                if arrived
-                    && (self.connection.team_id.is_empty()
-                        || self.connection.watching.contains(&key))
-                {
+                if arrived {
                     self.drain_reply(&key);
                 }
             }
@@ -2749,4 +2748,63 @@ fn moved_task_sends_offscreen_once_after_the_turn_even_after_restart(
         });
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[gpui::test]
+fn waiting_reply_survives_team_only_access_and_sends_once_when_writable(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::conversation::Pending;
+    use client::live::DetailRead;
+    let app = cx.new(|_| Desktop::new("/tasks/active".into(), true, false));
+    app.update(cx, |d, cx| {
+        d.connection.signed = true;
+        let rx = d.connection.record_commands();
+        let key = d.board.tasks[0].key.clone();
+        let personal = std::mem::take(&mut d.board);
+        d.visit(key.path("/teams/blue/tasks/active"));
+        assert_eq!(d.task_shown(), Some(key.clone()));
+        d.receive(Update::Team("blue".into(), personal.tasks.clone()), cx);
+        // Team-only pages have no composer. Simulate a previously saved reply.
+        let pending = Pending::new("keep this".into(), vec![], false);
+        let id = pending.key.clone();
+        let queue = &mut d.threads.entry(key.clone()).or_default().chat.queue;
+        queue.items.push(pending);
+        queue.relocating = true;
+        let history = || {
+            vec![Message {
+                text: "shared conversation".into(),
+                ..Default::default()
+            }]
+        };
+        d.stream_update(
+            Update::Feed(key.clone(), 0, history(), Default::default()),
+            cx,
+        );
+        d.stream_update(Update::TaskRead(key.clone(), Some(DetailRead::Loaded)), cx);
+        d.visit("/teams/blue/pano".into());
+        assert!(d.connection.watching.contains(&key));
+        d.receive(Update::Reconnected, cx);
+        let queued = || {
+            std::iter::from_fn(|| rx.try_recv().ok()).find_map(|cmd| match cmd {
+                Command::Queued(k, text, _, client_key) => Some((k, text, client_key)),
+                _ => None,
+            })
+        };
+        assert!(queued().is_none());
+        let thread = &d.threads[&key];
+        assert_eq!(thread.load, Some(DetailRead::Loaded));
+        assert_eq!(thread.messages[0].text, "shared conversation");
+        assert_eq!(thread.chat.queue.items[0].text, "keep this");
+        d.receive(Update::Board(personal), cx);
+        assert!(queued().is_none(), "wait for personal history");
+        d.stream_update(
+            Update::Feed(key.clone(), 0, history(), Default::default()),
+            cx,
+        );
+        d.stream_update(Update::TaskRead(key.clone(), Some(DetailRead::Loaded)), cx);
+        d.receive(Update::Reconnected, cx);
+        assert_eq!(queued(), Some((key, "keep this".into(), id)));
+        assert!(queued().is_none());
+    });
 }

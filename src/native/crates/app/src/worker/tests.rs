@@ -1123,3 +1123,59 @@ async fn moved_task_follows_another_sender_in_both_event_orders() {
         );
     }
 }
+
+#[tokio::test]
+async fn waiting_personal_lookup_cannot_report_a_team_conversation_gone() {
+    let server = TestServer::start(|request| match request.target.split('?').next().unwrap() {
+        "/api/v1/teams/group/tasks/t" => reply(
+            "200 OK",
+            &[],
+            r#"{"task":{"id":"t","workspaceId":"w","body":"Shared thread"}}"#,
+        ),
+        "/api/v1/workspaces/w/tasks/t" => reply("404 Not Found", &[], "{}"),
+        "/api/v1/tasks" if request.target.contains("limit=50") => {
+            // Let the 404 reach the window in a separate live frame before the move.
+            let mut answer = reply(
+                "200 OK",
+                &[],
+                r#"{"tasks":[{"id":"t","workspaceId":"fork"}]}"#,
+            );
+            answer.insert(0, Step::Wait(200));
+            answer
+        }
+        "/api/v1/tasks" => reply("200 OK", &[], r#"{"tasks":[]}"#),
+        _ => config(),
+    })
+    .await;
+    let mut shared = false;
+    drive(
+        &server,
+        vec![Command::Team("group".into()), Command::Open(Some(key()))],
+        |update, tx| {
+            match update {
+                Update::Feed(_, _, rows, _) => {
+                    assert_eq!(rows[0].text, "Shared thread");
+                    shared = true;
+                }
+                Update::TaskRead(_, Some(client::live::DetailRead::Loaded)) => {
+                    assert!(shared);
+                    tx.try_send(Command::WatchQueues([key()].into())).unwrap();
+                    tx.try_send(Command::Open(None)).unwrap();
+                }
+                Update::TaskRead(_, Some(client::live::DetailRead::Gone)) => {
+                    panic!("lost shared thread")
+                }
+                Update::TaskMoved(k, into, false) => return k == key() && into == "fork",
+                _ => {}
+            }
+            false
+        },
+    )
+    .await;
+    assert!(
+        server
+            .requests()
+            .iter()
+            .any(|r| r.target == "/api/v1/workspaces/w/tasks/t")
+    );
+}

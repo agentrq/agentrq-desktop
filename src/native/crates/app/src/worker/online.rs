@@ -483,7 +483,16 @@ pub(super) async fn online(
                     }
                     let _ = out.send(feed).await;
                 }
+                use client::live::DetailRead;
                 for (key, stream) in &mut waiting {
+                    // A list summary must not replace a full team conversation.
+                    let read = frame.state.detail_reads.get(&key.id);
+                    if read == Some(&DetailRead::Gone) {
+                        stream.previous.clear();
+                    }
+                    if stream.previous.is_empty() && read != Some(&DetailRead::Loaded) {
+                        continue;
+                    }
                     if (stream.previous.is_empty()
                         || previous
                             .as_ref()
@@ -497,9 +506,14 @@ pub(super) async fn online(
                 for key in personal.chain(waiting.keys()) {
                     if let Some(read) = frame.state.detail_reads.get(&key.id) {
                         let update = match read {
-                            client::live::DetailRead::Moved(into) => {
+                            DetailRead::Moved(into) => {
                                 Update::TaskMoved(key.clone(), into.clone(), false)
                             }
+                            // A personal lookup cannot revoke a team's access.
+                            DetailRead::Loaded => {
+                                Update::TaskRead(key.clone(), Some(DetailRead::Loaded))
+                            }
+                            _ if waiting.contains_key(key) => continue,
                             _ => Update::TaskRead(key.clone(), Some(read.clone())),
                         };
                         let _ = out.send(update).await;
