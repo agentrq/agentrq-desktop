@@ -144,13 +144,23 @@ fn draw(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
     }
     image.encode_png().ok()
 }
+
+// Check the worker's result, independent of the attachment preview deadline.
+// A cold system font scan can hold up both workers on Windows in debug builds.
+#[cfg(test)]
+fn render(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
+    start(language, source, dark)?
+        .recv()
+        .expect("diagram worker disconnected")
+}
+
 #[test]
 fn diagrams_are_pixels_or_source() {
     for (lang, s) in [
         ("math", r"\frac{x^2}{2}"),
         ("mermaid", "flowchart LR\n A[Start] --> B{Done}"),
     ] {
-        let png = raster(lang, s, false).unwrap_or_else(|| panic!("{lang}"));
+        let png = render(lang, s, false).unwrap_or_else(|| panic!("{lang}"));
         assert!(png.starts_with(b"\x89PNG"));
     }
     assert!(raster("d2", "a -> b", false).is_none());
@@ -160,7 +170,7 @@ fn diagrams_are_pixels_or_source() {
 
 #[test]
 fn classic_nodes_have_paint_and_legible_labels() {
-    let png = raster("mermaid", "graph LR\nA[Observe] --> B[Compare]", false).unwrap();
+    let png = render("mermaid", "graph LR\nA[Observe] --> B[Compare]", false).unwrap();
     let image = tiny_skia::Pixmap::decode_png(&png).unwrap();
     let width = image.width() as usize;
     // Inside the left node: exclude the outline and the connecting arrow.
@@ -208,8 +218,8 @@ fn escape_dollars(source: &str) -> String {
 #[test]
 fn dollars_in_a_fence_are_visible_once() {
     assert_eq!(escape_dollars(r"$$a$$ + \$5"), r"\$\$a\$\$ + \$5");
-    assert!(raster("math", r"\frac{1}{2}", false).is_some());
-    assert!(raster("math", "$$a$$", false).is_some());
+    assert!(render("math", r"\frac{1}{2}", false).is_some());
+    assert!(render("math", "$$a$$", false).is_some());
     assert!(raster("tex", "x", false).is_none());
 }
 
@@ -220,11 +230,11 @@ fn dark_drawings_use_light_ink() {
         ("mermaid", "flowchart LR\n A[One] --> B[Two]"),
         ("mermaid", "sequenceDiagram\n A->>B: Hello"),
     ] {
-        let light = raster(language, source, false).unwrap();
-        let dark = raster(language, source, true).unwrap();
+        let light = render(language, source, false).unwrap();
+        let dark = render(language, source, true).unwrap();
         assert_ne!(light, dark, "{source}");
     }
-    let png = raster("math", "x + 1", true).unwrap();
+    let png = render("math", "x + 1", true).unwrap();
     let image = tiny_skia::Pixmap::decode_png(&png).unwrap();
     assert!(
         image
@@ -238,7 +248,7 @@ fn dark_drawings_use_light_ink() {
 fn sequence_labels_are_drawn() {
     let draw = |label| {
         let source = format!("sequenceDiagram\n A->>B: {label}");
-        raster("mermaid", &source, false).unwrap()
+        render("mermaid", &source, false).unwrap()
     };
     assert_ne!(draw("charge"), draw("refund"));
 }
@@ -252,7 +262,7 @@ fn nesting_falls_back_to_the_source() {
         ("block\n", "block-beta"),
     ] {
         let source = format!("{head}\n{}", open.repeat(49_000 / open.len()));
-        assert!(raster("mermaid", &source, false).is_none(), "{open}");
+        assert!(render("mermaid", &source, false).is_none(), "{open}");
     }
-    assert!(raster("mermaid", "graph LR\nA --> B", false).is_some());
+    assert!(render("mermaid", "graph LR\nA --> B", false).is_some());
 }
