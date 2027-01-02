@@ -31,7 +31,7 @@ test('the compiler finds all reference templates and the expected runtime sites'
     assert.equal(locations.has(key), false, key)
     locations.add(key)
     assert.ok(sources.get(source)[line - 1].slice(column - 1).startsWith('<' + tag), key)
-    if (owner === 'web-admin' || owner === 'unreferenced' || owner === 'extensions') continue
+    if (owner === 'web-admin' || owner === 'web-only' || owner === 'unreferenced' || owner === 'extensions') continue
     included++
     if (conditions.some(c => c.startsWith('v-for='))) repeated++
     const type = attrs.some(attr => attr.startsWith('v-html=')) ? 'HT' : types[tag]
@@ -47,9 +47,9 @@ test('the compiler finds all reference templates and the expected runtime sites'
   // Step 01 offsets are historical. Check how many have shifted.
   assert.equal(sites.size, 31)
   assert.equal(repeated, 1860)
-  assert.equal(sources.size, 346)
-  assert.equal(locations.size, 8701)
-  assert.equal(included, 7720)
+  assert.equal(sources.size, 347)
+  assert.equal(locations.size, 8706)
+  assert.equal(included, 7721)
   assert.deepEqual(counts, { component: 38, slot: 59, Teleport: 12, Transition: 5, TransitionGroup: 1, 'router-view': 5, html: 18 })
 })
 

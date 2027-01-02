@@ -36,3 +36,4 @@ web-admin	agentrq-pro/stripe/frontend/components/PriceField.vue
 web-admin	agentrq-pro/stripe/frontend/views/PlansAdminView.vue
 unreferenced	agentrq/frontend/src/components/Sparkline.vue
 web-admin	agentrq/frontend/src/views/AdminMaintenanceView.vue
+web-only	agentrq/frontend/src/components/InstallAppModal.vue
