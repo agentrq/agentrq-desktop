@@ -82,6 +82,8 @@ pub enum Command {
     Card(Key, serde_json::Value),
     File(Key, u64, Attachment),
     CardMedia(Key, String, Sender<Vec<u8>>),
+    ResolveWorkspace(String),
+    MergedWorkspace(String, String),
     ReloadWorkspaces,
     Teams,
     Team(String),
@@ -110,6 +112,7 @@ pub enum Update {
     TitleInbox(titles::Inbox),
     /// Whether the chat shows tool calls on this device.
     ShowTools(bool),
+    ResolvedWorkspace(String, Option<String>),
     RetryProbe,
     Maintenance(Option<r::MaintenanceNotice>),
     Banners(crate::shell::Banners),
@@ -189,6 +192,15 @@ pub enum Update {
     /// What became of a change its screen waits for.
     Answered(Key, crate::shell::actions::Change, Result<()>),
 }
+pub(crate) async fn resolve_workspace(api: &Api, id: String) -> Update {
+    let into = r::get_workspaces_id(&id)
+        .send(api)
+        .await
+        .ok()
+        .and_then(|reply| reply.workspace?.id);
+    Update::ResolvedWorkspace(id, into)
+}
+
 /// Start the profile worker on its own thread. UI commands never wait for
 /// capacity. Updates apply backpressure until the window drains them.
 /// A failed update send means the window has gone away.

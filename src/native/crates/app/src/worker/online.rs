@@ -602,6 +602,22 @@ pub(super) async fn online(
                     }
                 }
                 Command::Page(filter, offset) => live.page(filter, offset),
+                Command::ResolveWorkspace(id) => {
+                    let api = api.clone();
+                    identities.spawn(async move { Some(resolve_workspace(&api, id).await) });
+                }
+                Command::MergedWorkspace(old, into) => {
+                    if let Some(local) = &mut local {
+                        match device::merge_workspace(local, &old, &into) {
+                            Ok(ids) => muted = ids,
+                            Err(e) => {
+                                let _ = out.send(Update::Notice(e.to_string())).await;
+                            }
+                        }
+                        crate::screens::account_notifications::restore(&session.id, Some(local));
+                    }
+                    live.reload();
+                }
                 Command::Open(key) => {
                     files.select(key.as_ref());
                     details = tokio::task::JoinSet::new();

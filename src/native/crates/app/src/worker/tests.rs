@@ -90,6 +90,15 @@ async fn signed_in(
 async fn drive(
     server: &TestServer,
     commands: Vec<Command>,
+    done: impl FnMut(Update, &Sender<Command>) -> bool,
+) -> Option<Command> {
+    drive_with_settings(server, commands, None, done).await
+}
+
+async fn drive_with_settings(
+    server: &TestServer,
+    commands: Vec<Command>,
+    local: Option<client::local::Local>,
     mut done: impl FnMut(Update, &Sender<Command>) -> bool,
 ) -> Option<Command> {
     let folder = Folder::new();
@@ -116,7 +125,7 @@ async fn drive(
         &rx,
         &out,
         None,
-        None,
+        local,
         Index::default(),
         false,
         false,
@@ -849,4 +858,63 @@ async fn preview_retries_when_a_new_attachment_is_not_ready() {
         false
     })
     .await;
+}
+
+#[tokio::test]
+async fn merged_workspace_reopens_the_live_task_on_the_returned_id() {
+    use crate::shell::actions::test_server::send;
+    let server = TestServer::start(|r| match r.target.as_str() {
+        "/api/v1/events/stream" => vec![
+            send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"),
+            Step::Wait(250),
+            send(concat!(r#"data: {"type":"reply.received","payload":{"id":"t","workspaceId":"w","messages":[{"id":"m","sender":"agent","text":"live"}]}}"#, "\r\n\r\n")),
+            Step::Wait(500),
+        ],
+        "/api/v1/workspaces" => reply("200 OK",&[],r#"{"workspaces":[{"id":"w"}]}"#),
+        "/api/v1/workspaces/old" => reply("200 OK",&[],r#"{"workspace":{"id":"w"}}"#),
+        "/api/v1/workspaces/w/tasks/t" => reply("200 OK",&[],r#"{"task":{"id":"t","workspaceId":"w"}}"#),
+        _=>config(),
+    }).await;
+    let mut live = false;
+    let folder = Folder::new();
+    let open = || client::local::Local::open(&folder.0, "p", &server.url, "user", "").unwrap();
+    let mut store = open();
+    store
+        .settings
+        .preferences
+        .insert("alerts:old".into(), "false".into());
+    drive_with_settings(
+        &server,
+        vec![Command::ResolveWorkspace("old".into())],
+        Some(store),
+        |update, tx| {
+            match update {
+                Update::ResolvedWorkspace(old, Some(into)) => {
+                    assert_eq!(old, "old");
+                    assert_eq!(into, "w");
+                    tx.try_send(Command::MergedWorkspace(old, into)).unwrap();
+                    tx.try_send(Command::Open(Some(key()))).unwrap();
+                }
+                Update::Feed(k, _, rows, _) if rows.iter().any(|m| m.text == "live") => {
+                    assert_eq!(k, key());
+                    live = true;
+                }
+                _ => {}
+            }
+            live
+        },
+    )
+    .await;
+    assert!(live);
+    let prefs = open().settings.preferences;
+    assert_eq!(prefs["alerts:w"], "false");
+    assert!(!prefs.contains_key("alerts:old"));
+    assert!(
+        server
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.target == "/api/v1/workspaces/w/tasks/t")
+    );
 }

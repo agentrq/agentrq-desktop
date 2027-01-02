@@ -807,6 +807,11 @@ pub struct History {
     future: Vec<String>,
 }
 impl History {
+    pub(crate) fn merge_workspace(&mut self, old: &str, into: &str) {
+        for path in self.past.iter_mut().chain(&mut self.future) {
+            crate::router::replace_workspace(path, old, into);
+        }
+    }
     pub(crate) fn forget_team(&mut self, id: &str) {
         let keep = |route: &String| {
             let mut path = route

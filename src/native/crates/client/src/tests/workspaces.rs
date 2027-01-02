@@ -553,3 +553,26 @@ action!(
     json!(null),
     json!({"version":6})
 );
+
+#[tokio::test]
+async fn merged_workspace_only_follows_a_different_nonempty_id() {
+    let server = TestServer::start(|r| match r.target.rsplit('/').next().unwrap() {
+        "old" | "w" => reply("200 OK", &[], r#"{"workspace":{"id":"w"}}"#),
+        "empty" => reply("200 OK", &[], r#"{"workspace":{"id":""}}"#),
+        "missing" => reply("200 OK", &[], "{}"),
+        _ => reply("403 Forbidden", &[], "{}"),
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap();
+    for id in ["w", "empty", "missing"] {
+        read_workspace(&api, id).await.unwrap();
+    }
+    assert!(
+        matches!(read_workspace(&api,"old").await, Err(Error::WorkspaceMerged(old,into)) if old=="old" && into=="w")
+    );
+    assert!(matches!(
+        read_workspace(&api, "denied").await,
+        Err(Error::Http(403, _))
+    ));
+    assert_eq!(server.requests().len(), 5);
+}

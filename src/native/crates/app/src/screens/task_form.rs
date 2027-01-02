@@ -289,7 +289,7 @@ fn send(t: &mut Desktop, cx: &mut Cx) {
     );
 }
 async fn read(api: Api, ws: String, edit: String) -> ApiResult<Value> {
-    let workspace = r::get_workspaces_id(&ws).send(&api).await?.workspace;
+    let workspace = r::read_workspace(&api, &ws).await?.workspace;
     let task = if edit != "new" {
         r::get_workspaces_id_tasks_task_id(&ws, &edit)
             .send(&api)

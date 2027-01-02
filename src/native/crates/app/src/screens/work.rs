@@ -210,6 +210,68 @@ impl Pages {
     pub(super) fn pending_read(&self) -> bool {
         (self.loading && self.retry_seconds == 0) || self.saving
     }
+    // Editors and attachments outlive navigation. Move their scopes too,
+    // including a half-written form on a page further back in history.
+    pub(super) fn merge_workspace(&mut self, old: &str, into: &str, cx: &mut Cx) {
+        // Only extract the old scopes, so collisions always append to the
+        // existing draft in the same order, independent of hash iteration.
+        fn move_scopes<K: Clone + Eq + std::hash::Hash, V>(
+            map: &mut HashMap<K, V>,
+            old: &str,
+            into: &str,
+            path: fn(&mut K) -> &mut String,
+            mut combine: impl FnMut(&mut V, V),
+        ) {
+            let moved = map
+                .keys()
+                .filter_map(|key| {
+                    let mut next = key.clone();
+                    router::replace_workspace(path(&mut next), old, into)
+                        .then(|| (key.clone(), next))
+                })
+                .collect::<Vec<_>>();
+            for (key, next) in moved {
+                let value = map.remove(&key).unwrap();
+                if let Some(dest) = map.get_mut(&next) {
+                    combine(dest, value);
+                } else {
+                    map.insert(next, value);
+                }
+            }
+        }
+        for ((_, label), value) in &mut self.values {
+            if label == "target" && value == old {
+                *value = into.into();
+            }
+        }
+        fn labeled(key: &mut (String, String)) -> &mut String {
+            &mut key.0
+        }
+        fn replace<T>(dest: &mut T, source: T) {
+            *dest = source;
+        }
+        move_scopes(&mut self.fields, old, into, labeled, |editor, field| {
+            let mut text = editor.read(cx).value().to_owned();
+            crate::drafts::append_text(&mut text, field.read(cx).value());
+            editor.update(cx, |e, cx| e.set_value(&text, cx));
+        });
+        move_scopes(
+            &mut self.files,
+            old,
+            into,
+            |p| p,
+            |files, more| files.extend(more),
+        );
+        move_scopes(&mut self.values, old, into, labeled, replace);
+        move_scopes(&mut self.clocks, old, into, labeled, replace);
+        move_scopes(&mut self.dates, old, into, labeled, replace);
+        move_scopes(&mut self.schedules, old, into, |p| p, replace);
+        move_scopes(&mut self.completions, old, into, |p| p, replace);
+        move_scopes(&mut self.originals, old, into, |p| p, replace);
+        move_scopes(&mut self.conflicts, old, into, |p| p, replace);
+        #[cfg(feature = "voice")]
+        move_scopes(&mut self.languages, old, into, |p| p, replace);
+    }
     pub(super) fn leave(&mut self) {
         self.title_request = None;
         self.gift = None;
@@ -861,6 +923,12 @@ impl Desktop {
                     return;
                 }
                 if !write && (revision != t.work.revision || route != t.path) {
+                    return;
+                }
+                if let Err(client::api::Error::WorkspaceMerged(old, into)) = &result
+                    && t.merge_workspace(old, into, cx)
+                {
+                    cx.notify();
                     return;
                 }
                 if !write {
@@ -1515,4 +1583,33 @@ mod tests {
             assert_eq!(d.work.value("Name", cx), "store");
         });
     }
+}
+
+#[gpui::test]
+fn merged_workspace_preserves_form_fields_files_and_target(cx: &mut gpui::TestAppContext) {
+    let app = cx.new(|_| Desktop::new("/workspaces/a/tasks/new".into(), true, false));
+    app.update(cx, |d, cx| {
+        d.work.route = "/workspaces/b/tasks/new".into();
+        d.field("Instructions", "other", 3, theme::LIGHT, cx);
+        d.work.set("target", "b");
+        d.work
+            .files
+            .insert(d.work.route.clone(), vec![Upload::File("first.txt".into())]);
+        d.work.route = d.path.clone();
+        d.field("Instructions", "draft", 3, theme::LIGHT, cx);
+        d.work
+            .files
+            .insert(d.path.clone(), vec![Upload::File("file.txt".into())]);
+        d.work.set("target", "a");
+        d.work
+            .originals
+            .insert(d.path.clone(), json!({"title":"before"}));
+        assert!(d.merge_workspace("a", "b", cx));
+        d.work.route = d.path.clone();
+        assert_eq!(d.work.value("Instructions", cx), "other\n\ndraft");
+        assert_eq!(d.work.get("target"), "b");
+        assert_eq!(d.work.files[&d.path][0].name(), "first.txt");
+        assert_eq!(d.work.files[&d.path][1].name(), "file.txt");
+        assert_eq!(d.work.originals[&d.path]["title"], "before");
+    });
 }

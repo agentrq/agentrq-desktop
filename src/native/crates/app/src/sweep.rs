@@ -687,7 +687,7 @@ impl Data {
             "tasks" if req.target.contains("status=") => json!({"tasks":[]}),
             "tasks" => return reply("200 OK", &[], &self.tasks),
             "pano" | "teams/sample/pano" => return reply("200 OK", &[], &self.docs),
-            "workspaces/w1" => json!({"workspace":{"id":"w1","name":"North 1"}}),
+            "workspaces/old" | "workspaces/w1" => json!({"workspace":{"id":"w1","name":"North 1"}}),
             "workspaces/w1/tasks/t1" | "teams/sample/tasks/t1" => {
                 json!({"task":{"id":"t1","title":"First task","workspaceId":"w1","status":"notstarted","messages":[{"id":"m","text":"Hello"}]}})
             }
@@ -870,7 +870,10 @@ type Commands = async_channel::Receiver<Command>;
 impl Harness {
     fn pump(&self, app: &Entity<Desktop>, cx: &mut VisualTestContext, rx: &Commands) {
         while let Ok(cmd) = rx.try_recv() {
-            if matches!(cmd, Command::ReloadWorkspaces) {
+            if matches!(
+                cmd,
+                Command::ReloadWorkspaces | Command::MergedWorkspace(..)
+            ) {
                 deliver(app, cx, Update::Board(self.board().unwrap()));
                 continue;
             }
@@ -914,6 +917,7 @@ impl Harness {
                     Command::Workspace(serial, id, req) => {
                         Update::Workspace(serial, req.send(api, &id).await)
                     }
+                    Command::ResolveWorkspace(id) => worker::resolve_workspace(api, id).await,
                     Command::Open(Some(key)) => {
                         use client::live::DetailRead;
                         let detail = r::get_workspaces_id_tasks_task_id(&key.space, &key.id)
@@ -2774,5 +2778,63 @@ fn navigation_machine_dialog_keeps_the_indicator_centered_on_resize(cx: &mut Tes
         let mark = win.debug_bounds("loading-sign").unwrap();
         let delta = area.center() - mark.center();
         assert!(delta.x.abs() <= gpui::px(1.) && delta.y.abs() <= gpui::px(1.));
+    }
+}
+
+#[gpui::test]
+fn merged_workspace_keeps_the_page_and_opens_its_tasks(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    for path in [
+        "/workspaces/old?filter=ongoing#row",
+        "/workspaces/old/tasks/t1?view=chat#message",
+        "/tasks/active/old/t1?from=mail#row",
+        "/kanban/chat/old/t1",
+        "/workspaces/old/board/chat/t1",
+        "/workspaces/old/tasks/new",
+        "/workspaces/old/settings?tab=general",
+        "/workspaces/old/settings?tab=addon-webhook-webhooks",
+    ] {
+        let mut board = h.board().unwrap();
+        // The workspace can still be listed when the settings read comes back.
+        if path.contains("/settings") {
+            board.spaces[0].id = "old".into();
+        }
+        let from = h.count();
+        // Enter through normal navigation. Mounting the test window directly
+        // on a board would draw it before the harness connects the worker.
+        let (app, win, rx) = h.open(cx, "/tasks/active", board);
+        win.update(|_, cx| {
+            app.update(cx, |d, cx| {
+                d.visit(path.into());
+                cx.notify();
+            })
+        });
+        h.settle(&app, win, &rx);
+        let requests = h.server.seen.lock().unwrap();
+        let paths: Vec<_> = requests[from..].iter().map(|r| &r.target).collect();
+        assert!(
+            !paths.iter().any(|p| p.contains("/workspaces/old/")),
+            "{paths:?}"
+        );
+        assert_eq!(
+            paths
+                .iter()
+                .filter(|p| p.ends_with("/workspaces/old"))
+                .count(),
+            1,
+            "{path} {paths:?}"
+        );
+        if !path.contains("/settings") && !path.ends_with("/new") {
+            assert!(
+                paths.iter().any(|p| p.contains("/workspaces/w1/tasks")),
+                "{path} {paths:?}"
+            );
+        }
+        assert_eq!(
+            win.update(|_, cx| app.read(cx).path.clone()),
+            path.replace("/old", "/w1"),
+            "{paths:?}"
+        );
+        win.update(|w, _| w.remove_window());
     }
 }
