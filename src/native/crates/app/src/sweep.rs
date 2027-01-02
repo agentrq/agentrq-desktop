@@ -2899,16 +2899,20 @@ fn merged_workspace_loads_card_images_from_the_destination(cx: &mut TestAppConte
         cx.notify();
     });
     h.settle(&app, win, &rx);
-    app.update(win, |d, cx| {
-        assert_eq!(d.path, "/workspaces/w1/tasks/gallery");
-        let key = Key::from_path(&d.path).unwrap();
-        d.threads[&key].list.scroll_to(gpui::ListOffset {
-            item_ix: 0,
-            offset_in_item: px(0.),
+    // The taller gallery can scroll above the viewport when switching back from the poster.
+    let scroll_to_card = |win: &mut VisualTestContext| {
+        app.update(win, |d, cx| {
+            assert_eq!(d.path, "/workspaces/w1/tasks/gallery");
+            let key = Key::from_path(&d.path).unwrap();
+            d.threads[&key].list.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
         });
-        cx.notify();
-    });
-    let tree = h.settle(&app, win, &rx);
+        h.settle(&app, win, &rx)
+    };
+    let tree = scroll_to_card(win);
     {
         let requests = h.server.seen.lock().unwrap();
         assert!(
@@ -2931,7 +2935,24 @@ fn merged_workspace_loads_card_images_from_the_destination(cx: &mut TestAppConte
     assert!(focus(win, &tree, "Views"));
     activate(win, 1);
     h.settle(&app, win, &rx);
-    assert!(win.debug_bounds("image:Lake").is_some());
+    scroll_to_card(win);
+    let image = win.debug_bounds("image:Lake").unwrap();
+    win.update(|w, _| {
+        assert!(
+            gpui::Bounds::new(Default::default(), w.viewport_size()).contains(&image.center()),
+            "{image:?}"
+        )
+    });
+    let before = h.count();
+    win.simulate_mouse_move(image.center(), None, Default::default());
+    win.simulate_click(image.center(), Default::default());
+    win.update(|_, cx| {
+        let d = app.read(cx);
+        assert!(d.panel, "{image:?} {:?}", d.toast);
+        assert_eq!(d.attachment_route, "/workspaces/w1/tasks/gallery");
+        assert!(d.toast.is_none());
+    });
+    assert_eq!(h.count(), before, "preview should reuse the card image");
 }
 
 #[gpui::test]
