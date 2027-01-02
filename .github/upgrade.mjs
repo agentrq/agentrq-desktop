@@ -5,11 +5,13 @@
 // Replay the 1.2.0 updater on a disposable runner. Only the previous
 // checkout gets a test public key and a file in place of the HTTP body.
 // No release key is needed and the candidate is never built here.
+import { homedir } from 'node:os'
+import { profileCheck } from './upgrade-profile.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { hash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { generateManifest } from '../src/native/scripts/collect-artifacts.mjs'
 
@@ -70,16 +72,56 @@ function snapshot(exe, name) {
   assert(readFileSync(output).length > 1000)
 }
 
+function verifyVersion(exe, expected) {
+  const version = mac
+    ? execFileSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', join(exe, '../../Info.plist')])
+    : execFileSync('pwsh', ['-NoProfile', '-Command', '(Get-Item -LiteralPath $env:EXE).VersionInfo.ProductVersion'],
+        { env: { ...process.env, EXE: exe } })
+  assert.equal(version.toString().trim(), expected)
+  console.log('Installed version', expected)
+}
+
+function verifyLinks(exe, bundle) {
+  if (win) {
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      "foreach ($scheme in 'agentrq', 'agentrq-tauri') {",
+      '  $entry = Get-Item "HKCU:\\Software\\Classes\\$scheme"',
+      '  if ($entry.GetValueNames() -notcontains "URL Protocol") { throw $scheme }',
+      '  $cmd = (Get-Item "$($entry.PSPath)\\shell\\open\\command").GetValue("")',
+      '  Write-Output "$scheme -> $cmd"',
+      '  if ($cmd -ne (\'"\' + $env:EXE + \'" "%1"\')) { throw $scheme }',
+      '}',
+    ].join('\n')
+    run('pwsh', ['-NoProfile', '-Command', script], { env: { ...process.env, EXE: exe } })
+  } else {
+    // Ask Launch Services about the actual installed path, not just Info.plist.
+    run('swift', ['-e', [
+      'import AppKit',
+      'let target = URL(fileURLWithPath: ProcessInfo.processInfo.environment["BUNDLE"]!).resolvingSymlinksInPath().path',
+      'for scheme in ["agentrq", "agentrq-tauri"] {',
+      '    let url = URL(string: scheme + "://tasks/active")!',
+      '    let handlers = NSWorkspace.shared.urlsForApplications(toOpen: url).map { $0.resolvingSymlinksInPath().path }',
+      '    print(scheme, handlers)',
+      '    guard handlers.contains(target) else { exit(1) }',
+      '}',
+    ].join('\n')], { env: { ...process.env, BUNDLE: bundle } })
+  }
+}
+
 async function update() {
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
   assert(mac || win)
+  assert.equal(version, '1.3.0')
   const arch = process.arch
   const suffix = arch + (mac ? '.app.tar.gz' : '.exe')
   const original = 'AgentRQ-Tauri-1.2.0-' + suffix
-  const input = join(candidate, 'AgentRQ-' + version + '-' + suffix)
+  mkdirSync(candidate)
+  const input = resolve('packages', 'AgentRQ-Tauri-' + version + '-' + suffix)
+  if (win) assert.equal(sha(input), sha(resolve('packages', 'AgentRQ-' + version + '-' + suffix)))
   const archive = join(candidate, 'AgentRQ-Tauri-' + version + '-' + suffix)
   const digest = sha(input)
-  console.log('Candidate', input, 'SHA-256', digest)
+  console.log('Package from run', process.env.PACKAGE_RUN, input, 'SHA-256', digest)
   copyFileSync(input, archive)
   const cli = resolve('src/native/node_modules/@tauri-apps/cli/tauri.js')
   try {
@@ -88,7 +130,9 @@ async function update() {
   } finally {
     rmSync(key, { force: true })
   }
-  assert.equal(sha(archive), digest)
+  const replayDigest = sha(archive)
+  console.log('Update payload', archive, 'SHA-256', replayDigest)
+  assert.equal(replayDigest, digest)
   writeFileSync('feed.json', JSON.stringify(generateManifest({ dir: candidate, version, tag: 'v' + version })))
 
   const bundle = resolve('AgentRQ.app')
@@ -100,6 +144,8 @@ async function update() {
   mkdirSync(extracted)
   mkdirSync('evidence')
   assert(!existsSync(exe))
+  console.log('Published 1.2.0 SHA-256', process.env.PREVIOUS_SHA256)
+  console.log('Starting package SHA-256', sha(original))
   assert.equal(sha(original), process.env.PREVIOUS_SHA256)
   if (mac) {
     run('tar', ['-xzf', original])
@@ -112,7 +158,10 @@ async function update() {
   const before = sha(exe)
   const after = sha(expected)
   assert.notEqual(before, after)
+  verifyVersion(exe, '1.2.0')
   snapshot(exe, '1.2.0')
+  const data = mac ? join(homedir(), 'Library/Application Support') : process.env.LOCALAPPDATA
+  const verifySession = await profileCheck(join(data, 'agentrq-native'), exe)
   if (mac) copyFileSync(driver, checker)
   run(checker, [])
   const notices = 'THIRD-PARTY-LICENSES.txt'
@@ -127,13 +176,27 @@ async function update() {
     }
     await sleep(1000)
   }
+  console.log('Executable from package SHA-256', after)
+  console.log('Installed executable SHA-256', sha(exe))
   assert.equal(sha(exe), after)
   assert.equal(sha(resource), expectedText)
+  assert(read(resource).includes('AgentRQ third-party software'))
+  console.log('Installed licence file matches package', resource, expectedText)
+  verifyVersion(exe, version)
+  await verifySession()
+  verifyLinks(exe, bundle)
   snapshot(exe, version)
-  const result = { commit: process.env.GITHUB_SHA, version, arch, package: input, sha256: digest, before, after }
+  const result = {
+    commit: process.env.PACKAGE_SHA, run: process.env.PACKAGE_RUN, version, arch,
+    package: basename(input), sha256: digest, replayDigest, before, after, licenceDigest: expectedText,
+    checks: ['version', 'saved sign-in', 'settings', 'licences', 'agentrq://', 'agentrq-tauri://'],
+  }
   console.log(result)
   writeFileSync('evidence/installed.json', JSON.stringify(result, null, 2))
 }
 
 if (process.argv[2] === 'prepare') prepare()
-else await update()
+else update().then(() => process.exit(0), error => {
+  console.error(error)
+  process.exit(1)
+})

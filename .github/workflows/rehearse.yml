@@ -1,0 +1,126 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+name: Desktop upgrade rehearsal
+on:
+  push:
+    branches: [test/upgrade-to-1.3.0]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  PACKAGE_RUN: '53229209554'
+  PACKAGE_SHA: 194c6b4ad6cdc617950cdf8f8d3acddb665be617
+
+jobs:
+  upgrade:
+    name: Update from 1.2.0 (${{ matrix.platform }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos
+            arch: arm64
+            asset: AgentRQ-Tauri-1.2.0-arm64.app.tar.gz
+            digest: 84121bebb8b6f0189ea8cf214924a1370e36b78fedd1702ab77d2035573bc691
+          - os: macos-26-intel
+            platform: macos
+            arch: x64
+            asset: AgentRQ-Tauri-1.2.0-x64.app.tar.gz
+            digest: c2420a7ae1c9a93a4d51b6fd672668675f91870199a0af2c1a6a94947dcc164b
+          - os: windows-latest
+            platform: windows
+            arch: x64
+            asset: AgentRQ-Tauri-1.2.0-x64.exe
+            digest: 7590d671e489c3b19c1116bd4c7fe30b761d1e0ffe88593de25b099909726fdb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ba243dc657822e0fc8f7f63fe679837b4b85ab22 # v1.2.0
+          path: previous
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26'
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - name: Verify the completed run and the artifact ZIP
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: agentrq-tauri-${{ matrix.platform }}-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$PACKAGE_SHA"
+          api="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$api/runs/$PACKAGE_RUN" > run.json
+          gh api "$api/runs/$PACKAGE_RUN/artifacts" > artifacts.json
+          id=$(node <<'JS'
+          const assert = require('node:assert/strict')
+          const run = require('./run.json')
+          assert.equal(run.id, Number(process.env.PACKAGE_RUN))
+          assert.equal(run.head_sha, process.env.PACKAGE_SHA)
+          assert.equal(run.status, 'completed')
+          assert.equal(run.conclusion, 'success')
+          const matches = require('./artifacts.json').artifacts.filter(a => a.name === process.env.ARTIFACT && !a.expired)
+          assert.equal(matches.length, 1)
+          console.log(matches[0].id)
+          JS
+          )
+          gh api "$api/artifacts/$id/zip" > package.zip
+          node <<'JS'
+          const fs = require('node:fs')
+          const expected = require('./artifacts.json').artifacts.find(a => a.name === process.env.ARTIFACT && !a.expired).digest
+          const actual = 'sha256:' + require('node:crypto').hash('sha256', fs.readFileSync('package.zip'))
+          console.log(process.env.ARTIFACT, 'GitHub artifact digest', expected)
+          console.log(process.env.ARTIFACT, 'downloaded ZIP digest', actual)
+          require('node:assert/strict').equal(actual, expected)
+          JS
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z x package.zip -opackages
+          else
+            unzip package.zip -d packages
+          fi
+      - name: Get the published starting version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v1.2.0 --pattern "${{ matrix.asset }}"
+      - name: Build only the previous updater with a disposable test key
+        shell: bash
+        run: |
+          npm ci --prefix src/native --ignore-scripts
+          node src/native/node_modules/@tauri-apps/cli/tauri.js signer generate --ci -w test.key > /dev/null
+          node .github/upgrade.mjs prepare
+          cd previous/src/native
+          cargo build --locked -p system --example rehearse --features distribution
+      - name: Use software Vulkan for Windows screenshots
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm install --no-save playwright@1.66.1
+          npx playwright install chromium
+          $chrome = Split-Path (node -p "require('playwright').chromium.executablePath()")
+          "$chrome" >> $env:GITHUB_PATH
+          "VK_DRIVER_FILES=$chrome\vk_swiftshader_icd.json" >> $env:GITHUB_ENV
+          "VK_ICD_FILENAMES=$chrome\vk_swiftshader_icd.json" >> $env:GITHUB_ENV
+          reg.exe add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "$chrome\vk_swiftshader_icd.json" /t REG_DWORD /d 0 /f
+      - name: Install 1.2.0 and apply the package from this run
+        env:
+          PREVIOUS_SHA256: ${{ matrix.digest }}
+        run: node .github/upgrade.mjs
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: upgrade-${{ matrix.platform }}-${{ matrix.arch }}
+          path: evidence/
+          retention-days: 14
