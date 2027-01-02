@@ -93,7 +93,7 @@ fn show(
     side: Option<Side>,
     target: Bounds<Pixels>,
     cx: &mut App,
-) -> AnyView {
+) -> gpui::Entity<Tooltip> {
     let dismissed = cx.has_active_drag();
     cx.new(|cx: &mut Context<Tooltip>| {
         // Observe before editors or shortcuts consume the key. The subscription
@@ -116,7 +116,6 @@ fn show(
             _keyboard: Some(keyboard),
         }
     })
-    .into()
 }
 
 /// Native title, with the platform toolkit's normal hover delay.
@@ -132,6 +131,7 @@ pub fn title(
             Bounds::new(w.mouse_position(), Size::default()),
             cx,
         )
+        .into()
     }
 }
 
@@ -158,7 +158,71 @@ impl Hint for Stateful<Div> {
                 bounds.get(),
                 cx,
             )
+            .into()
         })
+    }
+}
+
+/// GPUI keeps the view created on pointer entry. Refresh it while the same
+/// control remains under the pointer, without restarting a dismissed hint.
+#[derive(IntoElement)]
+pub struct LiveHint {
+    pub id: gpui::ElementId,
+    pub control: Stateful<Div>,
+    pub label: SharedString,
+    pub side: Side,
+    pub palette: Palette,
+}
+
+#[derive(Default)]
+struct HintState {
+    bounds: Cell<Bounds<Pixels>>,
+    visible: std::cell::RefCell<Option<gpui::WeakEntity<Tooltip>>>,
+}
+
+impl RenderOnce for LiveHint {
+    fn render(self, w: &mut Window, _: &mut App) -> impl IntoElement {
+        let state = w.with_global_id(self.id, |id, w| {
+            w.with_element_state(id, |old: Option<Rc<HintState>>, _| {
+                let state = old.unwrap_or_default();
+                (state.clone(), state)
+            })
+        });
+        let capture = state.clone();
+        let label = self.label.clone();
+        let dark = self.palette.stage == DARK.stage;
+        self.control
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        capture.bounds.set(bounds);
+                        if let Some(view) =
+                            capture.visible.borrow().as_ref().and_then(|v| v.upgrade())
+                        {
+                            view.update(cx, |tip, _| {
+                                tip.label = label;
+                                tip.target = bounds;
+                                tip.dark = dark;
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .tooltip_show_delay(Duration::ZERO)
+            .tooltip(move |_, cx| {
+                let view = show(
+                    self.label.clone(),
+                    dark,
+                    Some(self.side),
+                    state.bounds.get(),
+                    cx,
+                );
+                state.visible.replace(Some(view.downgrade()));
+                view.into()
+            })
     }
 }
 
@@ -265,6 +329,8 @@ impl Tooltip {
             .max_w(view.width)
             .max_h(view.height)
             .overflow_hidden()
+            // Pointer tooltips are laid out as separate roots, outside the frame.
+            .font_family(crate::fonts::SANS)
             .text_size(px(12.))
             .line_height(px(16.))
             .when_else(
@@ -289,6 +355,18 @@ impl Tooltip {
                 },
             )
             .child(self.label.clone());
+        #[cfg(test)]
+        let body = body.child(
+            canvas(
+                |_, w, cx| {
+                    if cx.has_global::<PopupStyle>() {
+                        cx.global_mut::<PopupStyle>().0 = Some(w.text_style());
+                    }
+                },
+                |_, _, _, _| (),
+            )
+            .absolute(),
+        );
         // Measure after wrapping to the viewport. Absolute placement keeps the
         // host tooltip hit area empty so it can't intercept an adjacent control.
         canvas(
@@ -331,6 +409,48 @@ fn anchors_flip_clamp_and_center() {
     assert_eq!(anchor(0., 140., Some(Bottom)), pt(0., 102.));
     assert_eq!(anchor(220., 140., None), pt(160., 108.));
     assert_eq!(anchor(30., 20., None), pt(30., 56.));
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct PopupStyle(Option<gpui::TextStyle>);
+#[cfg(test)]
+impl gpui::Global for PopupStyle {}
+
+#[gpui::test]
+fn popup_uses_bundled_inter_outside_the_window_text_style(cx: &mut gpui::TestAppContext) {
+    struct Sample;
+    impl Render for Sample {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .font_family(crate::fonts::SANS)
+                .child(
+                    div()
+                        .id("hint")
+                        .size(px(60.))
+                        .hint("Agent\nModel", Side::Right, DARK),
+                )
+                .child(div().id("title").size(px(60.)).tooltip(title("Name")))
+        }
+    }
+    let (_, win) = cx.add_window_view(|_, _| Sample);
+    for (y, weight) in [(20., FontWeight::SEMIBOLD), (90., FontWeight::NORMAL)] {
+        win.update(|w, cx| {
+            cx.set_global(PopupStyle::default());
+            w.draw(cx).clear(cx);
+        });
+        win.simulate_mouse_move(point(px(20.), px(y)), None, Default::default());
+        win.cx.dispatcher.advance_clock(Duration::from_secs(1));
+        win.run_until_parked();
+        win.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let style = cx.global::<PopupStyle>().0.as_ref().expect("visible popup");
+            assert_eq!(style.font_family.as_ref(), crate::fonts::SANS);
+            assert_eq!(style.font_weight, weight);
+            assert_eq!(style.font_size.to_pixels(w.rem_size()), px(12.));
+            assert_eq!(style.line_height_in_pixels(w.rem_size()), px(16.));
+        });
+    }
 }
 
 #[gpui::test]

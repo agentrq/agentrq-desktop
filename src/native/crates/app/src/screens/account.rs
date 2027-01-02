@@ -8,6 +8,7 @@ use gpui::{Context, Div, FontWeight, Role, WeakEntity, Window, div, rgb};
 use ui::theme::{self, Palette};
 
 mod forms;
+pub(super) mod move_all;
 #[cfg(test)]
 mod tests;
 
@@ -41,6 +42,7 @@ pub(crate) struct Page {
     pub(super) property_fields:
         std::collections::HashMap<&'static str, super::team_project::PropertyField>,
     scroll: gpui::ScrollHandle,
+    move_scroll: gpui::ScrollHandle,
     pub sections: ui::virtual_list::Sections,
     pub(super) team_changed: bool,
     pub(super) watching_team: bool,
@@ -177,6 +179,7 @@ impl Page {
             writes: 0,
             sections: Default::default(),
             scroll: Default::default(),
+            move_scroll: Default::default(),
             team_changed: false,
             watching_team: false,
             subscribed: false,
@@ -323,6 +326,11 @@ impl Render for Page {
                 super::webhooks::dialog(self, cx),
                 super::webhooks::cancel as fn(&mut Page, &mut Context<Page>),
             ))
+        } else if self.mode == "move-all" {
+            Some((
+                move_all::dialog(self, cx),
+                move_all::cancel as fn(&mut Page, &mut Context<Page>),
+            ))
         } else if self.mode == "person-confirm" {
             Some((
                 super::account_organization::question(self, cx),
@@ -337,7 +345,7 @@ impl Render for Page {
             || billing_dialog
             || matches!(
                 self.mode.as_str(),
-                "person-confirm" | "rotate-hook" | "delete-hook"
+                "move-all" | "person-confirm" | "rotate-hook" | "delete-hook"
             );
         let large_team_form = !confirmation
             && matches!(
@@ -354,6 +362,9 @@ impl Render for Page {
         let animate = !(billing_dialog && self.demo && self.query("demo") == "quote");
         let overlay = modal.map(|(content, close)| {
             let opening = self.dialog_focus.is_none();
+            if opening && self.mode == "move-all" {
+                self.move_scroll.set_offset(Default::default());
+            }
             let (focus, _) = self
                 .dialog_focus
                 .get_or_insert_with(|| (cx.focus_handle(), window.focused(cx)));
@@ -369,6 +380,7 @@ impl Render for Page {
                         .iter()
                         .find_map(|k| self.fields.get(*k))
                 });
+                let field = field.or_else(|| self.fields.get("confirm-move"));
                 if let Some(field) = field {
                     use gpui::Focusable;
                     window.focus(&field.focus_handle(cx), cx);
@@ -398,6 +410,10 @@ impl Render for Page {
                 .child({
                     let card = col()
                         .id("account-confirm")
+                        .when(self.mode == "move-all", |d| {
+                            d.track_scroll(&self.move_scroll)
+                                .aria_label("Move everything?")
+                        })
                         .role(Role::Dialog)
                         .when_some(team_title, |d, title| d.aria_label(title))
                         .track_focus(focus)
@@ -614,6 +630,17 @@ pub(super) fn line(s: impl Into<gpui::SharedString>, size: f32, height: f32, col
     ui::rows::text(s, size, height, color)
 }
 impl Page {
+    pub(super) fn follow_workspace(&self, old: &str, into: &str, cx: &mut Context<Self>) -> bool {
+        self.desktop
+            .update(cx, |d, cx| {
+                let moved = d.merge_workspace(old, into, cx);
+                if moved {
+                    cx.notify()
+                }
+                moved
+            })
+            .unwrap_or(false)
+    }
     pub(super) fn refresh_workspaces(&self, cx: &mut Context<Self>) {
         let _ = self.desktop.update(cx, |d, _| {
             d.dispatch(crate::worker::Command::ReloadWorkspaces)

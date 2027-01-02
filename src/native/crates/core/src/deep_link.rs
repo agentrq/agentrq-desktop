@@ -135,6 +135,11 @@ pub fn parse_deep_link(url: &str) -> Option<String> {
             [_],
             Some(name @ ("sessions" | "info" | "new-session" | "custom-agents" | "settings")),
         ) => format!("#{name}"),
+        ("workspaces" | "tasks" | "kanban" | "pano" | "teams", _, Some(anchor))
+            if !anchor.is_empty() =>
+        {
+            format!("#{anchor}")
+        }
         _ => String::new(),
     };
     Some(format!("/{}{search}{tab}", segments.join("/")))
@@ -272,6 +277,24 @@ mod tests {
                 parse(&format!("agentrq://{section}{suffix}")),
                 Some(format!("/{section}{suffix}"))
             );
+        }
+    }
+
+    #[test]
+    fn workspace_links_keep_the_anchor_on_both_schemes() {
+        for scheme in DEEP_LINK_SCHEMES {
+            for path in [
+                "workspaces/old/tasks/t?from=mail#m2",
+                "tasks/all/old/t#row",
+                "teams/red/kanban/chat/old/t#row",
+                "pano/doc/chat/old/t#row",
+                "kanban/chat/old/t#row",
+            ] {
+                assert_eq!(
+                    parse_deep_link(&format!("{scheme}://{path}")),
+                    Some(format!("/{path}"))
+                );
+            }
         }
     }
 

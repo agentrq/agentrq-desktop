@@ -52,6 +52,8 @@ record!(Task {
     created_by_workspace_id: String,
     created_by_user_id: String,
     agent: String,
+    agent_model: String,
+    agent_effort: String,
     timing: TaskListTiming,
     agent_note: String,
     waiting_on: i64,

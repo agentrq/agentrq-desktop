@@ -52,7 +52,7 @@ fn every_source_is_mapped_or_explicitly_excluded() {
         let (reason, source) = row.split_once('\t').unwrap();
         assert!(matches!(
             reason,
-            "web-admin" | "unreferenced" | "extensions"
+            "web-admin" | "web-only" | "unreferenced" | "extensions"
         ));
         assert!(
             expected.insert(source),
@@ -62,8 +62,8 @@ fn every_source_is_mapped_or_explicitly_excluded() {
 
     let mut actual = BTreeSet::new();
     for (name, reference) in [
-        ("agentrq", "78bb9cb04cc438ffa8fecd76e6198e309169820e"),
-        ("agentrq-pro", "c62988987b2c6175e5f4062c27a46f5df9be0e0e"),
+        ("agentrq", "829431d1fa1602e40be9009dfaea286764b54e1a"),
+        ("agentrq-pro", "141da63904eb3ddb1baa55566f34154f592904fd"),
     ] {
         let repo = src.join(name);
         let pin = git(src, &["rev-parse", &format!("HEAD:src/{name}")]);

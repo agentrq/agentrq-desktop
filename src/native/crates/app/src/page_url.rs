@@ -88,7 +88,7 @@ impl Desktop {
                 ui::copy::write(url.clone(), cx);
                 self.toast = Some(format!("Copied\n{url}"));
             }
-            system::Command::OpenInBrowser => cx.open_url(&url),
+            system::Command::OpenInBrowser => system::open::url(cx, &url),
             _ => {}
         }
     }
@@ -230,8 +230,8 @@ impl Desktop {
         match destination(server, &raw, w.modifiers().modified()) {
             Destination::Page(path) => self.visit(path),
             Destination::Panel => self.open_account_page(raw, cx),
-            Destination::Browser => cx.open_url(&raw),
-            Destination::Reveal(path) => cx.reveal_path(&path),
+            Destination::Browser => system::open::url(cx, &raw),
+            Destination::Reveal(path) => system::open::reveal(cx, &path),
             Destination::Refuse => self.toast = Some("Could not open this link.".into()),
         }
         cx.notify();

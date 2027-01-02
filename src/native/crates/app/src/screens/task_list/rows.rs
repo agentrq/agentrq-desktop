@@ -58,6 +58,72 @@ fn said(task: &Task) -> String {
     String::new()
 }
 
+fn agent_tip(task: &Task, space: Option<&Space>) -> String {
+    let name = crate::conversation::agent_name(space, &[], &task.agent);
+    let verb = if task.status == "ongoing" {
+        "is working"
+    } else {
+        "worked"
+    };
+    let mut tip = format!("{name} {verb}");
+    let mut separator = "\n";
+    for field in [&task.agent_model, &task.agent_effort] {
+        if !field.is_empty() {
+            tip.push_str(separator);
+            tip.push_str(field);
+            separator = " · ";
+        }
+    }
+    tip
+}
+
+#[test]
+fn task_agent_uses_the_reported_run_and_omits_missing_fields() {
+    let mut task = crate::records::summary(
+        serde_json::from_value(serde_json::json!({
+            "id":"t","workspaceId":"w","agent":"claude-code","status":"ongoing",
+            "agentModel":"Opus 5.6","agentEffort":"High"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        agent_tip(&task, None),
+        "Claude Code is working\nOpus 5.6 · High"
+    );
+    for status in [
+        "blocked",
+        "completed",
+        "cron",
+        "rejected",
+        "notstarted",
+        "paused",
+    ] {
+        task.status = status.into();
+        assert_eq!(
+            agent_tip(&task, None),
+            "Claude Code worked\nOpus 5.6 · High"
+        );
+    }
+    let mut space = Space::default();
+    space.agents.push(
+        crate::records::agent(&serde_json::json!({
+            "agent":"runner","name":"claude-code","title":"Attached"
+        }))
+        .unwrap(),
+    );
+    assert_eq!(
+        agent_tip(&task, Some(&space)),
+        "Attached worked\nOpus 5.6 · High"
+    );
+    task.agent_model.clear();
+    assert_eq!(agent_tip(&task, None), "Claude Code worked\nHigh");
+    task.agent_effort.clear();
+    assert_eq!(agent_tip(&task, None), "Claude Code worked");
+    task.agent_model = "Opus".into();
+    assert_eq!(agent_tip(&task, None), "Claude Code worked\nOpus");
+}
+
 /// The compact column below a split view keeps the fork. A phone omits it.
 pub(in crate::shell) fn task_line(
     t: &Desktop,
@@ -195,11 +261,17 @@ pub(in crate::shell) fn task_line(
         .flex_none()
         .justify_center()
         .when(!task.agent.is_empty(), |d| {
-            d.child(
-                ui::agent_logo(&task.agent, 14., p, false, false, p.stage)
+            d.child(ui::tooltip::LiveHint {
+                id: format!("agent-tip-{}", task.key.id).into(),
+                control: ui::agent_logo(&task.agent, 14., p, false, false, p.stage)
                     .id("row-agent")
-                    .tooltip(ui::tooltip::title(task.agent.clone())),
-            )
+                    .role(Role::Image)
+                    .aria_label(task.agent.clone())
+                    .debug_selector(|| "task-agent".into()),
+                label: agent_tip(task, space).into(),
+                side: Side::Left,
+                palette: p,
+            })
         });
     let scheduled = work::listed_as(&task.status, &task.schedule) == "cron";
     let now = chrono::Utc::now();
@@ -833,4 +905,87 @@ fn task_needs_follow_the_newest_word_and_unanswered_card() {
     t.asks = false;
     assert_eq!(said(&t), "Hourly");
     assert_eq!(made_ago(&t, chrono::Utc::now()), "");
+}
+
+#[gpui::test]
+fn stationary_pointer_tracks_task_changes(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new("/tasks/active".into(), true, false);
+        d.board.tasks.truncate(1);
+        d
+    });
+    cx.simulate_resize(gpui::size(px(1050.), px(720.)));
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        cx.debug_bounds("visible-tip")
+    };
+    cx.simulate_accessibility_activation();
+    draw(cx);
+    cx.update(|w,_| {
+        let tree: serde_json::Value = serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap();
+        assert!(tree["nodes"].as_object().unwrap().values().any(|node| node["aria"]["role"]=="Image" && node["aria"]["label"]=="codex-acp"));
+    });
+    let icon = cx.debug_bounds("task-agent").unwrap();
+    cx.simulate_mouse_move(icon.center(), None, Default::default());
+    cx.cx
+        .dispatcher
+        .advance_clock(std::time::Duration::from_millis(1));
+    let first = draw(cx).unwrap();
+    assert_eq!(first.right(), icon.left() - px(12.));
+    app.update(cx, |d, cx| {
+        d.board.tasks[0].agent_model = "Opus".into();
+        cx.notify();
+    });
+    assert_eq!(draw(cx).unwrap().size.height, first.size.height + px(16.));
+    app.update(cx, |d, cx| {
+        d.board.tasks[0].agent.clear();
+        cx.notify();
+    });
+    assert!(draw(cx).is_none());
+    assert!(cx.debug_bounds("task-agent").is_none());
+}
+
+#[gpui::test]
+fn removing_a_task_closes_its_hint_on_each_list(cx: &mut gpui::TestAppContext) {
+    for (route, status) in [
+        ("/workspaces/w0", "ongoing"),
+        ("/tasks/active", "ongoing"),
+        ("/tasks/ongoing", "blocked"),
+        ("/tasks/notstarted", "notstarted"),
+        ("/tasks/pending", "blocked"),
+        ("/tasks/completed", "completed"),
+        ("/tasks/scheduled", "cron"),
+        ("/teams/red/tasks/active", "ongoing"),
+    ] {
+        let (app, win) = cx.add_window_view(|_, _| {
+            let mut d = Desktop::new(route.into(), true, false);
+            d.board.tasks.truncate(1);
+            let task = &mut d.board.tasks[0];
+            task.status = status.into();
+            task.pending = route == "/tasks/pending";
+            if status == "cron" {
+                task.schedule = "0 * * * *".into();
+            }
+            d
+        });
+        win.simulate_resize(gpui::size(px(1050.), px(720.)));
+        win.update(|w, cx| w.draw(cx).clear(cx));
+        let icon = win.debug_bounds("task-agent").expect(route);
+        win.simulate_mouse_move(icon.center(), None, Default::default());
+        win.cx
+            .dispatcher
+            .advance_clock(std::time::Duration::from_millis(1));
+        win.run_until_parked();
+        win.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(win.debug_bounds("visible-tip").is_some(), "{route}");
+        app.update(win, |d, cx| {
+            d.board.tasks.clear();
+            cx.notify();
+        });
+        win.run_until_parked();
+        win.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(win.debug_bounds("visible-tip").is_none(), "{route}");
+        win.update(|w, _| w.remove_window());
+    }
 }

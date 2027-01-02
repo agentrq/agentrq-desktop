@@ -153,6 +153,7 @@ fn main() -> std::io::Result<()> {
                     desktop.recent(),
                     Desktop::cancel_voice,
                     |desktop: &mut Desktop, event, cx| match event {
+                        system::Event::OpenFailed(target) => desktop.open_failed(target, cx),
                         system::Event::Navigate(path) => desktop.visit(path),
                         system::Event::Menu(system::Command::Action(action)) => {
                             desktop.system_action(action)

@@ -16,20 +16,6 @@ pub(super) fn attach(view: &mut content::View, key: &Key, m: &Message, cx: &Cont
         .iter()
         .map(|f| (f.filename.clone(), f.id.clone()))
         .collect();
-    let posters = files.clone();
-    let owner = key.clone();
-    let desktop = cx.weak_entity();
-    view.poster = Some(Rc::new(move |name| {
-        let id = &posters.iter().find(|(filename, _)| filename == name)?.1;
-        Some(
-            Poster {
-                key: owner.clone(),
-                id: id.clone(),
-                desktop: desktop.clone(),
-            }
-            .into_any_element(),
-        )
-    }));
     let send = view.send.clone();
     let weak = cx.weak_entity();
     let key = key.clone();
@@ -47,47 +33,6 @@ pub(super) fn attach(view: &mut content::View, key: &Key, m: &Message, cx: &Cont
             .into_any_element(),
         )
     }));
-}
-#[derive(IntoElement)]
-struct Poster {
-    key: Key,
-    id: String,
-    desktop: WeakEntity<Desktop>,
-}
-struct Frame(Option<std::sync::Arc<RenderImage>>);
-impl Render for Frame {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .w_full()
-            .children(self.0.clone().map(|image| img(image).max_w_full()))
-    }
-}
-impl RenderOnce for Poster {
-    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        w.use_keyed_state(
-            format!("poster-{}-{}-{}", self.key.space, self.key.id, self.id),
-            cx,
-            |_, cx: &mut Context<Frame>| {
-                cx.spawn(async move |this, cx| {
-                    let (send, rx) = async_channel::bounded(1);
-                    let _ = self.desktop.update(cx, |d, _| {
-                        d.dispatch(Command::CardMedia(self.key, self.id, send))
-                    });
-                    let Ok(bytes) = rx.recv().await else { return };
-                    let image = cx
-                        .background_executor()
-                        .spawn(async move { ui::rows::poster(&bytes) })
-                        .await;
-                    let _ = this.update(cx, |frame, cx| {
-                        frame.0 = image;
-                        cx.notify();
-                    });
-                })
-                .detach();
-                Frame(None)
-            },
-        )
-    }
 }
 #[derive(IntoElement)]
 struct Clip {

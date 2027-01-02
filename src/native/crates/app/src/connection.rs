@@ -56,6 +56,8 @@ pub(super) struct Connection {
     resume: Option<(String, String)>,
     /// Profile, destination account and workspace for the next sign-in only.
     pub(super) moved_workspace: Option<(String, String, String)>,
+    moved_account: Option<(String, String, Vec<String>)>,
+    arrived: Option<Vec<String>>,
     pub drafts: crate::drafts::Drafts,
     pub teams: Vec<(String, String)>,
     pub team_sizes: HashMap<String, i64>,
@@ -70,6 +72,8 @@ pub(super) struct Connection {
     pub team_id: String,
     previous_teams: HashMap<String, (Vec<Task>, Vec<Space>)>,
     pub last_team: String,
+    pub(super) merged: HashMap<String, String>,
+    pub(super) resolving: Option<String>,
     pub last_pages: HashMap<String, String>,
     pub shares: HashMap<String, Vec<client::routes::TeamWorkspace>>,
 }
@@ -83,6 +87,13 @@ impl Connection {
 }
 
 impl Desktop {
+    pub(crate) fn moved_account(&mut self, account: String, names: Vec<String>) {
+        self.connection.moved_account = Some((self.profile.clone(), account, names));
+        self.reload_account();
+    }
+    pub(crate) fn take_arrival(&mut self) -> Option<Vec<String>> {
+        self.connection.arrived.take()
+    }
     pub(crate) fn dispatch(&self, cmd: Command) {
         // The worker reads what follows a switch as the next account's.
         if self.connection.leaving && !cmd.names_no_account() {
@@ -124,6 +135,11 @@ impl Desktop {
         }));
     }
     pub(super) fn route_changed(&mut self) {
+        if let Some(old) = router::resolve(&self.path).workspace
+            && let Some(into) = self.connection.merged.get(&old)
+        {
+            router::replace_workspace(&mut self.path, &old, into);
+        }
         if router::resolve(&self.path).main == "V016" {
             if self.connection.signed {
                 self.path = "/tasks/active".into();
@@ -203,7 +219,21 @@ impl Desktop {
         if let Some(old) = leaving {
             self.flush_delayed(&old);
         }
-        self.dispatch(Command::Open(key))
+        self.connection.resolving = None;
+        // Tasks, boards and reports can be opened without ever reading the
+        // workspace. Resolve an ID missing from the sidebar before subscribing.
+        if let Some(id) = r.workspace
+            && self.connection.signed
+            && !self.demo
+            && self.connection.tx.is_some()
+            && self.board.space(&id).is_none()
+            && !(r.main == "V032" && self.team().is_empty())
+            && !self.connection.merged.values().any(|v| v == &id)
+        {
+            self.resolve_workspace(id);
+        } else {
+            self.dispatch(Command::Open(key))
+        }
     }
     /// The task on the page, by itself or beside a board.
     pub(super) fn task_shown(&self) -> Option<Key> {
@@ -266,6 +296,16 @@ impl Desktop {
     }
     pub(super) fn stream_update(&mut self, mut event: Update, cx: &mut Context<Self>) {
         match &mut event {
+            Update::TaskRead(key, _)
+            | Update::Feed(key, ..)
+            | Update::Plan(key, _)
+            | Update::Links(key, _)
+            | Update::QueueResult(key, _)
+            | Update::QueueRefused(key, _)
+                if self.connection.merged.contains_key(&key.space) =>
+            {
+                return;
+            }
             Update::TaskRead(key, result)
                 if self.threads.get(key).is_some_and(|t| t.load == *result) =>
             {
@@ -300,6 +340,14 @@ impl Desktop {
 
     fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
         match event {
+            Update::ResolvedWorkspace(id, into) => {
+                if self.connection.resolving.as_ref() == Some(&id) {
+                    self.connection.resolving = None;
+                    if !into.is_some_and(|into| self.merge_workspace(&id, &into, cx)) {
+                        self.dispatch(Command::Open(self.task_shown()));
+                    }
+                }
+            }
             Update::RetryProbe => {
                 self.connection.busy = false;
                 self.probe_server(cx);
@@ -397,6 +445,8 @@ impl Desktop {
                 self.connection.invitation_origin = None;
                 self.reads = Default::default();
                 self.connection.previous_teams.clear();
+                self.connection.merged.clear();
+                self.connection.resolving = None;
                 self.connection.team_loaded = false;
                 self.page_generation += 1;
                 self.connection.user = user;
@@ -420,6 +470,14 @@ impl Desktop {
                     && api.page_account().unwrap_or(&self.connection.user) == account
                 {
                     self.path = format!("/workspaces/{workspace}?moved={workspace}");
+                }
+                self.connection.arrived = None;
+                if let Some((profile, account, names)) = self.connection.moved_account.take()
+                    && profile == id
+                    && api.page_account().unwrap_or(&self.connection.user) == account
+                {
+                    self.path = "/settings?tab=addon-authn-organization&moved=all".into();
+                    self.connection.arrived = Some(names);
                 }
                 cx.set_global(terminal::SessionClient(api));
                 if let Some((profile, path)) = self.connection.resume.take()
@@ -608,6 +666,8 @@ impl Desktop {
                 self.connection.linked_addons = None;
                 self.connection.last_team.clear();
                 self.connection.last_pages.clear();
+                self.connection.merged.clear();
+                self.connection.resolving = None;
                 self.connection.shares.clear();
                 self.cloning = Default::default();
                 self.connection.teams.clear();
@@ -694,6 +754,14 @@ impl Desktop {
                         thread.suggestions.apply(&board, &key, e);
                         cx.notify()
                     });
+                }
+                if let Some(id) = router::resolve(&self.path).workspace
+                    && self.board.space(&id).is_some()
+                    && board.space(&id).is_none()
+                    && self.connection.signed
+                    && self.connection.tx.is_some()
+                {
+                    self.resolve_workspace(id);
                 }
                 let waiting = self.waiting_replies();
                 for (key, thread) in &mut self.threads {
@@ -1310,6 +1378,53 @@ fn moved_workspace_opens_only_in_the_destination_account(cx: &mut gpui::TestAppC
                 );
                 assert_eq!(t.path, expected);
                 assert!(t.connection.moved_workspace.is_none());
+            })
+        });
+    }
+}
+
+#[gpui::test]
+fn moved_account_opens_only_in_the_destination_account(cx: &mut gpui::TestAppContext) {
+    let (app, win) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    for (profile, account, expected) in [
+        ("other", "south", "/tasks/active"),
+        ("home", "north", "/tasks/active"),
+        (
+            "home",
+            "south",
+            "/settings?tab=addon-authn-organization&moved=all",
+        ),
+    ] {
+        win.update(|_, cx| {
+            app.update(cx, |t, cx| {
+                t.connection.moved_account =
+                    Some(("home".into(), "south".into(), vec!["Lab".into()]));
+                t.receive(Update::SignedOut(false), cx);
+                let server = "https://test.invalid";
+                t.receive(
+                    Update::Signed(
+                        "user".into(),
+                        "User".into(),
+                        client::api::Api::new(server)
+                            .unwrap()
+                            .for_account(Some(account)),
+                        profile.into(),
+                        Default::default(),
+                        None,
+                        vec![],
+                        None,
+                    ),
+                    cx,
+                );
+                assert_eq!(t.path, expected);
+                assert!(t.connection.moved_account.is_none());
+                assert_eq!(
+                    t.take_arrival(),
+                    expected
+                        .contains("moved=all")
+                        .then(|| vec!["Lab".to_owned()])
+                );
+                assert!(t.take_arrival().is_none());
             })
         });
     }

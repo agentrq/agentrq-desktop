@@ -96,6 +96,8 @@ fn stronger_text_and_outlines_in_both_themes() {
     set_high_contrast(true);
     assert_eq!(palette(false).muted, 0x27272a);
     assert_eq!(palette(true).line, 0xe4e4e7);
+    assert_eq!(palette(false).control_text(), 0x27272a);
+    assert_eq!(palette(true).control_text(), 0xe4e4e7);
     set_high_contrast(false);
     assert_eq!(palette(false).muted, LIGHT.muted);
     assert_eq!(palette(true).line, DARK.line);
@@ -117,6 +119,7 @@ pub enum Interaction {
     Card,
     TaskRow,
     ProjectRow,
+    PageAction,
     AgentRail,
     Toolbar,
     ToolbarDelete,
@@ -151,6 +154,7 @@ impl Palette {
             // fill visible. Explicit rows and menus have their own surfaces.
             Button => (self.ink, if dark { 0.067 } else { 0.05 }),
             Row => (pair(0xf9fafb, 0x27272a), if dark { 0.6 } else { 1. }),
+            PageAction => (self.button, 1.),
             Menu => (pair(0xf3f4f6, 0x27272a), 1.),
             Navigation => (pair(0xe5e7eb, 0x3f3f46), 1.),
             Selected | Tab => (self.ink, 0.),
@@ -175,6 +179,17 @@ impl Palette {
             TaskRow => (pair(0xf9fafb, 0x27272a), if dark { 0.5 } else { 1. }),
         }
     }
+    /// Secondary text also has to clear the extra press tint on a hovered row.
+    pub fn control_text(self) -> u32 {
+        if self.quiet == LIGHT.quiet {
+            0x4a5565
+        } else if self.quiet == DARK.quiet {
+            0xd4d4d8
+        } else {
+            self.quiet
+        }
+    }
+
     /// Choose foreground ink for the hovered control.
     pub fn hover_ink(self) -> u32 {
         use Interaction::*;

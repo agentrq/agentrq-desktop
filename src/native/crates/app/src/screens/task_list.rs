@@ -407,10 +407,16 @@ impl Desktop {
             let name = self.team_label(by, key).to_owned();
             let path = with_filter(&self.path, by, key);
             options = options.child(
-                button(("team-filter", i), name.clone(), p, cx, move |t, _, _| {
-                    t.visit(path.clone());
-                    t.dismiss();
-                })
+                button(
+                    ("team-filter", i),
+                    name.clone(),
+                    p.selectable(key == selected, theme::Interaction::Row),
+                    cx,
+                    move |t, _, _| {
+                        t.visit(path.clone());
+                        t.dismiss();
+                    },
+                )
                 .role(Role::MenuItem)
                 .aria_selected(key == selected)
                 .min_h(px(28.))
@@ -510,7 +516,11 @@ impl Desktop {
                 .child(icon(
                     svg,
                     14.,
-                    if id == filter { p.accent } else { p.quiet },
+                    if id == filter {
+                        p.accent
+                    } else {
+                        p.control_text()
+                    },
                 )),
             );
         }

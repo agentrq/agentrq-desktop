@@ -164,7 +164,7 @@ pub(super) fn patch(
     }
 }
 async fn save_settings(api: Api, id: String, base: Value, draft: Value) -> ApiResult<Value> {
-    let latest = r::get_workspaces_id(&id).send(&api).await?;
+    let latest = r::read_workspace(&api, &id).await?;
     let current = json!(latest.workspace);
     match patch(
         &base,
@@ -631,10 +631,16 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
     let name = tab.to_owned();
     let demo = json!({"workspace":{"id":id,"name":"Observatory","slack":{"enabled":true,"installed":true,"channelName":"observatory","channelId":"C0123456789","authUrl":"https://slack.com/oauth/v2/authorize?scope=files%3Aread"},"forkOfId":t.board.space(id).map(|s|s.parent.clone())},
         "extra":{"presets":[{"name":"summary","body":"Summarize the observation."}],"teams":[{"id":"t0","name":"Sky survey","version":1}],"events":["task.created","task.updated"]},"device":{}});
+    #[cfg(test)]
+    let demo = {
+        let mut demo = demo;
+        demo["extra"]["repositories"] = json!([{"repo":"example/notes","provider":"github"}]);
+        demo
+    };
     let Some(data) = t.load(
         demo,
         move |api| async move {
-            let mut data = json!(r::get_workspaces_id(&key).send(&api).await?);
+            let mut data = json!(r::read_workspace(&api, &key).await?);
             data["extra"] = integrations::load(&api, &key, &name).await?;
             if matches!(name.as_str(), "storage" | "input" | "notifications") {
                 let user = r::get_auth_user().send(&api).await?;
@@ -1064,19 +1070,22 @@ pub(super) fn render(
         } else if selected {
             p.stage
         } else if k == "danger" {
-            0xff2028
+            if t.dark { 0xff8082 } else { 0xc10007 }
         } else {
-            p.quiet
+            p.control_text()
         };
         nav = nav.child(
             button(
                 k,
                 label,
-                if selected {
-                    Palette { line: p.ink, ..p }
-                } else {
-                    p
-                },
+                p.selectable(
+                    selected,
+                    if k == "danger" {
+                        theme::Interaction::Danger
+                    } else {
+                        theme::Interaction::Menu
+                    },
+                ),
                 cx,
                 move |t, _, _| t.visit(to.clone()),
             )

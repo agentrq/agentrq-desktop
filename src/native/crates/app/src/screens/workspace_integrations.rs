@@ -433,6 +433,9 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
         .unwrap_or(0)
         .min(count.saturating_sub(1));
     let selected = hits.get(index).cloned();
+    let repo_input = div().relative().id("repo-input");
+    #[cfg(test)]
+    let repo_input = ui::rows::watch_target(repo_input, "Repository");
     let mut repository=column().id("repo-picker").role(Role::ComboBox).aria_label("Repository").aria_expanded(expanded)
         .on_mouse_down_out(cx.listener(|t,_,_,cx|{
             if t.work.enabled("repos-open",false) { t.work.set("repos-open","false");cx.notify(); }
@@ -453,7 +456,7 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
             cx.stop_propagation();
             cx.notify();
         })).gap(px(6.)).min_w_0().child(row().gap(px(4.)).child(caption("Repository",p)).child(text("*",12.,16.,0xfb2c36).font_weight(FontWeight::BOLD)))
-        .child(div().relative().id("repo-input").debug_selector(|| "Repository".to_owned()).editable_opener(expanded,cx.listener(|t,_,_,cx|{t.work.set("repos-open","false");cx.notify()})).on_click(cx.listener(|t,_,_,cx|{t.work.set("repos-open","true");cx.notify()})).child(input)
+        .child(repo_input.debug_selector(|| "Repository".to_owned()).editable_opener(expanded,cx.listener(|t,_,_,cx|{t.work.set("repos-open","false");cx.notify()})).on_click(cx.listener(|t,_,_,cx|{t.work.set("repos-open","true");cx.notify()})).child(input)
             .child(icon(host_mark(&provider),16.,p.quiet).absolute().left(px(12.)).top(px(13.))))
         .child(hint(format!("Pick one from the list, or type owner/name, like acme/agent-notes; a GitLab project's path on {} can have subgroups. A private repository works.",data["gitlab"]["host"].as_str().unwrap_or("GitLab")),p));
     if expanded {
@@ -606,7 +609,7 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
                 false,
                 p,
                 cx,
-                move |_, _, cx| cx.open_url(&url),
+                move |_, _, cx| system::open::url(cx, &url),
             ))
         }
         if let Some(err) = data["lastError"].as_str().filter(|s| !s.is_empty()) {
@@ -678,8 +681,9 @@ fn slack_url(channel: &Value, files: bool) -> Result<&str, &'static str> {
 
 fn connect_slack(t: &mut Desktop, id: &str, files: bool, cx: &mut Cx) {
     // OAuth URLs expire and are single use. Recheck the grant at click time.
+    let id = id.to_owned();
     t.look_up(
-        call!(r::get_workspaces_id(id)),
+        move |api| async move { Ok(json!(r::read_workspace(&api, &id).await?)) },
         move |t, data, cx| match slack_url(&data["workspace"]["slack"], files) {
             Ok(url) => t.open_account_page(url.into(), cx),
             Err(message) => t.toast = Some(message.into()),

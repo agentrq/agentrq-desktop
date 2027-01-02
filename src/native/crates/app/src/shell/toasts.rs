@@ -127,6 +127,33 @@ pub(crate) fn stream_toast(event: &str, p: &serde_json::Value) -> Option<Toast> 
 }
 
 impl Desktop {
+    pub(crate) fn open_failed(&mut self, target: system::open::Target, cx: &mut Context<Self>) {
+        use system::open::Target::*;
+        let (title, label, message) = match target {
+            File(path) => (
+                "Could not open the file",
+                "Copy path",
+                path.display().to_string(),
+            ),
+            Reveal(path) => (
+                "Could not show in folder",
+                "Copy path",
+                path.display().to_string(),
+            ),
+            Url(url) => ("Could not open the link", "Copy link", url),
+        };
+        self.add_toast(
+            Toast {
+                title: title.into(),
+                tone: "error",
+                message,
+                copy_label: Some(label),
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+
     pub(super) fn remove_toast(&mut self, id: usize) {
         if self.plain_toast == Some(id) {
             if self

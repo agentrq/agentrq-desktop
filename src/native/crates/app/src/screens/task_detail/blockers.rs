@@ -175,9 +175,11 @@ impl Render for BlockerList {
             } else {
                 task.tone().color(p)
             };
+            let option = row().id(("blocker-option", i));
+            #[cfg(test)]
+            let option = ui::rows::watch_target(option, task.title.clone());
             list = list.child(
-                row()
-                    .id(("blocker-option", i))
+                option
                     .debug_selector(move || format!("blocker-option-{i}"))
                     .role(Role::ListBoxOption)
                     .aria_label(format!("{}, {}", task.title, task.owner))
@@ -210,7 +212,7 @@ impl Render for BlockerList {
                             .truncate(),
                     )
                     .child(
-                        text(task.owner.clone(), 10., 15., p.muted)
+                        text(task.owner.clone(), 10., 15., p.control_text())
                             .max_w(gpui::relative(0.4))
                             .truncate(),
                     ),

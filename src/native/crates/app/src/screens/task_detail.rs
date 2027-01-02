@@ -802,39 +802,52 @@ impl Desktop {
                     e
                 });
                 let key = key.clone();
-                cx.subscribe(&editor, move |t, editor, event, cx| match event {
-                    EditorEvent::Attach(entries) => {
-                        let files = Upload::from_clipboard(entries);
-                        t.add_files(&key, files, cx);
-                    }
-                    EditorEvent::Submit(_) => t.send(&key, cx),
-                    EditorEvent::Suggest(item) if item.starts_with('#') => {
-                        t.finder_event("ui_preset_insert", cx)
-                    }
-                    EditorEvent::RemoveAttachment(i) => {
-                        if let Some(thread) = t.threads.get_mut(&key)
-                            && *i < thread.uploads.len()
+                cx.subscribe(&editor, move |t, editor, event, cx| {
+                    let mut key = key.clone();
+                    if let Some(into) = t.connection.merged.get(&key.space) {
+                        key.space.clone_from(into);
+                        if t.threads
+                            .get(&key)
+                            .and_then(|thread| thread.editor.as_ref())
+                            != Some(&editor)
                         {
-                            thread.uploads.remove(*i);
-                            editor.update(cx, |e, cx| {
-                                e.attachments.remove(*i);
-                                cx.notify()
-                            });
-                            cx.notify()
+                            return;
                         }
                     }
-                    EditorEvent::Changed => {
-                        if let Some(thread) = t.threads.get_mut(&key) {
-                            let value = editor.read(cx).value();
-                            t.connection.drafts.write(&key, value);
-                            let empty = value.is_empty();
-                            if thread.empty != empty {
-                                thread.empty = empty;
+                    match event {
+                        EditorEvent::Attach(entries) => {
+                            let files = Upload::from_clipboard(entries);
+                            t.add_files(&key, files, cx);
+                        }
+                        EditorEvent::Submit(_) => t.send(&key, cx),
+                        EditorEvent::Suggest(item) if item.starts_with('#') => {
+                            t.finder_event("ui_preset_insert", cx)
+                        }
+                        EditorEvent::RemoveAttachment(i) => {
+                            if let Some(thread) = t.threads.get_mut(&key)
+                                && *i < thread.uploads.len()
+                            {
+                                thread.uploads.remove(*i);
+                                editor.update(cx, |e, cx| {
+                                    e.attachments.remove(*i);
+                                    cx.notify()
+                                });
                                 cx.notify()
                             }
                         }
+                        EditorEvent::Changed => {
+                            if let Some(thread) = t.threads.get_mut(&key) {
+                                let value = editor.read(cx).value();
+                                t.connection.drafts.write(&key, value);
+                                let empty = value.is_empty();
+                                if thread.empty != empty {
+                                    thread.empty = empty;
+                                    cx.notify()
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 })
                 .detach();
                 editor
@@ -1376,7 +1389,7 @@ impl Desktop {
                     )
                 });
                 view.palette = p;
-                view.media = media_names(m);
+                inline_image::install_card(view, cx, message_images(&key, m));
                 audio::attach(view, &key, m, cx);
                 view.clock24 = cx
                     .try_global::<AccountClock>()
@@ -2165,7 +2178,7 @@ impl Desktop {
             block = if let Some(activity) = &m.activity {
                 block.child(activity.view_with_preview(view, None, readonly))
             } else if let Some(card) = &m.card {
-                view.media = media_names(m);
+                inline_image::install_card(view, cx, message_images(key, m));
                 audio::attach(view, key, m, cx);
                 view.clock24 = cx
                     .try_global::<AccountClock>()
@@ -2187,18 +2200,7 @@ impl Desktop {
                         .child(card.view(view, w, cx)),
                 )
             } else if let Some(doc) = &m.document {
-                let files = m
-                    .files
-                    .iter()
-                    .map(|f| {
-                        (
-                            f.filename.clone(),
-                            f.url.clone(),
-                            inline_image::Source::Task(key.clone(), f.id.clone()),
-                        )
-                    })
-                    .collect();
-                inline_image::install(view, cx, files);
+                inline_image::install(view, cx, message_images(key, m));
                 block.child(doc.view(view))
             } else {
                 block
@@ -2276,7 +2278,7 @@ impl Desktop {
                     let url = link.to_owned();
                     block = block.child(
                         button(format!("url-{i}"), "Open link", p, cx, move |_, _, cx| {
-                            cx.open_url(&url)
+                            system::open::url(cx, &url)
                         })
                         .child(link.to_owned()),
                     )
@@ -3782,11 +3784,17 @@ impl Desktop {
     }
 }
 
-fn media_names(message: &Message) -> Vec<(String, String)> {
+fn message_images(key: &Key, message: &Message) -> Vec<inline_image::File> {
     message
         .files
         .iter()
-        .map(|a| (a.filename.clone(), a.url.clone().unwrap_or_default()))
+        .map(|f| {
+            (
+                f.filename.clone(),
+                f.url.clone(),
+                inline_image::Source::Task(key.clone(), f.id.clone()),
+            )
+        })
         .collect()
 }
 

@@ -139,6 +139,8 @@ pub struct Task {
     pub last_word: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub asks: bool,
     pub agent: String,
+    pub agent_model: String,
+    pub agent_effort: String,
     pub permission: Option<Permission>,
     pub key: Key,
     pub title: String,
@@ -807,6 +809,11 @@ pub struct History {
     future: Vec<String>,
 }
 impl History {
+    pub(crate) fn merge_workspace(&mut self, old: &str, into: &str) {
+        for path in self.past.iter_mut().chain(&mut self.future) {
+            crate::router::replace_workspace(path, old, into);
+        }
+    }
     pub(crate) fn forget_team(&mut self, id: &str) {
         let keep = |route: &String| {
             let mut path = route

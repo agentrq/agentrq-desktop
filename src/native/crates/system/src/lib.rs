@@ -10,6 +10,7 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::traffic_light_edge;
 mod menus;
+pub mod open;
 mod panic_log;
 mod printing;
 pub use panic_log::{
@@ -46,6 +47,8 @@ pub use window::*;
 /// An OS or application event for the owning desktop window.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    /// The system could not open a file, folder or address.
+    OpenFailed(open::Target),
     /// Deliver a notification if its tag has not already been shown.
     Notification(Notification),
     /// Remove delivered task titles before the next person signs in.

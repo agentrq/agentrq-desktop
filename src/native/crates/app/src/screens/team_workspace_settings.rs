@@ -274,7 +274,7 @@ fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
                 let (message, label, url) = git_access(&git, provider, &repo);
                 body = body.child(p.help(message));
                 if url.starts_with("https://") {
-                    body = body.child(p.button(label, cx, move |_, _, cx| cx.open_url(&url)))
+                    body = body.child(p.button(label, cx, move |_, _, cx| system::open::url(cx, &url)))
                 }
             }
             if enabled {
@@ -292,7 +292,7 @@ fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
                             s(&git["lastCommit"]).chars().take(7).collect::<String>()
                         ),
                         cx,
-                        move |_, _, cx| cx.open_url(&url),
+                        move |_, _, cx| system::open::url(cx, &url),
                     ))
                 }
                 if let Some(error) = git["lastError"].as_str().filter(|s| !s.is_empty()) {
@@ -907,7 +907,7 @@ fn import_skills(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 false,
                 label,
                 cx,
-                move |_, _, cx| cx.open_url(&url),
+                move |_, _, cx| system::open::url(cx, &url),
             )));
         }
     }

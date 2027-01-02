@@ -442,6 +442,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let project = format!("/teams/{team}/projects/{}", s(&issue["projectId"]));
     let mut b = col().gap(px(12.));
     let jump = project.clone() + "?tab=issues";
+    let stacked = p.small || p.project_layout == Layout::Phone;
     let breadcrumb = row()
         .flex_nowrap()
         .min_w_0()
@@ -464,12 +465,20 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             ),
         )
         .child(line("/", 12., 16., p.p.muted).flex_none())
-        .child(p.help(s(&issue["identifier"]).to_owned()).flex_none());
+        .child(
+            p.help(s(&issue["identifier"]).to_owned())
+                .flex_none()
+                .debug_selector(|| "issue-identifier".into()),
+        );
     let title = control(p, "issue-title", "Edit issue", cx, |p, _| {
         p.set_mode("edit")
     })
     .min_w_0()
-    .child(p.page_title(s(&issue["title"])).truncate());
+    .child(
+        ui::typography::page_title(s(&issue["title"]).to_owned(), stacked, false, p.p)
+            .line_height(px(32.))
+            .truncate(),
+    );
     let edit = header_action(p, "Edit issue", PENCIL, "issue-head", cx, |p, _| {
         p.set_mode("edit")
     });
@@ -488,7 +497,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         )
         .child(primary(
             p,
-            if p.small {
+            if p.project_layout != Layout::Columns {
                 "Work on it"
             } else {
                 "Work on it in my workspace"
@@ -509,11 +518,11 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         .group("issue-head")
         .flex_nowrap()
         .gap(px(12.))
-        .when(p.small, |d| d.flex_col().items_start())
+        .when(stacked, |d| d.flex_col().items_start())
         .child(
             heading
-                .when(!p.small, |d| d.flex_1())
-                .when(p.small, |d| d.w_full()),
+                .when(!stacked, |d| d.flex_1())
+                .when(stacked, |d| d.w_full()),
         )
         .child(actions);
     let waiting = list(&data["blockedBy"])

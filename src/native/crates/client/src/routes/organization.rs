@@ -199,3 +199,35 @@ pub fn post_auth_invitation(body: &TokenRequest) -> Request<InvitedResponse> {
 pub fn post_auth_invitation_yes(body: &TokenRequest) -> Request<AcceptedResponse> {
     Request::new(Method::POST, "/api/v1/auth/invitation/yes", &[]).json(body)
 }
+
+record!(MoveStatus {
+    state: String,
+    account_id: String,
+    why: String,
+});
+record!(MovePreview {
+    name: String,
+    refusals: Vec<String>,
+    staying: Vec<serde_json::Value>,
+    loses_git_lab: bool = "losesGitLab",
+    merges: Vec<serde_json::Value>,
+    apart: Vec<serde_json::Value>,
+});
+record!(MoveAccountRequest {
+    account_id: String,
+    name: String,
+    merges: Vec<serde_json::Value>,
+});
+
+/// GET /api/v1/organization/move — fetchMove
+pub fn get_organization_move() -> Request<MoveStatus> {
+    Request::new(Method::GET, "/api/v1/organization/move", &[])
+}
+/// GET /api/v1/organization/move/{id} — previewMove
+pub fn get_organization_move_id(id: &str) -> Request<MovePreview> {
+    Request::new(Method::GET, "/api/v1/organization/move/{id}", &[id])
+}
+/// POST /api/v1/organization/move — moveEverything
+pub fn post_organization_move(body: &MoveAccountRequest) -> Request<MoveStatus> {
+    Request::new(Method::POST, "/api/v1/organization/move", &[]).json(body)
+}

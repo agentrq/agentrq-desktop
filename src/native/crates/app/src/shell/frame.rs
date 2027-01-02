@@ -233,6 +233,10 @@ impl Desktop {
                     .into_iter()
                     .flatten()
                 {
+                    if self.connection.resolving.is_some() {
+                        page = page.child(ui::loading::pending(&self.path, p));
+                        break;
+                    }
                     let body = match screens::renderer(id) {
                         _ if id == "V034" && screens::webhooks::selected(&self.path) => {
                             let panel = screens::account::mount(

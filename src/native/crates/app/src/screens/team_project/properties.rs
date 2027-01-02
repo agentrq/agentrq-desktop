@@ -181,8 +181,10 @@ pub(super) fn property_menu(
     let open = p.project_menu.as_ref().is_some_and(|m| m.key == key);
     let hover = if p.dark { 0x27272a } else { 0xf3f4f6 };
     let ring = p.p.ring;
-    let trigger = row()
-        .id(key)
+    let trigger = row().id(key);
+    #[cfg(test)]
+    let trigger = ui::rows::watch_target(trigger, format!("Project {key}"));
+    let trigger = trigger
         .track_focus(&focus)
         .role(Role::ComboBox)
         .aria_label(format!("Project {key}"))

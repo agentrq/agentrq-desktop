@@ -60,8 +60,7 @@ async fn read(
         let tasks = r::get_teams_team_id_tasks(&team).send(&api).await?;
         return Ok(json!({"tasks":tasks.tasks}));
     }
-    let ws = r::get_workspaces_id(&id)
-        .send(&api)
+    let ws = r::read_workspace(&api, &id)
         .await?
         .workspace
         .unwrap_or_default();
@@ -168,6 +167,7 @@ fn terminal(data: &Value) -> Option<String> {
 impl Desktop {
     pub(in crate::shell) fn session_options(&self, compact: bool, p: Palette, cx: &Cx) -> Div {
         let id = segment(&self.path, "workspaces");
+        let p = p.on(theme::Interaction::Row);
         let mut menu = column().flex_none();
         if self
             .work

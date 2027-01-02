@@ -79,6 +79,7 @@ impl Page {
                     | "description"
                     | "confirm"
                     | "confirmation"
+                    | "confirm-move"
                     | "find-issue"
                     | "find-doc"
                     | "mission"
@@ -124,7 +125,20 @@ impl Page {
         col()
             .min_w_0()
             .gap(px(8.))
-            .child(if matches!(key, "confirm" | "confirmation") {
+            .child(if key == "confirm-move" {
+                move_all::rich(
+                    self,
+                    &[
+                        ("Type ", false),
+                        (s(&self.data["plan"]["name"]), true),
+                        (" to confirm.", false),
+                    ],
+                )
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(rgb(self.p.quiet))
+                .font_weight(FontWeight::MEDIUM)
+            } else if matches!(key, "confirm" | "confirmation") {
                 line(label.to_owned(), 12., 16., self.p.quiet).font_weight(FontWeight::MEDIUM)
             } else {
                 ui::typography::Style::Label.text(label.to_owned(), self.p)
@@ -240,9 +254,9 @@ impl Page {
                     0xffffff
                 }
             } else if danger {
-                0xfb2c36
+                if self.dark { 0xff8082 } else { 0xc10007 }
             } else {
-                self.p.quiet
+                self.p.control_text()
             };
             let palette = self.p.on(if danger {
                 ui::theme::Interaction::Danger
@@ -250,12 +264,18 @@ impl Page {
                 ui::theme::Interaction::Menu
             });
             let svg = super::super::account_icons::path(id);
-            menu = menu.child(
+            let tab = if active {
                 div()
-                    .id(format!("settings-tab-{id}"))
-                    .role(Role::Tab)
+            } else {
+                ui::motion::control(palette, 4.).hover(|s| s)
+            };
+            let tab = tab.id(format!("settings-tab-{id}"));
+            #[cfg(test)]
+            let tab = ui::rows::watch_target(tab, name.to_owned());
+            menu = menu.child(
+                tab.role(Role::Tab)
                     .aria_selected(active)
-                    .focus_visible(move |d| d.shadow(ui::theme::ring(palette.ring, 2.)))
+                    .focus_visible(ui::rows::focus_ring)
                     .on_key_down(ui::rows::tab_arrows(index, tabs.len()))
                     .aria_label(name.to_owned())
                     .focusable()
@@ -267,9 +287,6 @@ impl Page {
                     .gap(px(12.))
                     .px(px(16.))
                     .rounded(px(4.))
-                    .when(!active, |d| {
-                        d.hover(|s| s).child(ui::motion::control(palette, 4.))
-                    })
                     .when(active, |d| {
                         d.bg(rgb(if danger {
                             0xe7000b

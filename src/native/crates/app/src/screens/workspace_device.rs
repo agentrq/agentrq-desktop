@@ -93,6 +93,34 @@ pub(crate) fn write(local: &mut Local, values: Value) -> Result<(Vec<String>, us
     local.save()?;
     Ok((muted, freed))
 }
+pub(crate) fn merge_workspace(local: &mut Local, old: &str, into: &str) -> Result<Vec<String>> {
+    let prefs = &mut local.settings.preferences;
+    for name in ["alerts", "silence", "cache", "retention"] {
+        if let Some(value) = prefs.remove(&format!("{name}:{old}")) {
+            let key = format!("{name}:{into}");
+            if (name == "alerts" && value == "false")
+                || (name == "silence"
+                    && !prefs
+                        .get(&key)
+                        .is_some_and(|s| super::account_notifications::active_silence(s)))
+            {
+                prefs.insert(key, value);
+            } else {
+                prefs.entry(key).or_insert(value);
+            }
+        }
+    }
+    for (key, raw) in prefs.iter_mut() {
+        if key.starts_with("task:")
+            && let Ok(mut entry) = serde_json::from_str::<Value>(raw)
+            && entry["workspaceId"] == old
+        {
+            entry["workspaceId"] = json!(into);
+            *raw = entry.to_string();
+        }
+    }
+    update(local, Value::Null)
+}
 pub(crate) fn cache_enabled(local: &Local) -> bool {
     let prefs = &local.settings.preferences;
     prefs.get("cache").is_none_or(|v| v == "true")
@@ -234,4 +262,28 @@ fn task_cache_defaults_on_and_respects_account_and_workspace_choices() {
     );
     assert_eq!(snapshot(&store("alice"))["tasks"], json!([]));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn merged_workspace_keeps_mutes_and_updates_cached_search_results() {
+    let root = std::env::temp_dir().join(format!("device-{}", getrandom::u64().unwrap()));
+    let open = || Local::open(&root, "default", "https://test.invalid", "user", "").unwrap();
+    let mut local = open();
+    let silence = json!({"until":chrono::Utc::now().timestamp()+60,"kinds":["task.created"]});
+    let task = json!({"workspaceId":"old","time":chrono::Utc::now().timestamp(),"title":"old"});
+    update(
+        &mut local,
+        json!({"alerts:old":"false","alerts:w":"true","silence:w":"","silence:old":silence.to_string(),
+        "task:t":task.to_string(),"retention:old":"30","retention:w":"7"}),
+    )
+    .unwrap();
+    assert_eq!(merge_workspace(&mut local, "old", "w").unwrap(), ["w"]);
+    let data = snapshot(&open());
+    assert_eq!(data["alerts:w"], "false");
+    assert_eq!(data["retention:w"], "7");
+    assert_eq!(data["silence:w"], silence.to_string());
+    assert!(data["alerts:old"].is_null());
+    assert_eq!(data["tasks"][0]["workspaceId"], "w");
+    assert_eq!(data["tasks"][0]["title"], "old");
+    std::fs::remove_dir_all(root).unwrap();
 }

@@ -504,9 +504,9 @@ pub(in super::super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                 )
             } else {
                 if let Some(link) = key_link(s(&way["keyLink"])).map(str::to_owned) {
-                    panel = panel.child(
-                        o.action("get-key", "Get a key", cx, move |_, cx| cx.open_url(&link)),
-                    )
+                    panel = panel.child(o.action("get-key", "Get a key", cx, move |_, cx| {
+                        system::open::url(cx, &link)
+                    }))
                 }
                 panel=panel.child(o.secret(id(&way),way["keyLabel"].as_str().unwrap_or("API key"),false,cx))
  .child(o.note(format!("Kept on {machine} in a file only you can read. AgentRQ passes it on and never stores it.")))
@@ -525,7 +525,7 @@ pub(in super::super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                     .child("1. Open the sign-in page and sign in")
                     .child(
                         o.action("open-link", "Open sign-in page", cx, move |_, cx| {
-                            cx.open_url(&prompt.link)
+                            system::open::url(cx, &prompt.link)
                         }),
                     );
                 if !prompt.code.is_empty() {

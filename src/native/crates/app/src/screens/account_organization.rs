@@ -660,7 +660,12 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 .child(actions),
         )
     }
-    let mut out = col().gap(px(32.)).child(grid).child(people);
+    let mut out = col()
+        .gap(px(32.))
+        .children(move_all::arrival(p, cx))
+        .child(grid)
+        .child(people)
+        .children(move_all::section(p, cx));
     // Incoming answers are in the profile menu and on Billing.
     if !p.demo {
         let _ = invitation::incoming(p, cx);

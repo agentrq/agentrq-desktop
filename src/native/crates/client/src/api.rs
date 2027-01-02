@@ -20,6 +20,8 @@ use url::Url;
 pub enum Error {
     #[error("invalid server or route: {0}")]
     Invalid(&'static str),
+    #[error("This workspace has moved.")]
+    WorkspaceMerged(String, String),
     #[error("session expired")]
     Expired,
     #[error("The server has no connection to its database. Your messages are kept.")]

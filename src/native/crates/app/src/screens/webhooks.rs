@@ -542,7 +542,7 @@ fn notice(h: &Value, time: String) -> String {
     match state(h){
  "Turned off: failing"=>format!("Turned off after failing for a day. Every delivery failed from {time}, so AgentRQ stopped sending and emailed you. Fix the endpoint, then turn it back on: that checks the endpoint again. The log below shows what it answered."),
  "Failing"=>format!("Failing since {time}. Deliveries are retried. If none succeeds within a day of then, the webhook is turned off and you are emailed."),
- "Off: replaced"=>"Turned off: a newer webhook sends to this address. It was added while this one was out of the list, after the workspace got a new id. With both on, your endpoint would get events twice. To use this one instead, turn the newer one off first.".into(),
+ "Off: replaced"=>"Turned off: another webhook sends to this address. A workspace merge or a change to its ID brought the two together. With both on, your endpoint would get events twice. To use this one instead, turn the other one off first.".into(),
  "Off: new secret"=>"Brought in from another server, and not sending yet. It has a new signing secret here. Give it to your endpoint, then turn the webhook on: that checks the endpoint.".into(),
  _=>String::new()
  }
@@ -909,6 +909,12 @@ pub(crate) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
+    if let Some(into) = space["workspace"]["id"].as_str()
+        && into != ws
+        && p.follow_workspace(&ws, into, cx)
+    {
+        return p.wait(cx);
+    }
     let parent = s(&space["workspace"]["forkOfId"]);
     let hook = json!({"id":"example","url":"https://example.org/events","enabled":false,"disabledReason":"replaced","events":["task.created"]});
     let id = p.query("webhook");
@@ -1651,6 +1657,7 @@ mod tests {
     fn replacement_warning() {
         let h = json!({"disabledReason":"replaced"});
         assert!(notice(&h, String::new()).contains("twice"));
+        assert!(notice(&h, String::new()).contains("workspace merge"));
         assert_eq!(state(&json!({"enabled":true})), "On");
         assert!(selected(&address("demo")));
         assert!(!selected("/workspaces/demo/settings?tab=general"));

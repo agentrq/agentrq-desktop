@@ -38,7 +38,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     let url = pro_mail(s(&reason["message"]));
                     d.child(
                         p.button("Switch to Pro for more limits", cx, move |_, _, cx| {
-                            cx.open_url(&url)
+                            system::open::url(cx, &url)
                         }),
                     )
                 })

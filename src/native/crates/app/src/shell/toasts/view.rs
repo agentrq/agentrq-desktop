@@ -344,3 +344,45 @@ fn incoming_error_can_replace_a_card_during_page_layout(cx: &mut gpui::TestAppCo
         assert_eq!(d.toasts[3].1.message, "Download failed");
     });
 }
+
+#[gpui::test]
+fn failed_open_copies_the_full_target(cx: &mut gpui::TestAppContext) {
+    use system::open::Target::*;
+    for (target, label, value) in [
+        (File("/a b/notes.txt".into()), "Copy path", "/a b/notes.txt"),
+        (
+            Reveal("/a b/image.png".into()),
+            "Copy path",
+            "/a b/image.png",
+        ),
+        (
+            Url("https://example.org/?a=1&b=2".into()),
+            "Copy link",
+            "https://example.org/?a=1&b=2",
+        ),
+    ] {
+        let (root, win) = cx.add_window_view(|_, cx| {
+            DesktopWindow(cx.new(|_| Desktop::new("/login".into(), true, false)))
+        });
+        win.simulate_resize(gpui::size(px(420.), px(720.)));
+        let desktop = root.read_with(win, |r, _| r.0.clone());
+        desktop.update(win, |d, cx| {
+            d.open_failed(target, cx);
+            let toast = &d.toasts.last().unwrap().1;
+            assert_eq!(toast.tone, "error");
+            assert_eq!(toast.copy_label, Some(label));
+            assert_eq!(toast.message, value);
+        });
+        win.run_until_parked();
+        win.update(|w, cx| w.draw(cx).clear(cx));
+        let button = win.debug_bounds("copy-button").unwrap();
+        win.simulate_click(button.center(), Default::default());
+        win.update(|w, cx| {
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some(value)
+            );
+            w.remove_window();
+        });
+    }
+}

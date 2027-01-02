@@ -486,10 +486,26 @@ fn sidebar_arrow_is_level_with_page_titles(cx: &mut TestAppContext) {
             (true, 1280., false, false, 2., 0),
             (false, 1280., false, false, 1., 0),
             (true, 900., false, false, 2., 0),
+            (false, 768., false, false, 1., 0),
             (true, 1280., true, false, 2., 0),
             (true, 1280., false, true, 2., 0),
             (true, 1600., false, false, 2., 2),
         ] {
+            if width == 768.
+                && !matches!(
+                    path,
+                    "/teams/sky/projects"
+                        | "/teams/sky/projects/p0"
+                        | "/teams/sky/issues/i0"
+                        | "/teams/sky/analytics"
+                        | "/teams/sky/pano"
+                        | "/teams/sky/pano/d0"
+                        | "/events/e0"
+                        | "/workflows/wf1"
+                )
+            {
+                continue;
+            }
             let (_, view) = cx.add_window_view(|_, _| {
                 let mut d = Desktop::new(path.into(), true, false);
                 d.titlebar.mac = mac;
@@ -527,10 +543,10 @@ fn sidebar_arrow_is_level_with_page_titles(cx: &mut TestAppContext) {
                 let y = centre(name);
                 // At the compact breakpoints the filters and tabs have
                 // their own row below the title.
-                let stacked = (width == 900.
+                let stacked = (width <= 900.
                     && (matches!(name, "ops-tabs" | "hook-switch")
                         || name == "task-tools" && path.starts_with("/teams/")))
-                    || name == "project-tabs" && (width == 900. || panel);
+                    || name == "project-tabs" && (width <= 900. || panel);
                 if y.is_none_or(|y| {
                     if stacked {
                         y <= reference
@@ -544,6 +560,72 @@ fn sidebar_arrow_is_level_with_page_titles(cx: &mut TestAppContext) {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[gpui::test]
+fn event_and_workflow_tabs_follow_the_window_breakpoint(cx: &mut TestAppContext) {
+    for path in ["/events/e0", "/workflows/wf1"] {
+        for collapsed in [true, false] {
+            let (_, win) = cx.add_window_view(|_, _| {
+                let mut d = Desktop::new(path.into(), true, false);
+                d.sidebar_initialized = true;
+                d.collapsed = collapsed;
+                d
+            });
+            for width in [1023., 1024.] {
+                win.simulate_resize(size(px(width), px(720.)));
+                win.update(|w, cx| {
+                    cx.set_reduce_motion(true);
+                    w.draw(cx).clear(cx);
+                    w.draw(cx).clear(cx);
+                });
+                let title = win.debug_bounds("page-heading").unwrap();
+                let tabs = win.debug_bounds("ops-tabs").unwrap();
+                assert_eq!(
+                    tabs.top() >= title.bottom(),
+                    width < 1024.,
+                    "{path} {width} {collapsed}"
+                );
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn issue_header_leaves_room_for_the_identifier_and_title(cx: &mut TestAppContext) {
+    let (_, win) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new("/teams/sky/issues/i0".into(), true, false);
+        d.sidebar_initialized = true;
+        d
+    });
+    for width in [768., 1100., 1400., 900.] {
+        win.simulate_resize(size(px(width), px(720.)));
+        win.update(|w, cx| {
+            cx.set_reduce_motion(true);
+            w.draw(cx).clear(cx);
+            w.draw(cx).clear(cx);
+        });
+        let id = win.debug_bounds("issue-identifier").unwrap();
+        let title = win.debug_bounds("page-heading").unwrap();
+        let action = win
+            .debug_bounds(if width >= 1400. {
+                "Work on it in my workspace"
+            } else {
+                "Work on it"
+            })
+            .unwrap();
+        assert!(
+            id.right() < title.left() && title.size.width > px(60.),
+            "{width} {id:?} {title:?}"
+        );
+        assert!((id.center().y - title.center().y).abs() <= px(1.));
+        if width < 1024. {
+            assert!(title.bottom() < action.top());
+        } else {
+            assert!((title.center().y - action.center().y).abs() <= px(1.));
+        }
+    }
 }
 
 #[gpui::test]

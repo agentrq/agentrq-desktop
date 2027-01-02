@@ -22,7 +22,7 @@ impl Desktop {
             .child(
                 button("crash-folder", "Open log folder", p, cx, |t, _, cx| {
                     if let Some(path) = &t.crash_log {
-                        cx.reveal_path(path);
+                        system::open::reveal(cx, path);
                     }
                 })
                 .p(px(6.))
@@ -216,7 +216,7 @@ impl Desktop {
                 button("show-download", "Show in folder", p, cx, move |t, _, cx| {
                     if let Some((path, _)) = t.saved.take() {
                         if path.is_file() {
-                            cx.reveal_path(&path);
+                            system::open::reveal(cx, &path);
                         } else {
                             t.toast = Some(format!("{name} has been moved or deleted."));
                         }

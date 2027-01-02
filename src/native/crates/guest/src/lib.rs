@@ -442,6 +442,16 @@ impl Panel {
         self.invalid = false;
         Some(url)
     }
+    /// Follow a workspace move without overwriting an address being typed.
+    pub fn replace_page(&mut self, url: String, cx: &mut Context<Self>) {
+        let typed = self.address.read(cx).text().to_owned();
+        let editing = typed != self.url;
+        self.navigate(url, cx);
+        if editing {
+            self.address
+                .update(cx, |field, cx| field.set_text(typed, cx));
+        }
+    }
     fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
         let Some(url) = self.leave_page(url) else {
             return;
@@ -511,7 +521,7 @@ impl Panel {
                 );
                 w.spawn(cx, async move |cx| {
                     if matches!(reply.await, Ok(0)) {
-                        let _ = cx.update(|_, cx| cx.reveal_path(&path));
+                        let _ = cx.update(|_, cx| system::open::reveal(cx, &path));
                     }
                 })
                 .detach();
@@ -538,7 +548,7 @@ impl Panel {
                 self.search.stop();
                 self.generation += 1;
                 self.found = Default::default();
-                if policy::web(&url) {
+                if url != self.url && policy::web(&url) {
                     self.set_url(url, cx)
                 }
             }
@@ -550,7 +560,9 @@ impl Panel {
                     if self.login.is_none() && !self.attachment() && can_restore(&page) {
                         cx.emit(BrowserChange::Loaded(url.clone()));
                     }
-                    self.set_url(url, cx)
+                    if url != self.url {
+                        self.set_url(url, cx)
+                    }
                 }
             }
             Event::Failed(e) => {
@@ -826,6 +838,32 @@ mod state_tests {
             assert!(rx.try_recv().is_err());
         }
     }
+    #[gpui::test]
+    fn merged_workspace_keeps_the_unsubmitted_address_through_load(cx: &mut gpui::TestAppContext) {
+        let (panel, win) = cx.add_window_view(|w, cx| {
+            Panel::new(
+                Guest::SidePanel("https://site.test/workspaces/old".into()),
+                std::env::temp_dir().join("guest-merge-test"),
+                "example".into(),
+                false,
+                w,
+                cx,
+            )
+        });
+        win.update(|w, cx| {
+            panel.update(cx, |p, cx| {
+                let url = "https://site.test/workspaces/new";
+                p.address
+                    .update(cx, |field, cx| field.set_text("draft".to_owned(), cx));
+                p.replace_page(url.into(), cx);
+                p.event(Event::Loading(url.into()), w, cx);
+                p.event(Event::Ready(url.into()), w, cx);
+                assert_eq!(p.page(), url);
+                assert_eq!(p.address.read(cx).text(), "draft");
+            })
+        });
+    }
+
     #[gpui::test]
     fn return_opens_the_typed_address(cx: &mut gpui::TestAppContext) {
         let (panel, cx) = cx.add_window_view(|w, cx| {

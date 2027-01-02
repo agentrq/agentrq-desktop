@@ -77,10 +77,16 @@ impl Desktop {
                 cx.notify()
             }))
             .child(
-                button("context-move", "Move Task", p, cx, move |t, w, cx| {
-                    cx.stop_propagation();
-                    t.move_dialog(false, p, w, cx);
-                })
+                button(
+                    "context-move",
+                    "Move Task",
+                    p.on(theme::Interaction::Row),
+                    cx,
+                    move |t, w, cx| {
+                        cx.stop_propagation();
+                        t.move_dialog(false, p, w, cx);
+                    },
+                )
                 .role(Role::MenuItem)
                 .w_full()
                 .px(px(12.))
@@ -710,7 +716,14 @@ impl Desktop {
             let action = item.action;
             let label = item.label;
             let detail = item.detail.clone();
-            let entry = column()
+            let entry = if item.disabled {
+                div()
+            } else {
+                ui::motion::control(p.on(theme::Interaction::Row), 0.)
+            };
+            let entry = entry
+                .flex()
+                .flex_col()
                 .id(format!("workspace-{action:?}"))
                 .role(Role::MenuItem)
                 .aria_label(label.clone())
@@ -727,7 +740,7 @@ impl Desktop {
             let mut entry = entry;
             if !detail.is_empty() {
                 entry = entry.aria_description(detail.clone()).child(
-                    text(detail, 10., 15., p.quiet)
+                    text(detail, 10., 15., p.control_text())
                         .font_weight(FontWeight::MEDIUM)
                         .mt(px(2.)),
                 );
@@ -745,7 +758,6 @@ impl Desktop {
                     .tab_stop(true)
                     .cursor_pointer()
                     .hover(move |s| s.text_color(rgb(p.accent)))
-                    .child(ui::motion::control(p.on(theme::Interaction::Row), 0.))
                     .when(state.keyboard, |d| d.focus(move |s| s.bg(rgb(p.hover))))
                     .focus_visible(move |s| s.bg(rgb(p.hover)))
                     .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {

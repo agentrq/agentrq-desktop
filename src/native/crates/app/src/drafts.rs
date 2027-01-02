@@ -118,6 +118,7 @@ impl Browser {
 pub(crate) enum Write {
     Browser(Browser),
     TaskFolds(BTreeSet<String>),
+    Merge(String, String),
     Draft(String, String),
     Queue(String, Vec<Saved>),
 }
@@ -174,6 +175,10 @@ impl Drafts {
             while let Ok(first) = rx.recv() {
                 for write in std::iter::once(first).chain(rx.try_iter()) {
                     match write {
+                        Write::Merge(old, into) => {
+                            let settings = &mut local.settings;
+                            merge_saved(&mut settings.drafts, &mut settings.queues, &old, &into);
+                        }
                         Write::TaskFolds(ids) => {
                             local
                                 .settings
@@ -268,6 +273,14 @@ impl Drafts {
                 .unwrap_or_default(),
         }
     }
+    pub fn merge_workspace(&mut self, old: &str, into: &str) {
+        merge_saved(&mut self.initial, &mut self.queues, old, into);
+        // One writer operation after all earlier keystrokes, before edits
+        // from the new address. The file is replaced atomically.
+        if let Some(writer) = &self.writer {
+            let _ = writer.send(Write::Merge(old.into(), into.into()));
+        }
+    }
     pub fn take(&mut self, k: &Key) -> Option<String> {
         self.initial.remove(&format!("{}:{}", k.space, k.id))
     }
@@ -295,6 +308,50 @@ impl Drafts {
         }
     }
 }
+pub(crate) fn append_text(text: &mut String, other: &str) {
+    if !other.is_empty() && text != other {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(other);
+    }
+}
+
+fn merge_saved(
+    drafts: &mut BTreeMap<String, String>,
+    queues: &mut BTreeMap<String, Vec<Value>>,
+    old: &str,
+    into: &str,
+) {
+    let prefix = format!("{old}:");
+    let cards = format!("cards:{old}:");
+    let moved = drafts
+        .extract_if(.., |k, _| k.starts_with(&prefix) || k.starts_with(&cards))
+        .collect::<Vec<_>>();
+    for (key, text) in moved {
+        if let Some(task) = key.strip_prefix(&prefix) {
+            append_text(drafts.entry(format!("{into}:{task}")).or_default(), &text);
+        } else {
+            let task = &key[cards.len()..];
+            drafts.entry(format!("cards:{into}:{task}")).or_insert(text);
+        }
+    }
+    let moved = queues
+        .extract_if(.., |k, _| k.starts_with(&prefix))
+        .collect::<Vec<_>>();
+    for (key, items) in moved {
+        let task = &key[prefix.len()..];
+        let target = queues.entry(format!("{into}:{task}")).or_default();
+        for item in items {
+            if item["key"].as_str().is_none_or(str::is_empty)
+                || !target.iter().any(|q| q["key"] == item["key"])
+            {
+                target.push(item);
+            }
+        }
+    }
+}
+
 #[test]
 fn restart_isolates_drafts_and_clears_only_acknowledged_task() {
     let root = std::env::temp_dir().join(format!("drafts-{}", getrandom::u64().unwrap()));
@@ -449,5 +506,54 @@ fn folded_sections_follow_the_account_and_clear_on_sign_out() {
     drop(prefs);
     client::local::forget_person(&root, "first", server).unwrap();
     assert!(!open("").section_folded("stuck"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn merged_workspace_moves_unopened_drafts_and_queues_once_after_restart() {
+    let root = std::env::temp_dir().join(format!("move-{}", getrandom::u64().unwrap()));
+    let local = || Local::open(&root, "p", "https://test.invalid", "user", "").unwrap();
+    let mut first = local();
+    first.settings.drafts.extend([
+        ("old:t".into(), "first".into()),
+        ("w:t".into(), "second".into()),
+        ("old2:t".into(), "unrelated".into()),
+        ("cards:old:t".into(), "pins".into()),
+    ]);
+    let held = json!({"key":"client-id","text":"held","held":true,"atts":[{"filename":"note","data":"YQ=="}]});
+    first.settings.queues.insert(
+        "old:t".into(),
+        vec![held.clone(), json!({"text":"delayed"})],
+    );
+    first.settings.queues.insert("w:t".into(), vec![held]);
+    let (out, _) = async_channel::unbounded();
+    let mut drafts = Drafts::start(first, out.clone());
+    drafts.merge_workspace("old", "w");
+    let key = Key {
+        space: "w".into(),
+        id: "t".into(),
+    };
+    for _ in 0..2 {
+        assert_eq!(drafts.take(&key).as_deref(), Some("second\n\nfirst"));
+        assert_eq!(
+            drafts
+                .take(&crate::conversation::Chat::storage(&key))
+                .as_deref(),
+            Some("pins")
+        );
+        assert_eq!(drafts.waiting(), 2);
+        let queue = drafts.take_queue(&key);
+        assert!(queue[0].held);
+        assert_eq!(queue[0].key, "client-id");
+        assert_eq!(queue[0].files[0].name(), "note");
+        assert_eq!(queue[1].text, "delayed");
+        drop(drafts);
+        drafts = Drafts::start(local(), out.clone());
+    }
+    drop(drafts);
+    let saved = local().settings;
+    assert_eq!(saved.drafts["old2:t"], "unrelated");
+    assert!(!saved.drafts.contains_key("old:t"));
+    assert!(!saved.queues.contains_key("old:t"));
     std::fs::remove_dir_all(root).unwrap();
 }

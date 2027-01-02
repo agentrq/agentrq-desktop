@@ -804,7 +804,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         s(&w["description"]),
         cx,
     ));
-    if !o.narrow
+    if !o.stacked_graph
         && !o.workflow_dirty(cx)
         && o.data["positions"]
             .as_object()
@@ -816,7 +816,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         }))
     }
     let tabs = o.tabs(&["Graph", "Text", "Runs"], cx);
-    if !o.narrow {
+    if !o.stacked_graph {
         header = header.child(tabs.h(px(32.)).mr(px(14.)))
     }
     if !o.workflow_dirty(cx) {
@@ -831,7 +831,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(o.delete(&w, cx));
     }
     let mut page = col().flex_none().gap(px(32.)).child(
-        col().gap(px(12.)).child(header).when(o.narrow, |d| {
+        col().gap(px(12.)).child(header).when(o.stacked_graph, |d| {
             d.child(o.tabs(&["Graph", "Text", "Runs"], cx))
         }),
     );

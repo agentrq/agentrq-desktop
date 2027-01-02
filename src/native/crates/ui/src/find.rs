@@ -16,8 +16,12 @@ pub fn button<T: 'static>(
     cx: &mut Context<T>,
     action: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> Stateful<Div> {
-    div()
-        .flex()
+    let base = if enabled {
+        crate::motion::control(p.on(crate::theme::Interaction::Menu), 6.)
+    } else {
+        div()
+    };
+    base.flex()
         .items_center()
         .id(label)
         .role(Role::Button)
@@ -43,10 +47,6 @@ pub fn button<T: 'static>(
                 .focus_visible(move |s| s.bg(rgb(p.line)).border_2().border_color(rgb(p.ink)))
                 .cursor_pointer()
                 .hover(|el| el)
-                .child(crate::motion::control(
-                    p.on(crate::theme::Interaction::Menu),
-                    6.,
-                ))
                 .on_click(cx.listener(move |this, _, w, cx| {
                     action(this, w, cx);
                     cx.notify()

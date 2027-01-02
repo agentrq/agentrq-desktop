@@ -198,7 +198,7 @@ pub(super) fn filter_choice(
                     })
                     .on_key_down(ui::rows::tab_arrows(index + 1, count))
                     .h(px(28.))
-                    .child(p.help(name)),
+                    .child(line(name, 12., 16., p.p.control_text())),
                 );
             }
         }
@@ -211,7 +211,7 @@ pub(super) fn filter_choice(
                 .on_key_down(ui::rows::tab_arrows(index + 1 + blockers, count))
                 .h(px(28.))
                 .px(px(8.))
-                .child(p.help(name)),
+                .child(line(name, 12., 16., p.p.control_text())),
             )
         }
         menu = menu.child(ui::Layer::popup(panel));

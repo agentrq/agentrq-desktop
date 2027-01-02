@@ -206,7 +206,7 @@ pub(super) fn document(p: &Page, v: &Value, cx: &mut Ctx<Page>) -> View {
             if let content::Action::Link(url) = action
                 && url.starts_with("https://")
             {
-                cx.open_url(&url)
+                system::open::url(cx, &url)
             }
         }),
         cx,
@@ -630,9 +630,11 @@ fn project_row(
     let palette = p.p.on(ui::theme::Interaction::ProjectRow);
     let (fill, alpha) = palette.hover_layer();
     let lead = s(&project["lead"]["name"]);
+    let button = ui::motion::control(palette, 6.).id(path.clone());
+    #[cfg(test)]
+    let button = ui::rows::watch_target(button, name.to_owned());
     div().mx(px(-8.)).child(
-        div()
-            .id(path.clone())
+        button
             .debug_selector(|| format!("project-{name}"))
             .px(px(8.))
             .role(Role::Button)
@@ -648,7 +650,6 @@ fn project_row(
             .rounded(px(6.))
             .cursor_pointer()
             .hover(|s| s)
-            .child(ui::motion::control(palette, 6.))
             .focus_visible(move |d| d.bg(rgb(fill).alpha(alpha)))
             .child(
                 div()
@@ -1215,9 +1216,14 @@ pub(super) fn primary(p: &Page, title: &str, mode: &'static str, cx: &Ctx<Page>)
     let compact =
         mode == "issue" && (p.small || p.project_layout == super::team_project::Layout::Phone);
     div().child(
-        control(p, format!("primary-{mode}"), title, cx, move |p, _| {
-            p.set_mode(mode)
-        })
+        control_with_hover(
+            p,
+            format!("primary-{mode}"),
+            title,
+            cx,
+            ui::theme::Interaction::PageAction,
+            move |p, _| p.set_mode(mode),
+        )
         .when(mode == "issue", |d| {
             d.tooltip(ui::tooltip::title("New issue (C)"))
         })

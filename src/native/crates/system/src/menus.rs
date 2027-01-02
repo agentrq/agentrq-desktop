@@ -211,9 +211,8 @@ pub(super) fn open_licences(w: &mut gpui::Window, cx: &mut App) {
     if let Some(file) = std::env::current_exe()
         .ok()
         .and_then(|exe| licence_path(&exe, options(false).platform))
-        .filter(|file| file.is_file())
     {
-        cx.open_with_system(&file);
+        super::open::Target::File(file).launch(cx);
     } else {
         drop(w.prompt(
             gpui::PromptLevel::Warning,

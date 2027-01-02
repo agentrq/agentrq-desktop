@@ -228,7 +228,7 @@ impl Panel {
             policy::web(&self.url),
             p,
             cx,
-            |this, _, cx| cx.open_url(&this.url),
+            |this, _, cx| system::open::url(cx, &this.url),
         ))
         .child(button(
             if self.full {

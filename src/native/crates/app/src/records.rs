@@ -83,6 +83,8 @@ pub fn summary(t: api::Task) -> Option<Task> {
         .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok());
     let mut task = Task {
         agent: t.agent.unwrap_or_default(),
+        agent_model: t.agent_model.unwrap_or_default(),
+        agent_effort: t.agent_effort.unwrap_or_default(),
         last_word: None,
         asks: false,
         permission: None,

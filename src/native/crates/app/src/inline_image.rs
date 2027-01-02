@@ -2,12 +2,12 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! Request only images actually present in rendered markdown. Never pass
+//! Request only images actually present in rendered markdown and cards. Never pass
 //! untrusted markdown paths to the filesystem or the session's request builder.
 use super::{Desktop, Key};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use client::{api::Api, routes as r};
-use gpui::*;
+use gpui::{prelude::*, *};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
@@ -87,11 +87,50 @@ impl Photo {
     }
 }
 
-pub(super) fn install(
-    view: &mut content::View,
-    cx: &Context<Desktop>,
-    files: Vec<(String, Option<String>, Source)>,
-) {
+pub(super) type File = (String, Option<String>, Source);
+
+/// Cards only receive indices into the enclosing attachment list. Never pass a
+/// card URL through the more permissive Markdown resolver.
+pub(super) fn install_card(view: &mut content::View, cx: &Context<Desktop>, files: Vec<File>) {
+    view.media = files
+        .iter()
+        .map(|(name, url, source)| {
+            // The server substitutes its attachment route when storage has no public URL.
+            let link = url
+                .clone()
+                .filter(|u| !u.is_empty())
+                .unwrap_or_else(|| match source {
+                    Source::Task(key, id) => format!(
+                        "/api/v1/workspaces/{}/tasks/{}/attachments/{id}",
+                        key.space, key.id
+                    ),
+                    Source::Note(doc, id) => format!("/api/v1/pano/{doc}/files/{id}"),
+                    _ => String::new(),
+                });
+            (name.clone(), link)
+        })
+        .collect();
+    let desktop = cx.weak_entity();
+    let palette = view.palette;
+    view.card_image = Some(Rc::new(move |index, alt, style| {
+        let (name, _, source) = &files[index];
+        Picture {
+            desktop: desktop.clone(),
+            source: Some(source.clone()),
+            name: name.clone(),
+            alt: if alt.trim().is_empty() {
+                name.clone()
+            } else {
+                alt.to_owned()
+            },
+            palette,
+            style: Some(style),
+        }
+        .into_any_element()
+    }));
+}
+
+pub(super) fn install(view: &mut content::View, cx: &Context<Desktop>, files: Vec<File>) {
     let desktop = cx.weak_entity();
     let palette = view.palette;
     view.inline_image = Some(Rc::new(move |url, alt| {
@@ -137,6 +176,7 @@ pub(super) fn install(
             name,
             alt,
             palette,
+            style: None,
         }
         .into_any_element()
     }));
@@ -149,6 +189,7 @@ struct Picture {
     name: String,
     alt: String,
     palette: Palette,
+    style: Option<content::card::ImageStyle>,
 }
 
 impl RenderOnce for Picture {
@@ -164,6 +205,9 @@ impl RenderOnce for Picture {
         team.hash(&mut hash);
         desktop.profile.hash(&mut hash);
         desktop.path.hash(&mut hash);
+        self.style.is_some().hash(&mut hash);
+        let style = self.style;
+        let palette = self.palette;
         let api = cx
             .try_global::<terminal::SessionClient>()
             .filter(|_| desktop.connection.signed)
@@ -175,30 +219,19 @@ impl RenderOnce for Picture {
                 loading: false,
                 photo: None,
             };
-            if let (Some(source), Some(api)) = (frame.picture.source.take(), api) {
-                frame.loading = true;
-                cx.spawn(async move |weak, cx| {
-                    let photo = cx
-                        .background_executor()
-                        .spawn(async move {
-                            tokio::runtime::Builder::new_current_thread()
-                                .enable_all()
-                                .build()
-                                .ok()?
-                                .block_on(source.load(&api, &team))
-                        })
-                        .await;
-                    let _ = weak.update(cx, |frame, cx| {
-                        frame.loading = false;
-                        frame.photo = photo;
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
+            frame.start(api, team, cx);
             frame
         });
-        div().w_full().child(frame)
+        if style.is_some() {
+            frame.update(cx, |frame, _| {
+                frame.picture.style = style;
+                frame.picture.palette = palette;
+            });
+        }
+        div()
+            .w_full()
+            .when(style.is_some(), |d| d.h_full())
+            .child(frame)
     }
 }
 struct Frame {
@@ -206,27 +239,128 @@ struct Frame {
     loading: bool,
     photo: Option<Photo>,
 }
+impl Frame {
+    fn start(&mut self, api: Option<Api>, team: String, cx: &mut Context<Self>) {
+        if let (Some(source), Some(api)) = (self.picture.source.clone(), api) {
+            self.loading = true;
+            cx.spawn(async move |weak, cx| {
+                let photo = cx
+                    .background_executor()
+                    .spawn(async move {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .ok()?
+                            .block_on(source.load(&api, &team))
+                    })
+                    .await;
+                let _ = weak.update(cx, |frame, cx| {
+                    frame.loading = false;
+                    frame.photo = photo;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+}
 impl Render for Frame {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pic = &self.picture;
+        let card = pic.style.is_some();
+        let mut body = div().w_full();
+        if let Some(style) = pic.style {
+            body = body
+                .size_full()
+                .overflow_hidden()
+                .rounded(ui::scale::px(8.))
+                .when(style.avatar, |d| d.rounded_full())
+                .bg(rgb(pic.palette.idle));
+            if self.photo.is_none() {
+                if self.loading {
+                    return body
+                        .id("loading")
+                        .role(Role::Status)
+                        .aria_label(pic.alt.clone())
+                        .into_any_element();
+                }
+                return body
+                    .child(
+                        ui::rows::button(
+                            "retry",
+                            "Try again",
+                            pic.palette,
+                            cx.listener(|frame, _, _, cx| {
+                                cx.stop_propagation();
+                                if frame.loading {
+                                    return;
+                                }
+                                let Some(owner) = frame.picture.desktop.upgrade() else {
+                                    return;
+                                };
+                                let d = owner.read(cx);
+                                let team = d.team().trim_start_matches("/teams/").to_owned();
+                                let api = cx
+                                    .try_global::<terminal::SessionClient>()
+                                    .filter(|_| d.connection.signed)
+                                    .map(|s| s.0.clone());
+                                frame.start(api, team, cx);
+                                cx.notify();
+                            }),
+                        )
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(ui::rows::text(
+                            "Try again",
+                            11.,
+                            16.,
+                            pic.palette.quiet,
+                        )),
+                    )
+                    .into_any_element();
+            }
+        }
         let Some(photo) = &self.photo else {
             let message = if self.loading {
                 format!("Loading image — {}", pic.alt)
             } else {
                 format!("Could not load image — {}", pic.alt)
             };
-            return div().child(
-                div()
-                    .id("image-status")
-                    .role(Role::Status)
-                    .aria_label(message.clone())
-                    .child(message),
-            );
+            return div()
+                .child(
+                    div()
+                        .id("image-status")
+                        .role(Role::Status)
+                        .aria_label(message.clone())
+                        .child(message),
+                )
+                .into_any_element();
         };
-        div().w_full().child(
+        let mut image = img(photo.pixels.clone())
+            .max_w_full()
+            .rounded(ui::scale::px(4.));
+        if let Some(style) = pic.style {
+            image = image.size_full().object_fit((style.fit)());
+            if style.poster {
+                return body
+                    .relative()
+                    .child(image)
+                    .child(content::card::play_overlay())
+                    .id("poster")
+                    .debug_selector(|| format!("poster:{}", pic.alt))
+                    .into_any_element();
+            }
+        }
+        body.child(
             ui::rows::button(
                 "preview",
-                format!("Open image — {}", pic.alt),
+                if card {
+                    pic.alt.clone()
+                } else {
+                    format!("Open image — {}", pic.alt)
+                },
                 pic.palette,
                 cx.listener(|frame, _, _, cx| {
                     let Some(photo) = frame.photo.as_ref() else {
@@ -245,12 +379,10 @@ impl Render for Frame {
             )
             .debug_selector(|| format!("image:{}", pic.alt))
             .max_w_full()
-            .child(
-                img(photo.pixels.clone())
-                    .max_w_full()
-                    .rounded(ui::scale::px(4.)),
-            ),
+            .when(card, |d| d.size_full())
+            .child(image),
         )
+        .into_any_element()
     }
 }
 
