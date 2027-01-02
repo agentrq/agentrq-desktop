@@ -41,7 +41,7 @@ impl Line {
     pub(super) fn list_item(&self) -> Option<(Line, Line)> {
         let (first, rest) = self.runs.split_first()?;
         let marker = &self.text[first.0.clone()];
-        if marker != "- "
+        if !matches!(marker, "- " | "☑ " | "☐ ")
             && !marker
                 .strip_suffix(". ")
                 .is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
@@ -255,6 +255,10 @@ impl Document {
                     }
                 }
                 Event::TaskListMarker(done) => {
+                    // The checkbox replaces the bullet. Keep ordered list numbers.
+                    if block.line.text == "- " {
+                        block.line = Line::default();
+                    }
                     block.line.push(if done { "☑ " } else { "☐ " }, &style)
                 }
                 Event::Start(Tag::Strong) => style.bold = true,
@@ -481,7 +485,7 @@ fn streaming() {
     let b = a.update(next);
     assert!(Arc::ptr_eq(&a.blocks[0].1, &b.blocks[0].1));
     assert_eq!(b.blocks, Document::parse(next).blocks);
-    assert_eq!(b.blocks[1].1.line.text, "- ☑ one");
+    assert_eq!(b.blocks[1].1.line.text, "☑ one");
     assert_eq!(b.blocks[3].1.quote, 1);
     assert_eq!(b.update("short").blocks, Document::parse("short").blocks)
 }
@@ -516,6 +520,22 @@ fn stream_matches_full_parse() {
     }
     let last = &doc.blocks.last().unwrap().1.line;
     assert_eq!(last.runs[1].1.link.as_deref(), Some("https://agentrq.com"));
+}
+
+#[test]
+fn checkboxes_hang_in_place_of_bullets() {
+    let source = "- [x] **done**\n  - [ ] next\n- ordinary\n\n1. [x] numbered";
+    let doc = Document::default().update_pano(source);
+    let (marker, body) = doc.blocks[0].1.line.list_item().unwrap();
+    assert_eq!(marker.text, "☑ ");
+    assert_eq!(body.text, "done");
+    assert!(body.runs[0].1.bold);
+    assert_eq!(body.runs[0].0, 0..4);
+    let nested = &doc.blocks[1].1;
+    assert_eq!(nested.indent, 2);
+    assert_eq!(nested.line.list_item().unwrap().0.text, "☐ ");
+    assert_eq!(doc.blocks[2].1.line.text, "- ordinary");
+    assert_eq!(doc.blocks[3].1.line.text, "1. ☑ numbered");
 }
 
 #[test]
