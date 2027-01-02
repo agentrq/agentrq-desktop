@@ -102,6 +102,15 @@ fn check(w: &mut Window, cx: &mut gpui::App, name: &str, state: &str, inset: u32
         columns >= 4,
         "{name} {state} dark={dark} on {bg:?}: {columns} columns reach 4.5:1"
     );
+    if name == "explore" {
+        // Sample the button face, not empty space in its row.
+        assert_eq!(bg.0[..3], if dark { [255; 3] } else { [0; 3] });
+    }
+    if state == "hover" && matches!(name, "Work on it" | "Work on it in my workspace") {
+        // PageActionButton uses gray-800 in light mode and zinc-100 in dark mode.
+        let expected = if dark { [244, 244, 245] } else { [30, 41, 57] };
+        assert_eq!(bg.0[..3], expected, "{name}");
+    }
     if !dark && state == "hover" {
         // Pinned ContextMenu, WindowMenu, ProfileList and SettingsTabs.
         let fill = match name {
@@ -290,4 +299,61 @@ fn exercise(w: &mut Window, cx: &mut gpui::App, opener: &str, name: &str, inset:
         );
     }
     check(w, cx, focus, "focus", inset, dark);
+}
+
+#[test]
+fn issue_actions_and_card_controls_keep_their_contrast() {
+    for (width, label) in [(900., "Work on it"), (1400., "Work on it in my workspace")] {
+        let mut cx = ui::headless::context();
+        let window = cx
+            .open_window(size(px(width), px(860.)), |_, cx| {
+                cx.set_reduce_motion(true);
+                cx.set_global(system::channel().0);
+                cx.new(|_| Desktop::new(ROUTE.into(), true, false))
+            })
+            .unwrap();
+        cx.simulate_window_scale_factor_change(window.into(), 1.);
+        cx.run_until_parked();
+        cx.update_window(window.into(), |v, w, cx| {
+            let app = v.downcast::<Desktop>().ok().unwrap();
+            for dark in [false, true] {
+                app.update(cx, |d, cx| {
+                    *d = Desktop::new("/teams/sky/issues/i0".into(), true, dark);
+                    d.sidebar_initialized = true;
+                    cx.notify();
+                });
+                draw(w, cx);
+                draw(w, cx);
+                exercise(w, cx, "", label, 36, dark);
+
+                app.update(cx, |d, cx| {
+                    *d = Desktop::new(ROUTE.into(), true, dark);
+                    let mut thread = Thread::default();
+                    thread.append(crate::records::message(client::routes::Message {
+                        id: Some("gallery".into()),
+                        sender: Some("agent".into()),
+                        metadata: Some(serde_json::json!({
+                            "type": "a2ui",
+                            "messages": [{"createSurface": {"surfaceId": "gallery", "components": [
+                                {"id":"root","component":"Tabs","tabs":[{"title":"Views","child":"actions"},{"title":"Poster","child":"poster"}]},
+                                {"id":"actions","component":"Row","children":["explore"]},
+                                {"id":"explore","component":"Button","child":"caption","variant":"primary","action":{"event":{"name":"explore"}}},
+                                {"id":"caption","component":"Text","text":"Explore"},
+                                {"id":"poster","component":"Text","text":"Mountain film"}
+                            ]}}]
+                        })),
+                        ..Default::default()
+                    }));
+                    d.threads.insert(Key::from_path(ROUTE).unwrap(), thread);
+                    cx.notify();
+                });
+                draw(w, cx);
+                draw(w, cx);
+                for name in ["explore", "Views", "Poster"] {
+                    exercise(w, cx, "", name, 6, dark);
+                }
+            }
+        })
+        .unwrap();
+    }
 }

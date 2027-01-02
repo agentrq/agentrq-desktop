@@ -1216,9 +1216,14 @@ pub(super) fn primary(p: &Page, title: &str, mode: &'static str, cx: &Ctx<Page>)
     let compact =
         mode == "issue" && (p.small || p.project_layout == super::team_project::Layout::Phone);
     div().child(
-        control(p, format!("primary-{mode}"), title, cx, move |p, _| {
-            p.set_mode(mode)
-        })
+        control_with_hover(
+            p,
+            format!("primary-{mode}"),
+            title,
+            cx,
+            ui::theme::Interaction::PageAction,
+            move |p, _| p.set_mode(mode),
+        )
         .when(mode == "issue", |d| {
             d.tooltip(ui::tooltip::title("New issue (C)"))
         })

@@ -119,6 +119,7 @@ pub enum Interaction {
     Card,
     TaskRow,
     ProjectRow,
+    PageAction,
     AgentRail,
     Toolbar,
     ToolbarDelete,
@@ -153,6 +154,7 @@ impl Palette {
             // fill visible. Explicit rows and menus have their own surfaces.
             Button => (self.ink, if dark { 0.067 } else { 0.05 }),
             Row => (pair(0xf9fafb, 0x27272a), if dark { 0.6 } else { 1. }),
+            PageAction => (self.button, 1.),
             Menu => (pair(0xf3f4f6, 0x27272a), 1.),
             Navigation => (pair(0xe5e7eb, 0x3f3f46), 1.),
             Selected | Tab => (self.ink, 0.),
