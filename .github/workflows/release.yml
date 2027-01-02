@@ -278,6 +278,9 @@ jobs:
           merge-multiple: true
           path: packages
 
+      - name: Combine the five verified notice files
+        run: node src/native/scripts/package-notices.mjs packages
+
       # `versions` created the draft before the builds started.
       - name: Upload the packages to the release
         env:

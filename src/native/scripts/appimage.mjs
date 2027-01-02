@@ -134,19 +134,31 @@ export function prepareAppDir(dir, product, lookup = installed, share = '/usr/sh
   const originals = files.map(file => relative(lib, realpathSync(join(lib, file))))
   const groups = inventory(files, lookup([...new Set(originals)]), distro)
   const lines = ['', 'AppImage shared libraries and WebKit helpers (paths under usr/lib)',
-    'Package copyright files are under usr/share/doc/<package>/copyright.', '']
+    'Package copyright files are under usr/share/doc/<package>/copyright.',
+    'References to /usr/share/common-licenses resolve under usr/share/common-licenses in this image.', '']
+  const common = new Set(['LGPL-2', 'LGPL-2.1', 'LGPL-3', 'GPL-3'])
   // Replace linuxdeploy's incomplete set, including stale notices for removed libraries.
   const docs = join(dir, 'usr/share/doc')
   rmSync(docs, { force: true, recursive: true })
   for (const pkg of [...groups.keys()].sort()) {
     const copyright = join('doc', pkg, 'copyright')
-    if (!readFileSync(join(share, copyright), 'utf8').trim()) throw Error('Empty copyright for ' + pkg)
+    const text = readFileSync(join(share, copyright), 'utf8')
+    if (!text.trim()) throw Error('Empty copyright for ' + pkg)
+    for (const [, name] of text.matchAll(/\/usr\/share\/common-licenses\/([\w-]+(?:\.\d+)*)/g)) common.add(name)
     mkdirSync(join(docs, pkg), { recursive: true })
     copyFileSync(join(share, copyright), join(dir, 'usr/share', copyright))
     lines.push(...groups.get(pkg))
   }
-  for (const name of ['LGPL-2', 'LGPL-2.1', 'LGPL-3', 'GPL-3']) {
-    lines.push('', name, readFileSync(join(share, 'common-licenses', name), 'utf8'))
+
+  const dest = join(dir, 'usr/share/common-licenses')
+  mkdirSync(dest, { recursive: true })
+  for (const name of common) {
+    // Copy the contents of the distribution's GPL, LGPL and GFDL aliases too.
+    const path = join(share, 'common-licenses', name)
+    const text = readFileSync(path, 'utf8')
+    if (!text.trim()) throw Error('Empty licence ' + name)
+    copyFileSync(path, join(dest, name))
+    lines.push('', name, text)
   }
   const file = join(lib, product, notices)
   if (!readFileSync(file, 'utf8').trim()) throw Error('Empty ' + file)

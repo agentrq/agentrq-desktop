@@ -45,8 +45,8 @@ case "$url" in
 esac
 `;
 
-const LINUX = ['AgentRQ-Tauri-1.2.3-x64.AppImage', 'AgentRQ-Tauri-1.2.3-x64.AppImage.sig', 'AgentRQ-Tauri-1.2.3-x64.deb', 'AgentRQ-Tauri-1.2.3-x64.exe'];
-const MAC = ['AgentRQ-Tauri-1.2.3-arm64.dmg', 'AgentRQ-Tauri-1.2.3-x64.dmg', 'AgentRQ-Tauri-1.2.3-arm64.app.tar.gz'];
+const LINUX = ['AgentRQ-Tauri-1.2.3-x64.AppImage', 'THIRD-PARTY-LICENSES.txt', 'AgentRQ-Tauri-1.2.3-x64.AppImage.sig', 'AgentRQ-Tauri-1.2.3-x64.deb', 'AgentRQ-Tauri-1.2.3-x64.exe'];
+const MAC = ['THIRD-PARTY-LICENSES.txt', 'AgentRQ-Tauri-1.2.3-arm64.dmg', 'AgentRQ-Tauri-1.2.3-x64.dmg', 'AgentRQ-Tauri-1.2.3-arm64.app.tar.gz'];
 
 // GitHub's asset shape, uploader included, so the digest lookup is tested
 // against the fields that really sit around it.

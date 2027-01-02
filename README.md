@@ -15,6 +15,9 @@ The AppImage, macOS and Windows packages check for signed updates at launch
 and every 15 minutes. Choose Install to download and apply one. For Debian
 packages, install the newer .deb with your package manager.
 
+Choose **Help → Open source licences** to open `THIRD-PARTY-LICENSES.txt`, also available on the release page.
+The system libraries in the Linux AppImage have their own licences, listed with their versions and source links in that file.
+
 Every script takes `--version <tag>` (`-Version` on Windows, or
 `AGENTRQ_VERSION` anywhere) to install a given release, and `--help`.
 

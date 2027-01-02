@@ -737,6 +737,38 @@ fn frame_menu_accepts_mouse_mnemonics_and_arrow_keys(cx: &mut gpui::TestAppConte
     });
 }
 
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn help_focuses_the_licences_menu_item_for_keyboard_and_screen_reader(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (events, _inbox) = system::channel();
+    cx.update(|cx| cx.set_global(events));
+    let (app, win) = cx.add_window_view(|_, _| Desktop::new("/login".into(), true, false));
+    win.simulate_accessibility_activation();
+    win.simulate_resize(gpui::size(px(1050.), px(720.)));
+    win.update(|w, cx| w.draw(cx).clear(cx));
+    win.simulate_keystrokes("alt-h");
+    win.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        w.simulate_next_frame(cx);
+        w.draw(cx).clear(cx);
+        let tree: serde_json::Value =
+            serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap();
+        let focused = &tree["nodes"][tree["gpui_focus"].as_str().unwrap()]["aria"];
+        assert_eq!(focused["role"], "MenuItem");
+        assert_eq!(focused["label"], "Open source licences");
+    });
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    win.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    win.simulate_event(gpui::KeyUpEvent { keystroke });
+    win.update(|_, cx| assert!(app.read(cx).popup.is_none()));
+}
+
 #[gpui::test]
 fn backdrop_reaches_the_top_and_leaves_with_its_owner(cx: &mut gpui::TestAppContext) {
     let (events, _inbox) = system::channel();
