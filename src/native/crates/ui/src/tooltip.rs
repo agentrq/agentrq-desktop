@@ -329,6 +329,8 @@ impl Tooltip {
             .max_w(view.width)
             .max_h(view.height)
             .overflow_hidden()
+            // Pointer tooltips are laid out as separate roots, outside the frame.
+            .font_family(crate::fonts::SANS)
             .text_size(px(12.))
             .line_height(px(16.))
             .when_else(
@@ -353,6 +355,18 @@ impl Tooltip {
                 },
             )
             .child(self.label.clone());
+        #[cfg(test)]
+        let body = body.child(
+            canvas(
+                |_, w, cx| {
+                    if cx.has_global::<PopupStyle>() {
+                        cx.global_mut::<PopupStyle>().0 = Some(w.text_style());
+                    }
+                },
+                |_, _, _, _| (),
+            )
+            .absolute(),
+        );
         // Measure after wrapping to the viewport. Absolute placement keeps the
         // host tooltip hit area empty so it can't intercept an adjacent control.
         canvas(
@@ -395,6 +409,48 @@ fn anchors_flip_clamp_and_center() {
     assert_eq!(anchor(0., 140., Some(Bottom)), pt(0., 102.));
     assert_eq!(anchor(220., 140., None), pt(160., 108.));
     assert_eq!(anchor(30., 20., None), pt(30., 56.));
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct PopupStyle(Option<gpui::TextStyle>);
+#[cfg(test)]
+impl gpui::Global for PopupStyle {}
+
+#[gpui::test]
+fn popup_uses_bundled_inter_outside_the_window_text_style(cx: &mut gpui::TestAppContext) {
+    struct Sample;
+    impl Render for Sample {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .font_family(crate::fonts::SANS)
+                .child(
+                    div()
+                        .id("hint")
+                        .size(px(60.))
+                        .hint("Agent\nModel", Side::Right, DARK),
+                )
+                .child(div().id("title").size(px(60.)).tooltip(title("Name")))
+        }
+    }
+    let (_, win) = cx.add_window_view(|_, _| Sample);
+    for (y, weight) in [(20., FontWeight::SEMIBOLD), (90., FontWeight::NORMAL)] {
+        win.update(|w, cx| {
+            cx.set_global(PopupStyle::default());
+            w.draw(cx).clear(cx);
+        });
+        win.simulate_mouse_move(point(px(20.), px(y)), None, Default::default());
+        win.cx.dispatcher.advance_clock(Duration::from_secs(1));
+        win.run_until_parked();
+        win.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let style = cx.global::<PopupStyle>().0.as_ref().expect("visible popup");
+            assert_eq!(style.font_family.as_ref(), crate::fonts::SANS);
+            assert_eq!(style.font_weight, weight);
+            assert_eq!(style.font_size.to_pixels(w.rem_size()), px(12.));
+            assert_eq!(style.line_height_in_pixels(w.rem_size()), px(16.));
+        });
+    }
 }
 
 #[gpui::test]
