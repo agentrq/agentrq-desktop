@@ -2890,6 +2890,51 @@ fn merged_workspace_keeps_the_page_and_opens_its_tasks(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn merged_workspace_loads_card_images_from_the_destination(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    let (app, win, rx) = h.open(cx, "/tasks/active", h.board().unwrap());
+    win.simulate_resize(gpui::size(px(1200.), px(1000.)));
+    app.update(win, |d, cx| {
+        d.visit("/workspaces/old/tasks/gallery".into());
+        cx.notify();
+    });
+    h.settle(&app, win, &rx);
+    app.update(win, |d, cx| {
+        assert_eq!(d.path, "/workspaces/w1/tasks/gallery");
+        let key = Key::from_path(&d.path).unwrap();
+        d.threads[&key].list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    let tree = h.settle(&app, win, &rx);
+    {
+        let requests = h.server.seen.lock().unwrap();
+        assert!(
+            !requests
+                .iter()
+                .any(|r| r.target.contains("/workspaces/old/"))
+        );
+        for file in ["one", "two", "three"] {
+            let path = format!("/workspaces/w1/tasks/gallery/attachments/{file}");
+            assert!(requests.iter().any(|r| r.target.ends_with(&path)), "{path}");
+        }
+    }
+    let lake = win.debug_bounds("image:Lake").unwrap().center();
+    win.simulate_mouse_move(lake, None, Default::default());
+    assert!(focus(win, &tree, "Lake"));
+    ui::rows::click_option(win, "Poster");
+    let tree = h.settle(&app, win, &rx);
+    assert!(win.debug_bounds("poster:Mountain film").is_some());
+    assert!(focus(win, &tree, "Mountain film"));
+    assert!(focus(win, &tree, "Views"));
+    activate(win, 1);
+    h.settle(&app, win, &rx);
+    assert!(win.debug_bounds("image:Lake").is_some());
+}
+
+#[gpui::test]
 fn gallery_images(cx: &mut TestAppContext) {
     let h = Harness::new();
     let (app, win, rx) = h.open(cx, "/workspaces/w1/tasks/gallery", h.board().unwrap());
