@@ -2395,7 +2395,6 @@ fn opener_sweep(cx: &mut TestAppContext) {
                 "Edit",
                 "View",
                 "Window",
-                #[cfg(not(target_os = "macos"))]
                 "Help",
                 "Observatory actions",
             ],
