@@ -76,6 +76,10 @@ jobs:
           cargo +stable test --locked -p voice -- --ignored --skip download_model
       - run: cargo +stable test --workspace --locked -- --skip shell::connection::sweep
         working-directory: src/native
+      - name: Check menu pixels on the AppKit main thread
+        if: runner.os == 'macOS'
+        working-directory: src/native
+        run: cargo +stable test --locked -p app --features menu-pixels --test menu_pixels
       - name: Sweep native routes and writes against loopback HTTP
         working-directory: src/native
         timeout-minutes: 8

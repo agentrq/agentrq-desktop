@@ -14,6 +14,7 @@ default = ["voice"]
 voice = ["dep:voice"]
 preview = ["system/preview", "guest/preview"]
 distribution = ["system/distribution"]
+menu-pixels = []
 
 [dependencies]
 title = { path = "../title" }
@@ -45,6 +46,13 @@ terminal = { path = "../terminal" }
 [[bin]]
 name = "agentrq-desktop-native"
 path = "src/main.rs"
+
+# AppKit must start on the process main thread, outside libtest's workers.
+[[test]]
+name = "menu_pixels"
+path = "src/menu_pixels_main.rs"
+harness = false
+required-features = ["menu-pixels"]
 
 [dev-dependencies]
 ui = { workspace = true, features = ["test-support"] }

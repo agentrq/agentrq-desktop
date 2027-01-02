@@ -130,8 +130,8 @@ fn check(w: &mut Window, cx: &mut gpui::App, name: &str, state: &str, inset: u32
     }
 }
 
-#[test]
-fn menu_labels_survive_hover_press_and_keyboard_focus() {
+#[cfg_attr(not(feature = "menu-pixels"), test)]
+pub(crate) fn menu_labels_survive_hover_press_and_keyboard_focus() {
     let new_task = "/workspaces/w0/tasks/new";
     let project = "/teams/sample/projects/sample";
     let board = "/teams/sample/projects/sample?tab=issues&view=board";
@@ -179,6 +179,8 @@ fn menu_labels_survive_hover_press_and_keyboard_focus() {
         (home, "Edit", None, "Undo", 8),
         (home, "View", None, "Reload", 8),
         (home, "Window", None, "Minimize", 8),
+        // On macOS About belongs to the application menu.
+        #[cfg(not(target_os = "macos"))]
         (home, "Help", None, "About", 8),
         (home, "More", None, "Copy URL", 38),
         (home, "More", None, "Reset zoom", 6),
@@ -301,8 +303,8 @@ fn exercise(w: &mut Window, cx: &mut gpui::App, opener: &str, name: &str, inset:
     check(w, cx, focus, "focus", inset, dark);
 }
 
-#[test]
-fn issue_actions_and_card_controls_keep_their_contrast() {
+#[cfg_attr(not(feature = "menu-pixels"), test)]
+pub(crate) fn issue_actions_and_card_controls_keep_their_contrast() {
     for (width, label) in [(900., "Work on it"), (1400., "Work on it in my workspace")] {
         let mut cx = ui::headless::context();
         let window = cx
