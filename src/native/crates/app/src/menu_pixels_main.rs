@@ -23,9 +23,12 @@ mod screens;
 mod shell;
 mod worker;
 
-use shell::Desktop;
+use shell::{Desktop, tests::menu_pixels};
 
 fn main() {
-    shell::tests::menu_pixels::menu_labels_survive_hover_press_and_keyboard_focus();
-    shell::tests::menu_pixels::issue_actions_and_card_controls_keep_their_contrast();
+    menu_pixels::menu_labels_survive_hover_press_and_keyboard_focus();
+    menu_pixels::issue_actions_and_card_controls_keep_their_contrast();
+    let checks = menu_pixels::CHECKS.get();
+    println!("Menu pixel checks: {checks}");
+    assert!(checks > 0, "no menu pixels were checked");
 }

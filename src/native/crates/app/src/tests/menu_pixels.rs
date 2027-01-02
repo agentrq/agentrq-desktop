@@ -6,6 +6,11 @@ use super::*;
 use gpui::{AppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
 use ui::rows::PaintedTargets;
 
+#[cfg(feature = "menu-pixels")]
+thread_local! {
+    pub(crate) static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn draw(w: &mut Window, cx: &mut gpui::App) {
     cx.set_global(PaintedTargets::default());
     // Cached sidebar rows must also register their bounds on this frame.
@@ -128,6 +133,8 @@ fn check(w: &mut Window, cx: &mut gpui::App, name: &str, state: &str, inset: u32
             assert_eq!(bg.0[..3], expected, "{name}");
         }
     }
+    #[cfg(feature = "menu-pixels")]
+    CHECKS.set(CHECKS.get() + 1);
 }
 
 #[cfg_attr(not(feature = "menu-pixels"), test)]

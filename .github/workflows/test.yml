@@ -79,6 +79,7 @@ jobs:
       - name: Check menu pixels on the AppKit main thread
         if: runner.os == 'macOS'
         working-directory: src/native
+        timeout-minutes: 8
         run: cargo +stable test --locked -p app --features menu-pixels --test menu_pixels
       - name: Sweep native routes and writes against loopback HTTP
         working-directory: src/native
