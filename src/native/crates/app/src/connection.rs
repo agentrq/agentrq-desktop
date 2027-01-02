@@ -1220,6 +1220,71 @@ impl Desktop {
 }
 
 #[gpui::test]
+fn team_menu_uses_the_address_before_the_first_team_read(cx: &mut gpui::TestAppContext) {
+    let (app, view) = cx.add_window_view(|_, cx| {
+        cx.set_reduce_motion(true);
+        Desktop::new("/teams/sky".into(), false, false)
+    });
+    view.simulate_resize(gpui::size(px(1280.), px(860.)));
+    let signed = |id: &str| {
+        Update::Signed(
+            "me".into(),
+            "User".into(),
+            client::api::Api::new("https://test.invalid").unwrap(),
+            id.into(),
+            Default::default(),
+            None,
+            vec!["teams".into()],
+            None,
+        )
+    };
+    let draw = |view: &mut gpui::VisualTestContext, team: Option<&str>| {
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let d = app.read(cx);
+            assert!(d.connection.teams.is_empty() && !d.connection.team_loaded);
+            assert_eq!(d.connection.signed, team.is_some());
+            if let Some(id) = team {
+                assert_eq!(d.connection.team_id, id);
+            }
+        });
+        assert!(view.debug_bounds("Analytics").is_none());
+        assert!(view.debug_bounds("Add workspace").is_none());
+        assert_eq!(view.debug_bounds("Tasks").is_some(), team.is_some());
+        assert_eq!(view.debug_bounds("Pano").is_some(), team.is_some());
+    };
+    let click = |view: &mut gpui::VisualTestContext, label, path: &str| {
+        let at = view.debug_bounds(label).unwrap().center();
+        view.simulate_click(at, Default::default());
+        view.update(|_, cx| assert_eq!(app.read(cx).path, path));
+    };
+    // The first profile has not answered yet, so the shell has no sidebar.
+    draw(view, None);
+    app.update(view, |d, cx| d.stream_update(signed("one"), cx));
+    draw(view, Some("sky"));
+    click(view, "Pano", "/teams/sky/pano");
+
+    // A forwarded link while offline must change the scope immediately.
+    app.update(view, |d, cx| {
+        d.stream_update(Update::Disconnected, cx);
+        d.visit(system::route("agentrq://teams/red/pano").unwrap());
+        d.collapsed = true;
+    });
+    draw(view, Some("red"));
+    click(view, "Tasks", "/teams/red/tasks/active");
+
+    // A link arriving between profiles belongs to the incoming profile.
+    app.update(view, |d, cx| {
+        d.stream_update(Update::SignedOut(false), cx);
+        d.visit(system::route("agentrq-tauri://teams/blue").unwrap());
+    });
+    draw(view, None);
+    app.update(view, |d, cx| d.stream_update(signed("two"), cx));
+    draw(view, Some("blue"));
+    click(view, "Pano", "/teams/blue/pano");
+}
+
+#[gpui::test]
 fn team_switcher_preserves_order_and_replaces_counts(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
     let app = cx.new(|_| Desktop::new("/tasks/active".into(), true, false));
