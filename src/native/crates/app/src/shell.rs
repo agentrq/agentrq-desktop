@@ -23,6 +23,7 @@ use ui::{
 
 mod find;
 mod frame;
+mod merged;
 mod popups;
 pub(crate) mod receipt;
 mod shortcuts;

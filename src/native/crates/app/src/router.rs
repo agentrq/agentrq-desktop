@@ -75,6 +75,27 @@ pub fn resolve(url: &str) -> Route {
     }
 }
 
+/// Only the workspace parameter moves. A team, task or document can have
+/// the same spelling, as can part of the query or fragment.
+pub fn replace_workspace(path: &mut String, old: &str, into: &str) -> bool {
+    let route = resolve(path);
+    if route.workspace.as_deref() != Some(old) {
+        return false;
+    }
+    let index = route
+        .pattern
+        .split('/')
+        .position(|s| matches!(s, ":workspaceId" | ":id"))
+        .unwrap();
+    let start = path
+        .split('/')
+        .take(index)
+        .map(|s| s.len() + 1)
+        .sum::<usize>();
+    path.replace_range(start..start + old.len(), into);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +117,36 @@ mod tests {
                 }
                 assert_eq!(actual, outlets, "{path}");
             }
+        }
+    }
+
+    #[test]
+    fn merged_workspace_changes_only_the_declared_parameter() {
+        for original in sample_routes() {
+            let mut path = format!("{original}?q=w1#anchor");
+            let has_workspace = resolve(&path).workspace.as_deref() == Some("w1");
+            assert_eq!(
+                replace_workspace(&mut path, "w1", "w2"),
+                has_workspace,
+                "{original}"
+            );
+            if has_workspace {
+                assert_eq!(resolve(&path).workspace.as_deref(), Some("w2"));
+            }
+            assert!(path.ends_with("?q=w1#anchor"));
+        }
+        for (before, after) in [
+            ("/teams/a/tasks/all/a/a/", "/teams/a/tasks/all/b/a/"),
+            ("/pano/a/chat/a/a", "/pano/a/chat/b/a"),
+            (
+                "/workspaces/a/settings/skills/a",
+                "/workspaces/b/settings/skills/a",
+            ),
+            ("/workspaces/a/board/chat/a", "/workspaces/b/board/chat/a"),
+        ] {
+            let mut path = before.to_owned();
+            assert!(replace_workspace(&mut path, "a", "b"));
+            assert_eq!(path, after);
         }
     }
 

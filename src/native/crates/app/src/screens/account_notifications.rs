@@ -76,6 +76,9 @@ fn decode(raw: &str, now: i64) -> Option<Rule> {
         .collect();
     (until > now && !kinds.is_empty()).then_some(Rule { until, kinds })
 }
+pub(crate) fn active_silence(raw: &str) -> bool {
+    decode(raw, chrono::Utc::now().timestamp()).is_some()
+}
 const ACCOUNT_PREF: &str = "accountSilence";
 const WORKSPACE_PREF: &str = "silence:";
 pub(crate) fn restore(profile: &str, local: Option<&client::local::Local>) {

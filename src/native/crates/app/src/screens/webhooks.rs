@@ -909,6 +909,12 @@ pub(crate) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
+    if let Some(into) = space["workspace"]["id"].as_str()
+        && into != ws
+        && p.follow_workspace(&ws, into, cx)
+    {
+        return p.wait(cx);
+    }
     let parent = s(&space["workspace"]["forkOfId"]);
     let hook = json!({"id":"example","url":"https://example.org/events","enabled":false,"disabledReason":"replaced","events":["task.created"]});
     let id = p.query("webhook");

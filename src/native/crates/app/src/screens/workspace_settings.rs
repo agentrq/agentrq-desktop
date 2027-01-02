@@ -164,7 +164,7 @@ pub(super) fn patch(
     }
 }
 async fn save_settings(api: Api, id: String, base: Value, draft: Value) -> ApiResult<Value> {
-    let latest = r::get_workspaces_id(&id).send(&api).await?;
+    let latest = r::read_workspace(&api, &id).await?;
     let current = json!(latest.workspace);
     match patch(
         &base,
@@ -634,7 +634,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
     let Some(data) = t.load(
         demo,
         move |api| async move {
-            let mut data = json!(r::get_workspaces_id(&key).send(&api).await?);
+            let mut data = json!(r::read_workspace(&api, &key).await?);
             data["extra"] = integrations::load(&api, &key, &name).await?;
             if matches!(name.as_str(), "storage" | "input" | "notifications") {
                 let user = r::get_auth_user().send(&api).await?;

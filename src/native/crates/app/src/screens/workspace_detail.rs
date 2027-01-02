@@ -60,8 +60,7 @@ async fn read(
         let tasks = r::get_teams_team_id_tasks(&team).send(&api).await?;
         return Ok(json!({"tasks":tasks.tasks}));
     }
-    let ws = r::get_workspaces_id(&id)
-        .send(&api)
+    let ws = r::read_workspace(&api, &id)
         .await?
         .workspace
         .unwrap_or_default();

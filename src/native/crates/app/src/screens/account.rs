@@ -614,6 +614,17 @@ pub(super) fn line(s: impl Into<gpui::SharedString>, size: f32, height: f32, col
     ui::rows::text(s, size, height, color)
 }
 impl Page {
+    pub(super) fn follow_workspace(&self, old: &str, into: &str, cx: &mut Context<Self>) -> bool {
+        self.desktop
+            .update(cx, |d, cx| {
+                let moved = d.merge_workspace(old, into, cx);
+                if moved {
+                    cx.notify()
+                }
+                moved
+            })
+            .unwrap_or(false)
+    }
     pub(super) fn refresh_workspaces(&self, cx: &mut Context<Self>) {
         let _ = self.desktop.update(cx, |d, _| {
             d.dispatch(crate::worker::Command::ReloadWorkspaces)

@@ -802,39 +802,52 @@ impl Desktop {
                     e
                 });
                 let key = key.clone();
-                cx.subscribe(&editor, move |t, editor, event, cx| match event {
-                    EditorEvent::Attach(entries) => {
-                        let files = Upload::from_clipboard(entries);
-                        t.add_files(&key, files, cx);
-                    }
-                    EditorEvent::Submit(_) => t.send(&key, cx),
-                    EditorEvent::Suggest(item) if item.starts_with('#') => {
-                        t.finder_event("ui_preset_insert", cx)
-                    }
-                    EditorEvent::RemoveAttachment(i) => {
-                        if let Some(thread) = t.threads.get_mut(&key)
-                            && *i < thread.uploads.len()
+                cx.subscribe(&editor, move |t, editor, event, cx| {
+                    let mut key = key.clone();
+                    if let Some(into) = t.connection.merged.get(&key.space) {
+                        key.space.clone_from(into);
+                        if t.threads
+                            .get(&key)
+                            .and_then(|thread| thread.editor.as_ref())
+                            != Some(&editor)
                         {
-                            thread.uploads.remove(*i);
-                            editor.update(cx, |e, cx| {
-                                e.attachments.remove(*i);
-                                cx.notify()
-                            });
-                            cx.notify()
+                            return;
                         }
                     }
-                    EditorEvent::Changed => {
-                        if let Some(thread) = t.threads.get_mut(&key) {
-                            let value = editor.read(cx).value();
-                            t.connection.drafts.write(&key, value);
-                            let empty = value.is_empty();
-                            if thread.empty != empty {
-                                thread.empty = empty;
+                    match event {
+                        EditorEvent::Attach(entries) => {
+                            let files = Upload::from_clipboard(entries);
+                            t.add_files(&key, files, cx);
+                        }
+                        EditorEvent::Submit(_) => t.send(&key, cx),
+                        EditorEvent::Suggest(item) if item.starts_with('#') => {
+                            t.finder_event("ui_preset_insert", cx)
+                        }
+                        EditorEvent::RemoveAttachment(i) => {
+                            if let Some(thread) = t.threads.get_mut(&key)
+                                && *i < thread.uploads.len()
+                            {
+                                thread.uploads.remove(*i);
+                                editor.update(cx, |e, cx| {
+                                    e.attachments.remove(*i);
+                                    cx.notify()
+                                });
                                 cx.notify()
                             }
                         }
+                        EditorEvent::Changed => {
+                            if let Some(thread) = t.threads.get_mut(&key) {
+                                let value = editor.read(cx).value();
+                                t.connection.drafts.write(&key, value);
+                                let empty = value.is_empty();
+                                if thread.empty != empty {
+                                    thread.empty = empty;
+                                    cx.notify()
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 })
                 .detach();
                 editor

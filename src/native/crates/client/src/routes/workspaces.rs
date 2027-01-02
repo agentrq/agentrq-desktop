@@ -517,6 +517,23 @@ pub fn post_workspaces_supervisor() -> Request<PostWorkspacesSupervisorReply> {
 pub fn get_workspaces_id(id: &str) -> Request<GetWorkspacesIdReply> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}", &[id])
 }
+/// Stop before a page starts dependent requests or writes under a retired ID.
+///
+/// # Errors
+/// Returns the request error or the workspace replacement for the shell.
+pub async fn read_workspace(
+    api: &crate::api::Api,
+    id: &str,
+) -> crate::api::Result<GetWorkspacesIdReply> {
+    let reply = get_workspaces_id(id).send(api).await?;
+    if let Some(into) = reply.workspace.as_ref().and_then(|ws| ws.id.as_deref())
+        && !into.is_empty()
+        && into != id
+    {
+        return Err(crate::api::Error::WorkspaceMerged(id.into(), into.into()));
+    }
+    Ok(reply)
+}
 /// PATCH /api/v1/workspaces/{id} — updateWorkspace
 pub fn patch_workspaces_id(
     id: &str,
