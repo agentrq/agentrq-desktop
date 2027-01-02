@@ -420,7 +420,7 @@ fn viewer(
                             cx.notify()
                         });
                     } else if path.starts_with("http://") || path.starts_with("https://") {
-                        cx.open_url(&path)
+                        system::open::url(cx, &path)
                     }
                 }
             }),

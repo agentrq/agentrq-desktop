@@ -601,3 +601,24 @@ async fn database_outage_retries_the_open_task_until_recovery() {
     .await
     .unwrap();
 }
+
+#[test]
+fn task_run_fields_follow_live_replacements() {
+    let mut s = Store::default();
+    let listed = Task::deserialize(json!({"id":"t","agent":"runner"})).unwrap();
+    s.reconcile(0, vec![], vec![listed]);
+    assert_eq!(s.state.tasks["t"].task.agent_model, None);
+    for kind in ["task.updated", "status.updated", "reply.received"] {
+        s.event(&event(
+            kind,
+            json!({"id":"t","agent":"runner","agentModel":kind,"agentEffort":"High"}),
+        ))
+        .unwrap();
+        let task = &s.state.tasks["t"].task;
+        assert_eq!(task.agent_model.as_deref(), Some(kind));
+        assert_eq!(task.agent_effort.as_deref(), Some("High"));
+    }
+    s.event(&event("task.updated", json!({"id":"t"}))).unwrap();
+    let task = &s.state.tasks["t"].task;
+    assert!(task.agent.is_none() && task.agent_model.is_none() && task.agent_effort.is_none());
+}

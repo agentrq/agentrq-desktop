@@ -2276,7 +2276,7 @@ impl Desktop {
                     let url = link.to_owned();
                     block = block.child(
                         button(format!("url-{i}"), "Open link", p, cx, move |_, _, cx| {
-                            cx.open_url(&url)
+                            system::open::url(cx, &url)
                         })
                         .child(link.to_owned()),
                     )

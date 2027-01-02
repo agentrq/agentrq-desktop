@@ -511,7 +511,7 @@ impl Panel {
                 );
                 w.spawn(cx, async move |cx| {
                     if matches!(reply.await, Ok(0)) {
-                        let _ = cx.update(|_, cx| cx.reveal_path(&path));
+                        let _ = cx.update(|_, cx| system::open::reveal(cx, &path));
                     }
                 })
                 .detach();

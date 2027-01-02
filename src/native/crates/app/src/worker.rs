@@ -562,13 +562,15 @@ fn team_pages_keep_owners_and_stop_on_a_repeated_page() {
     let mut tasks = vec![];
     let mut seen = Default::default();
     let batch = |from: usize| {
-        (from..from+50).map(|index|serde_json::from_value(serde_json::json!({"id":index.to_string(),"workspaceId":"w","owner":{"name":"Ola"}})).unwrap()).collect()
+        (from..from+50).map(|index|serde_json::from_value(serde_json::json!({"id":index.to_string(),"workspaceId":"w","owner":{"name":"Ola"},"agentModel":"Opus","agentEffort":"High"})).unwrap()).collect()
     };
     assert!(append_team_page(&mut tasks, &mut seen, batch(0)).unwrap());
     assert!(append_team_page(&mut tasks, &mut seen, batch(49)).unwrap());
     assert!(!append_team_page(&mut tasks, &mut seen, batch(49)).unwrap());
     assert_eq!(tasks.len(), 99);
     assert_eq!(tasks[98].owner, "Ola");
+    assert_eq!(tasks[98].agent_model, "Opus");
+    assert_eq!(tasks[98].agent_effort, "High");
 }
 pub(crate) fn team_error(id: String, error: Error) -> Update {
     match error {

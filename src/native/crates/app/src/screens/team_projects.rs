@@ -206,7 +206,7 @@ pub(super) fn document(p: &Page, v: &Value, cx: &mut Ctx<Page>) -> View {
             if let content::Action::Link(url) = action
                 && url.starts_with("https://")
             {
-                cx.open_url(&url)
+                system::open::url(cx, &url)
             }
         }),
         cx,

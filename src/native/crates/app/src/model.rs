@@ -139,6 +139,8 @@ pub struct Task {
     pub last_word: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub asks: bool,
     pub agent: String,
+    pub agent_model: String,
+    pub agent_effort: String,
     pub permission: Option<Permission>,
     pub key: Key,
     pub title: String,

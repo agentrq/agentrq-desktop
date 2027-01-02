@@ -123,7 +123,7 @@ pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>)
         b=b.child(div().id(format!("link-{key}")).child(row().flex_nowrap()
             .child(control(p,"open-link",label.clone(),cx,move|p,cx|{
                 if !doc.is_empty(){p.go(&format!("/teams/{}/pano/{doc}",p.segment(2)),cx)}
-                else if valid_url(&url){cx.open_url(&url)}
+                else if valid_url(&url){system::open::url(cx, &url)}
             }).h(px(32.)).flex_1().min_w_0().child(ui::icons::icon(r#"<path stroke-width="2" d="M9 15L15 9M10 7L13 4A5 5 0 0 1 20 11L17 14M14 17L11 20A5 5 0 0 1 4 13L7 10"/>"#,14.,p.p.muted))
             .child(line(label,12.,16.,p.p.ink).truncate()))
             .when(link["addedBy"].is_object(),|d|d.child(p.avatar(&link["addedBy"],16.,cx)))

@@ -165,7 +165,7 @@ impl Desktop {
         }
         let url = handoff(r.kind, title, r.description.read(cx).value());
         if url.len() <= LIMIT {
-            cx.open_url(&url);
+            system::open::url(cx, &url);
             self.dismiss();
             cx.notify()
         }
@@ -262,7 +262,7 @@ impl Desktop {
               .child(div().border_1().border_color(rgb(p.rail)).rounded(px(8.)).bg(rgb(if dark{0x09090b}else{p.stage})).p(px(10.)).px(px(12.)).child(r.description.clone()).map(|d| ui::editor::Frame(d, r.description.clone(), ui::editor::Feedback::Field(dark))))
               .when(over>0,|d|d.child(text(format!("Too long for a GitHub link: shorten it by about {over} characters."),11.,16.5,0xe7000b)))
               .child(match r.log.clone() {
-                  Some(log) => button("report-log","Show crash log in folder",p,cx,move |_,_,cx| cx.reveal_path(&log))
+                  Some(log) => button("report-log","Show crash log in folder",p,cx,move |_,_,cx| system::open::reveal(cx, &log))
                       .aria_description("Saved in logs/panic.log. Nothing is attached.")
                       .mt(px(6.)).w_full().min_w_0().child(help("Crash log saved in logs/panic.log. Nothing is attached. Show in folder.").w_full().min_w_0().underline()).into_any_element(),
                   None => help("Screenshots: drag or paste them into GitHub's editor once it opens.").mt(px(6.)).into_any_element(),
