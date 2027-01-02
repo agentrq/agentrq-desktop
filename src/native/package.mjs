@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import { cpSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { finishAppImage } from './scripts/appimage.mjs'
 import { collectArtifacts } from './scripts/collect-artifacts.mjs'
 import { cargoVersion } from './scripts/check-versions.mjs'
 import { notices, targetLicenses } from './scripts/licenses.mjs'
@@ -76,6 +77,8 @@ export function packagePlan(os, cpu, manifest, signed = false, certificate = fal
   // Both Preview and release ship the same notice file.
   const bundle = { resources: [notices], createUpdaterArtifacts: signed }
   if (os === 'linux') {
+    // Sign only the final filesystem, after adding the shared library inventory.
+    bundle.createUpdaterArtifacts = false
     // The bundler adds GTK and WebKitGTK. GPUI also needs a Vulkan driver.
     bundle.linux = { deb: { depends: ['xwayland', 'libvulkan1', 'libxkbcommon-x11-0', 'libx11-xcb1', 'cups-client', 'libasound2t64 | libasound2'] } }
   } else if (os === 'darwin') {
@@ -183,6 +186,10 @@ function build() {
     '--no-binary-patching', ...flags, '--bundles', formats, '--config', JSON.stringify({ bundle })],
     { cwd: stage, env: { ...process.env, CARGO_TARGET_DIR: stage } })
   const bundleDir = join(release, 'bundle')
+  if (os === 'linux') {
+    const image = finishAppImage(join(bundleDir, 'appimage'), productName)
+    if (signed) run(process.execPath, [cli, 'signer', 'sign', '--app-version', version, image])
+  }
   collectArtifacts({ bundleDir, outDir, platform, arch, signed, preview })
   // Repacking a signed archive invalidates the updater signature.
   if (os === 'darwin' && !signed) {

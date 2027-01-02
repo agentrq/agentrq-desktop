@@ -144,7 +144,7 @@ test('release staging keeps the installed identity, feed and signing settings', 
     assert.ok(readFileSync(join(project, app.bundle.windows.nsis.installerHooks)).length)
     for (const os of ['darwin', 'linux', 'win32']) {
       const { bundle } = packagePlan(os, 'x64', manifest, true, true)
-      assert.equal(bundle.createUpdaterArtifacts, true)
+      assert.equal(bundle.createUpdaterArtifacts, os !== 'linux')
       assert.equal(bundle.macOS?.signingIdentity, undefined)
     }
   } finally {

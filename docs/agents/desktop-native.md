@@ -20,7 +20,7 @@ cd native
 git submodule update --init --depth 1
 box=native-$(date +%s)
 docker run -d --name "$box" -e CARGO_TARGET_DIR=/target -w /repo/src/native rust:1.100.1-trixie sleep infinity
-docker exec "$box" sh -c 'apt-get update && apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev fonts-inter xvfb xdotool cmake'
+docker exec "$box" sh -c 'apt-get update && apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev fonts-inter xvfb xdotool cmake squashfs-tools'
 tar --owner=0 --group=0 -cf - . | docker cp - "$box":/repo
 docker exec "$box" cargo build --workspace --locked
 docker exec "$box" cargo test --workspace --locked
@@ -113,6 +113,19 @@ reopens the replacement bundle and Debian replaces its launcher on upgrade.
 An AppImage replaces only itself, so `system::links` refreshes its per-user
 handler on launch. Test with a temporary home and an existing default too.
 Preview must continue to register neither scheme.
+
+## Third-party notices
+
+`npm test` reads locked Cargo metadata for the five release targets. For
+a missing licence text, check the published crate’s repository revision
+and record the source in `src/native/licenses/README.md`.
+
+Build Linux packages on Ubuntu or Debian with `squashfs-tools` installed.
+The AppImage step looks up each copied library with dpkg, including GTK
+modules, and adds its source version and copyright file before signing.
+Review the library’s own files in the distribution copyright before
+adding a binary package to `scripts/appimage.mjs`. GTK’s TIFF loader uses
+the host’s libtiff.so.6. The .deb uses the host’s GTK and WebKitGTK.
 
 ## Release compatibility
 
