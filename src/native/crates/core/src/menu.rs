@@ -115,7 +115,7 @@ pub enum ActionId {
 
 impl ActionId {
     /// Every action, for turning a clicked id back into one.
-    pub const ALL: [ActionId; 20] = [
+    pub const ALL: [ActionId; 21] = [
         ActionId::SwitchServer,
         ActionId::LogOut,
         ActionId::NewTask,
@@ -489,7 +489,7 @@ mod tests {
 
     const PLATFORMS: [Platform; 3] = [Platform::MacOs, Platform::Windows, Platform::Linux];
 
-    const ALL_ACTIONS: [ActionId; 20] = [
+    const ALL_ACTIONS: [ActionId; 21] = [
         ActionId::SwitchServer,
         ActionId::LogOut,
         ActionId::NewTask,
@@ -698,7 +698,7 @@ mod tests {
             ]
         );
         let menu = menu(Platform::MacOs);
-        for id in &ALL_ACTIONS[..6] {
+        for id in &ALL_ACTIONS[..7] {
             assert_eq!(only(&menu, *id).id, *id);
         }
     }
