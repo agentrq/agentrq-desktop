@@ -360,7 +360,8 @@ impl Desktop {
 
     pub(super) fn stream_update(&mut self, mut event: Update, cx: &mut Context<Self>) {
         match &mut event {
-            Update::TaskRead(key, _)
+            Update::RecoverDrafts(key)
+            | Update::TaskRead(key, _)
             | Update::Feed(key, ..)
             | Update::Plan(key, _)
             | Update::Links(key, _)
@@ -581,6 +582,38 @@ impl Desktop {
                     self.dispatch(Command::Team(id));
                     if let Some(key) = self.task_shown() {
                         self.dispatch(Command::Open(Some(key)));
+                    }
+                }
+            }
+            Update::RecoverDrafts(key) => {
+                if self.connection.leaving
+                    || !self.connection.team_id.is_empty()
+                    || self.task_shown().as_ref() != Some(&key)
+                {
+                    return;
+                }
+                // A move while the app was closed can leave several old addresses.
+                for space in self.connection.drafts.take_addresses(&key.id) {
+                    if space != key.space {
+                        self.move_task(
+                            Key {
+                                space,
+                                id: key.id.clone(),
+                            },
+                            key.space.clone(),
+                            false,
+                            cx,
+                        );
+                    }
+                }
+                // The feed preceded the move. Check its entire history before
+                // TaskRead unlocks any replies restored under an old address.
+                if let Some(t) = self.threads.get_mut(&key)
+                    && t.chat.queue.relocating
+                {
+                    t.update_working(&self.board, &key);
+                    if t.chat.queue.receive(&t.messages) {
+                        self.keep_queue(&key);
                     }
                 }
             }
@@ -2807,4 +2840,98 @@ fn waiting_reply_survives_team_only_access_and_sends_once_when_writable(
         assert_eq!(queued(), Some((key, "keep this".into(), id)));
         assert!(queued().is_none());
     });
+}
+
+#[gpui::test]
+fn direct_open_recovers_saved_task_after_upgrade(cx: &mut gpui::TestAppContext) {
+    use crate::drafts::Drafts;
+    use client::{live::DetailRead, local::Local};
+    use serde_json::json;
+
+    for (existing, typed, expected) in [
+        ("", "", "old draft"),
+        ("", "writing", "writing\n\nold draft"),
+        ("saved", "", "saved\n\nold draft"),
+    ] {
+        let root = std::env::temp_dir().join(format!("direct-{}", getrandom::u64().unwrap()));
+        let local = || Local::open(&root, "default", "https://test.invalid", "user", "").unwrap();
+        let mut state = local();
+        // The 1.5.0 file after a move, including a reply whose POST succeeded.
+        let drafts = &mut state.settings.drafts;
+        drafts.insert("agent-launches".into(), "{}".into());
+        drafts.insert("home:t3".into(), "old draft".into());
+        drafts.insert("cards:home:t3".into(), json!(["pin", ["fold"]]).to_string());
+        let mut replies = vec![
+            json!({"key":"later","text":"held","held":true,"refused":true,
+            "atts":[{"filename":"note.txt","mimeType":"text/plain","data":"SGk="}]}),
+        ];
+        if existing.is_empty() {
+            replies.insert(
+                0,
+                json!({"key":"accepted","text":"posted","atts":[],"held":false,"refused":false}),
+            );
+        } else {
+            // A held-only queue stays on disk until the thread opens.
+            drafts.insert("w3:t3".into(), existing.into());
+        }
+        state.settings.queues.insert("home:t3".into(), replies);
+        state.save().unwrap();
+        let (app, win) =
+            cx.add_window_view(|_, _| Desktop::new("/tasks/active/w3/t3".into(), true, false));
+        app.update(win, |d, cx| {
+            d.connection.drafts = Drafts::start(local(), async_channel::unbounded().0);
+            d.restore_queues();
+            let key = d.task_shown().unwrap();
+            let copy = Key {
+                id: "copy".into(),
+                ..key.clone()
+            };
+            d.visit(copy.path("/tasks/active"));
+            d.stream_update(Update::RecoverDrafts(copy), cx);
+            d.visit(key.path("/teams/blue/tasks/active"));
+            d.stream_update(Update::TaskRead(key.clone(), Some(DetailRead::Loaded)), cx);
+            d.stream_update(Update::RecoverDrafts(key.clone()), cx);
+            assert!(d.connection.moved.is_empty());
+            d.visit(key.path("/tasks/active"));
+        });
+        win.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let d = app.read(cx);
+            let field = d.threads[&d.task_shown().unwrap()].editor.as_ref().unwrap();
+            w.focus(&field.focus_handle(cx), cx);
+        });
+        if !typed.is_empty() {
+            win.simulate_input(typed);
+        }
+        app.update(win, |d, cx| {
+            let key = d.task_shown().unwrap();
+            let rx = d.connection.record_commands();
+            let echo = Message {
+                client_key: "accepted".into(),
+                ..Default::default()
+            };
+            d.stream_update(
+                Update::Feed(key.clone(), 0, vec![echo], Default::default()),
+                cx,
+            );
+            for _ in 0..2 {
+                d.stream_update(Update::RecoverDrafts(key.clone()), cx);
+                d.stream_update(Update::TaskRead(key.clone(), Some(DetailRead::Loaded)), cx);
+            }
+            let t = &d.threads[&key];
+            assert_eq!(t.editor.as_ref().unwrap().read(cx).value(), expected);
+            assert_eq!(t.chat.pinned.as_deref(), Some("pin"));
+            assert!(t.chat.collapsed.contains("fold"));
+            assert_eq!(t.chat.queue.items.len(), 1);
+            assert!(t.chat.queue.items[0].held);
+            assert!(rx.is_empty(), "neither reply should be sent");
+            d.connection.drafts = Default::default();
+        });
+        let saved = local().settings;
+        assert_eq!(saved.drafts["w3:t3"], expected);
+        assert!(!saved.drafts.contains_key("home:t3"));
+        assert!(!saved.queues.contains_key("home:t3"));
+        assert_eq!(saved.queues["w3:t3"][0]["atts"][0]["data"], "SGk=");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

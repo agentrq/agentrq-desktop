@@ -159,6 +159,8 @@ pub enum Update {
     /// The server did not end the session, so the person is still signed in.
     StillSigned,
     Clock(String),
+    /// Personal history at the requested address, before releasing the queue.
+    RecoverDrafts(Key),
     TaskRead(Key, Option<client::live::DetailRead>),
     AgentSession(String, bool),
     Disconnected,

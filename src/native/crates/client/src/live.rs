@@ -39,6 +39,8 @@ pub struct Thread {
     /// Scalars only. Relations live in separate indexes, so updating one tool
     /// call never copies the message history.
     pub task: Task,
+    /// Address from the detail response itself, independent of newer list rows.
+    pub detail_workspace: Option<String>,
     pub draft: Option<routes::TaskDetailEnvelopeAgentDraft>,
     pub plan: Option<Plan>,
     pub blocked_by: Vec<routes::TaskBlocker>,
@@ -724,9 +726,17 @@ impl Store {
             return Err(Error::Invalid("missing task"));
         };
         self.missing.remove(id);
+        let address = self
+            .opened
+            .get(id)
+            .filter(|space| {
+                task.id.as_deref() == Some(id) && task.workspace_id.as_ref() == Some(space)
+            })
+            .cloned();
         self.answer(id, rev, task);
         if let Some(t) = self.state.tasks.get_mut(id) {
             let t = Arc::make_mut(t);
+            t.detail_workspace = address;
             if t.draft_revision <= rev {
                 t.draft = detail.agent_draft;
             }

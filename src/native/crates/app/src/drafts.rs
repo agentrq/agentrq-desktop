@@ -132,6 +132,8 @@ pub struct Drafts {
     pub browser: Browser,
     task_folds: BTreeSet<String>,
     initial: BTreeMap<String, String>,
+    /// Index before editors and background sends take their saved state.
+    addresses: BTreeMap<String, BTreeSet<String>>,
     queues: BTreeMap<String, Vec<Value>>,
     /// Messages waiting in this person's other accounts.
     elsewhere: usize,
@@ -173,6 +175,12 @@ impl Drafts {
             .unwrap_or_default();
         let initial = local.settings.drafts.clone();
         let queues = local.settings.queues.clone();
+        let mut addresses = BTreeMap::<String, BTreeSet<String>>::new();
+        for key in initial.keys().chain(queues.keys()) {
+            if let Some((space, id)) = key.strip_prefix("cards:").unwrap_or(key).split_once(':') {
+                addresses.entry(id.into()).or_default().insert(space.into());
+            }
+        }
         let elsewhere = local.queued_elsewhere();
         let (writer, rx) = mpsc::channel::<Write>();
         let join = thread::spawn(move || {
@@ -227,6 +235,7 @@ impl Drafts {
             browser,
             task_folds,
             initial,
+            addresses,
             queues,
             elsewhere,
             writer: Some(writer.into()),
@@ -297,6 +306,9 @@ impl Drafts {
                 task.map(str::to_owned),
             ));
         }
+    }
+    pub fn take_addresses(&mut self, id: &str) -> BTreeSet<String> {
+        self.addresses.remove(id).unwrap_or_default()
     }
     pub fn take(&mut self, k: &Key) -> Option<String> {
         self.initial.remove(&format!("{}:{}", k.space, k.id))

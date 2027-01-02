@@ -511,6 +511,15 @@ pub(super) async fn online(
                             }
                             // A personal lookup cannot revoke a team's access.
                             DetailRead::Loaded => {
+                                if state.team.is_empty()
+                                    && state.current.as_ref() == Some(key)
+                                    && frame.state.tasks.get(&key.id).is_some_and(|t| {
+                                        t.detail_workspace.as_ref() == Some(&key.space)
+                                            && t.task.workspace_id.as_ref() == Some(&key.space)
+                                    })
+                                {
+                                    let _ = out.send(Update::RecoverDrafts(key.clone())).await;
+                                }
                                 Update::TaskRead(key.clone(), Some(DetailRead::Loaded))
                             }
                             _ if waiting.contains_key(key) => continue,

@@ -1179,3 +1179,44 @@ async fn waiting_personal_lookup_cannot_report_a_team_conversation_gone() {
             .any(|r| r.target == "/api/v1/workspaces/w/tasks/t")
     );
 }
+
+#[tokio::test]
+async fn direct_open_requires_matching_personal_detail_before_recovery() {
+    for (team, space, expected) in [
+        (true, "w", false),
+        (false, "old", false),
+        (false, "w", true),
+    ] {
+        let server =
+            TestServer::start(
+                move |request| match request.target.split('?').next().unwrap() {
+                    "/api/v1/workspaces/w/tasks/t" | "/api/v1/teams/group/tasks/t" => reply(
+                        "200 OK",
+                        &[],
+                        &format!(r#"{{"task":{{"id":"t","workspaceId":"{space}"}}}}"#),
+                    ),
+                    "/api/v1/tasks" => {
+                        reply("200 OK", &[], r#"{"tasks":[{"id":"t","workspaceId":"w"}]}"#)
+                    }
+                    _ => config(),
+                },
+            )
+            .await;
+        let mut commands = vec![];
+        if team {
+            commands.push(Command::Team("group".into()));
+        }
+        commands.push(Command::Open(Some(key())));
+        let mut recovered = false;
+        signed_in(&server, commands, |update| {
+            match update {
+                Update::RecoverDrafts(k) => recovered = k == key(),
+                Update::TaskRead(_, Some(client::live::DetailRead::Loaded)) => return true,
+                _ => {}
+            }
+            false
+        })
+        .await;
+        assert_eq!(recovered, expected);
+    }
+}

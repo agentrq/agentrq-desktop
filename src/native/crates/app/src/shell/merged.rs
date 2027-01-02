@@ -179,6 +179,15 @@ impl Desktop {
                 target.editor = source.editor.take();
             }
             if let Some(editor) = &target.editor {
+                if target.chat.pinned.is_none()
+                    && target.chat.collapsed.is_empty()
+                    && let Some(saved) = self
+                        .connection
+                        .drafts
+                        .take(&crate::conversation::Chat::storage(&key))
+                {
+                    target.chat.restore(&saved);
+                }
                 let mut text = editor.read(cx).value().to_owned();
                 if let Some(other) = &source.editor {
                     crate::drafts::append_text(&mut text, other.read(cx).value());
