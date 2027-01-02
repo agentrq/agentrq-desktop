@@ -28,7 +28,7 @@ pub enum Error {
     DatabaseAway,
     #[error("maintenance or temporary outage")]
     Maintenance(Value),
-    #[error("HTTP {0}: {1}")]
+    #[error("{}", self.archived_message().map_or_else(|| format!("HTTP {}: {}", .0, .1), str::to_owned))]
     Http(u16, Value),
     #[error("Too many requests. Try again in {0} second{suffix}.", suffix = if *.0 == 1 { "" } else { "s" })]
     RateLimited(u64),
@@ -43,6 +43,20 @@ pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
+impl Error {
+    /// The archive refusal has no machine-readable reason. Other conflicts
+    /// (including account changes) must keep their own recovery paths.
+    pub fn archived_message(&self) -> Option<&str> {
+        let Self::Http(409, body) = self else {
+            return None;
+        };
+        body["error"]["message"]
+            .as_str()
+            .or_else(|| body["error"].as_str())
+            .filter(|s| *s == "workspace is archived and read-only")
+    }
+}
+
 impl From<ProxyError> for Error {
     fn from(e: ProxyError) -> Self {
         match e {

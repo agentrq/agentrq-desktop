@@ -814,6 +814,8 @@ impl Desktop {
             let sending = posted.is_some() || (i == 0 && q.sending);
             let label = if sending {
                 "Sending…"
+            } else if self.board.archived.contains(&key.space) {
+                "Not delivered · Workspace archived"
             } else if item.held {
                 "Not delivered · Send Now sends it"
             } else if q.items[..i].iter().all(|p| p.held) {

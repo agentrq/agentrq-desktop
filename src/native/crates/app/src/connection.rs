@@ -1962,6 +1962,117 @@ fn authentication_links_select_the_right_form_cold_and_warm(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn archived_reply_stays_held_across_reconnect_and_restart(cx: &mut gpui::TestAppContext) {
+    use crate::drafts::Drafts;
+    use client::local::Local;
+    let root = std::env::temp_dir().join(format!("held-{}", getrandom::u64().unwrap()));
+    let open = || {
+        Drafts::start(
+            Local::open(&root, "default", "https://test.invalid", "user", "").unwrap(),
+            async_channel::unbounded().0,
+        )
+    };
+    let route = "/tasks/active/w0/t0";
+    let key = Key::from_path(route).unwrap();
+    let (app, view) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
+    app.update(view, |d, cx| {
+        d.demo = false;
+        d.connection.drafts = open();
+        let rx = d.connection.record_commands();
+        let sent = || {
+            std::iter::from_fn(|| rx.try_recv().ok()).find_map(|c| match c {
+                Command::Queued(_, text, _, id) => Some((text, id)),
+                _ => None,
+            })
+        };
+        d.threads.entry(key.clone()).or_default().chat.queue.working = false;
+        d.enqueue(&key, "Unsent **reply**".into(), vec![]);
+        let (text, id) = sent().unwrap();
+        let reason = "workspace is archived and read-only";
+        d.receive(Update::QueueRefused(key.clone(), reason.into()), cx);
+        assert_eq!(
+            d.toast.as_deref(),
+            Some("Not delivered. Message kept in the queue. workspace is archived and read-only")
+        );
+        d.receive(Update::Disconnected, cx);
+        d.receive(Update::Reconnected, cx);
+        d.drain_reply(&key);
+        assert!(sent().is_none());
+        d.threads.clear();
+        d.connection.drafts = Drafts::default();
+        d.connection.drafts = open();
+        d.receive(
+            Update::Feed(key.clone(), 0, vec![Default::default()], Default::default()),
+            cx,
+        );
+        d.drain_reply(&key);
+        assert!(sent().is_none());
+        let q = &d.threads[&key].chat.queue;
+        assert_eq!(q.visible().len(), 1);
+        let item = &q.visible()[0];
+        assert!(item.held && item.key == id && item.text == text);
+        d.connection.drafts = Drafts::default();
+        d.board.archived.insert(key.space.clone());
+        d.connection.signed = true;
+        d.receive(
+            Update::TaskRead(key.clone(), Some(client::live::DetailRead::Loaded)),
+            cx,
+        );
+        cx.notify();
+    });
+    view.simulate_resize(gpui::size(px(1200.), px(900.)));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("outgoing-0").is_some());
+    assert!(view.debug_bounds("Send Now").is_none());
+    let copy = view.debug_bounds("copy-button").unwrap().center();
+    view.simulate_click(copy, Default::default());
+    view.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("Unsent **reply**")
+        );
+    });
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn archived_composer_keeps_a_copyable_draft(cx: &mut gpui::TestAppContext) {
+    let route = "/tasks/active/w0/t0";
+    let key = Key::from_path(route).unwrap();
+    let (app, view) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
+    view.simulate_resize(gpui::size(px(1200.), px(900.)));
+    let draft = "Unsent **draft**\nKeep this line.";
+    view.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, cx| {
+            let editor = d.threads[&key].editor.as_ref().unwrap();
+            editor.update(cx, |e, cx| e.set_value(draft, cx));
+            d.board.archived.insert(key.space.clone());
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+    });
+    assert!(view.debug_bounds("task-composer").is_none());
+    let copy = view.debug_bounds("copy-button").unwrap().center();
+    view.simulate_click(copy, Default::default());
+    view.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(draft)
+        );
+        assert_eq!(
+            app.read(cx).threads[&key]
+                .editor
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .value(),
+            draft
+        );
+    });
+}
+
+#[gpui::test]
 fn immediate_reply_retries_under_the_same_key_without_overwriting_next_draft(
     cx: &mut gpui::TestAppContext,
 ) {

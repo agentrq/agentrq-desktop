@@ -201,11 +201,15 @@ async fn each_workspace_form_sends_just_its_changes_and_never_replays_a_refusal(
         json!({"notificationSettings":{"taskCreated":true,"taskStatusUpdated":false,"agentNeedsInput":true,"taskReceivedMessage":false,"channels":["email"]}}),
         json!({"inputSendDelaySeconds":0}),
     ] {
-        for refuse in [false, true] {
-            let server=TestServer::start(move|req|match req.method.as_str(){
-                "GET"=>reply("200 OK",&[],r#"{"workspace":{"id":"w","description":"original","name":"shop","icon":"updated"},"updatesKeepOmitted":true}"#),
-                _ if refuse=>reply("403 Forbidden",&[],r#"{"error":{"message":"access revoked"}}"#),
-                _=>reply("200 OK",&[],r#"{"workspace":{"id":"w"}}"#)
+        for refusal in [
+            None,
+            Some(("403 Forbidden", "access revoked")),
+            Some(("409 Conflict", "workspace is archived and read-only")),
+        ] {
+            let server = TestServer::start(move |req| match (req.method.as_str(), refusal) {
+                ("GET", _) => reply("200 OK", &[], r#"{"workspace":{"id":"w","description":"original","name":"shop","icon":"updated"},"updatesKeepOmitted":true}"#),
+                (_, Some((status, message))) => reply(status, &[], &json!({"error":{"message":message}}).to_string()),
+                _ => reply("200 OK", &[], r#"{"workspace":{"id":"w"}}"#)
             }).await;
             let result = save_settings(
                 Api::new(&server.url).unwrap(),
@@ -214,7 +218,10 @@ async fn each_workspace_form_sends_just_its_changes_and_never_replays_a_refusal(
                 draft.clone(),
             )
             .await;
-            assert_eq!(result.is_err(), refuse, "{result:?}");
+            assert_eq!(
+                result.err().map(failure).as_deref(),
+                refusal.map(|(_, reason)| reason)
+            );
             let seen = server.seen.lock().unwrap();
             assert_eq!(seen.len(), 2);
             assert!(seen.iter().all(|r| r.target == "/api/v1/workspaces/w"));

@@ -240,7 +240,7 @@ async fn execute(api: Api, cmd: Command) -> Result<Effects> {
                     }
                     updates.push(Update::Failed(
                         handoff.then_some(k),
-                        if verdict {
+                        if verdict && e.archived_message().is_none() {
                             "Not sent: the server could not take your answer. Please answer again."
                                 .into()
                         } else {

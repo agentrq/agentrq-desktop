@@ -1319,9 +1319,22 @@ impl Desktop {
         let composer = if self.trajectory {
             div()
         } else if archived {
-            text("Archived Workspace • Read Only", 11., 16.5, p.quiet)
-                .text_center()
+            let draft = field.read(cx).value();
+            row()
+                .justify_center()
+                .flex_wrap()
+                .gap(px(12.))
                 .p(px(16.))
+                .child(text("Archived Workspace • Read Only", 11., 16.5, p.quiet))
+                .when(!draft.is_empty() && self.team().is_empty(), |d| {
+                    d.child(
+                        ui::copy::button("copy-draft", "Copy draft", draft.to_owned(), p)
+                            .caption("Copy draft")
+                            .text_size(px(12.))
+                            .px(px(6.))
+                            .py(px(4.)),
+                    )
+                })
         } else if self.team().is_empty() {
             self.composer(field, p, layout, cx)
         } else {

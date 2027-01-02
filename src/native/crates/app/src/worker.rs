@@ -230,11 +230,12 @@ pub fn start(notifications: Option<system::Events>) -> (Sender<Command>, Receive
     });
     (tx, events)
 }
-/// What came of a queued message. The web gives one up for the same answers:
-/// malformed, too large or not valid. A file that cannot be read is no better.
+/// Keep a definite refusal for manual recovery. A transient failure or
+/// missing answer can still be retried under the original message key.
 fn delivery(key: Key, result: Result<()>) -> Update {
     match result {
         Ok(()) => Update::QueueResult(key, None),
+        Err(e) if e.archived_message().is_some() => Update::QueueRefused(key, e.to_string()),
         Err(
             e @ (Error::Http(400 | 413 | 422, _)
             | Error::TooLarge
@@ -259,6 +260,7 @@ fn only_a_final_refusal_gives_a_message_up() {
     }
     for e in [
         Error::Http(403, null()),
+        Error::Http(409, null()),
         Error::Http(429, null()),
         Error::Http(500, null()),
         Error::Timeout,
