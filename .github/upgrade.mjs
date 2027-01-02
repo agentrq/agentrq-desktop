@@ -191,7 +191,7 @@ async function update() {
   const result = {
     commit: process.env.PACKAGE_SHA, run: process.env.PACKAGE_RUN, version, arch,
     package: basename(input), sha256: digest, replayDigest, before, after, licenceDigest: expectedText,
-    checks: ['version', 'mute', 'busy queue with file, stationary and moved', 'automatic restart', 'saved sign-in', 'settings', 'draft', 'licences', 'agentrq://', 'agentrq-tauri://'],
+    checks: ['version', 'mute', 'busy queue with file, stationary and moved', 'direct fork combined drafts and no resend', 'automatic restart', 'saved sign-in', 'settings', 'draft', 'licences', 'agentrq://', 'agentrq-tauri://'],
   }
   console.log(result)
   writeFileSync('evidence/installed.json', JSON.stringify(result, null, 2))

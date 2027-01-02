@@ -37,15 +37,31 @@ export async function profileCheck(root, exe) {
     key: 'client-' + id, text: 'Waiting ' + id, held: false, refused: false,
     atts: [{ filename: id + '.txt', mimeType: 'text/plain', data: Buffer.from('File ' + id).toString('base64') }],
   })
+  const oldDraft = 'Follow-up from home'
+  const forkDraft = 'Already in fork'
+  const pending = { ...queued('accepted'), atts: [] }
+  let accepted
+  let created = false
+  let missing = false
+  let posts = 0
+  const emit = (type, payload) => {
+    assert(streams.size > 0)
+    for (const stream of streams) stream.write('data: ' + JSON.stringify({ type, payload }) + '\n\n')
+  }
   const sent = []
   const reads = new Set()
   const streams = new Set()
   let free = false
-  const space = id => previous || id === 'stay' ? 'home' : 'fork'
+  const space = id => {
+    if (id === 'accepted') return accepted ? 'fork' : 'home'
+    return previous || id === 'stay' ? 'home' : 'fork'
+  }
   const record = id => ({
     id, workspaceId: space(id), status: 'ongoing', title: 'Test ' + id, body: 'Busy agent',
-    messages: [{ id: 'usage', sender: 'agent', createdAt: '2027-01-01T00:00:00Z',
-      metadata: { type: 'agent_usage', ...(free ? { reportedAt: '2027-01-01T00:01:00Z' } : { turnStartedAt: '2027-01-01T00:00:00Z' }) } }],
+    messages: id === 'accepted' && accepted
+      ? [{ id: 'single', sender: 'human', text: accepted.text, clientKey: accepted.clientKey, createdAt: '2027-01-01T01:00:00Z' }]
+      : [{ id: 'usage', sender: 'agent', createdAt: '2027-01-01T00:00:00Z',
+      metadata: { type: 'agent_usage', ...(free || id === 'accepted' ? { reportedAt: '2027-01-01T00:01:00Z' } : { turnStartedAt: '2027-01-01T00:00:00Z' }) } }],
   })
   const server = createServer(async (request, response) => {
     const { pathname } = new URL(request.url, 'http://127.0.0.1')
@@ -65,18 +81,40 @@ export async function profileCheck(root, exe) {
         ...(id === 'fork' && { forkOfId: 'home' }),
       })) }
     } else if (pathname === '/api/v1/tasks') {
-      data = { tasks: ids.map(record) }
+      data = { tasks: [...ids, 'accepted'].map(record) }
     } else if (pathname.startsWith('/api/v1/workspaces/') && pathname.includes('/tasks/')) {
       const [, , , , workspace, , id, action] = pathname.split('/')
       if (!action && request.method === 'GET') {
         console.log(previous ? '1.5.0' : '1.6.0', 'history', workspace, id, space(id) === workspace ? 200 : 404)
-        if (space(id) !== workspace) response.statusCode = 404
-        else {
+        if (space(id) !== workspace) {
+          if (id === 'accepted') {
+            assert(previous, 'Expected direct fork access after restart')
+            missing = true
+          }
+          response.statusCode = 404
+        } else {
           reads.add(id)
           data = { task: record(id) }
         }
       } else if (action === 'respond') {
         assert(signedIn)
+        if (id === 'accepted') {
+          assert.equal(++posts, 1, 'Accepted reply resent')
+          assert(previous && workspace === 'home')
+          let body = ''
+          for await (const chunk of request) body += chunk
+          accepted = JSON.parse(body).response
+          assert.equal(accepted.clientKey, pending.key)
+          assert.equal(accepted.text, pending.text)
+          emit('task.deleted', { id, workspaceId: workspace })
+          await sleep(250)
+          response.writeHead(200, { 'Content-Type': 'application/json' })
+          response.end(JSON.stringify({ task: record(id) }))
+          await sleep(250)
+          emit('task.created', record(id))
+          created = true
+          return
+        }
         assert(!previous && free, 'Reply sent before the turn ended')
         assert.equal(workspace, space(id))
         assert(!sent.includes(id), 'Duplicate delivery')
@@ -111,7 +149,9 @@ export async function profileCheck(root, exe) {
   mkdirSync(folder, { recursive: true })
   save(config, { version: 3, activeProfileId: id, profiles: [profile] })
   const draft = 'Unsent draft — ' + randomUUID() + '\nSecond line'
-  save(state, { version: 1, zoom: 120, view: 'Board', folded: [], queues: Object.fromEntries(ids.map(id => ['home:' + id, [queued(id)]])), drafts: { 'sample:task': draft }, preferences: { toolsShown: 'off' } })
+  save(state, { version: 1, zoom: 120, view: 'Board', folded: [],
+    queues: { ...Object.fromEntries(ids.map(id => ['home:' + id, [queued(id)]])), 'home:accepted': [pending] },
+    drafts: { 'sample:task': draft, 'home:accepted': oldDraft, 'fork:accepted': forkDraft }, preferences: { toolsShown: 'off' } })
   function checkSaved() {
     const { activeProfileId, profiles } = json(config)
     assert.equal(activeProfileId, id)
@@ -144,7 +184,14 @@ export async function profileCheck(root, exe) {
     await sleep(1000)
     spawn(exe, [link('move')], { stdio: 'ignore' })
     await waitFor(() => reads.has('move'), 'second busy task in 1.5.0')
-    await sleep(1200)
+    await waitFor(() => streams.size, 'event stream')
+    await sleep(1000)
+    spawn(exe, [link('accepted')], { stdio: 'ignore' })
+    await waitFor(() => created && missing && !json(state).queues['home:accepted'], 'accepted reply, move and 404')
+    await sleep(1500)
+    assert.equal(json(state).drafts['home:accepted'], oldDraft)
+    assert.equal(json(state).drafts['fork:accepted'], forkDraft)
+    console.log('1.5.0 POST accepted once, deleted / answer / created, 404, both drafts present')
     checkWaiting()
     checkSaved()
   } finally {
@@ -174,6 +221,13 @@ export async function profileCheck(root, exe) {
     await waitFor(() => sent.length === 2 && !Object.keys(json(state).queues).length, 'exactly two deliveries and cleared queues')
     announce()
     await sleep(2500)
+    assert(!reads.has('accepted'))
+    spawn(exe, ['agentrq-tauri://tasks/active/fork/accepted'], { stdio: 'ignore' })
+    await waitFor(() => reads.has('accepted') && !json(state).drafts['home:accepted'], 'direct fork draft recovery')
+    await sleep(2000)
+    assert.equal(json(state).drafts['fork:accepted'], forkDraft + '\n\n' + oldDraft)
+    assert.equal(posts, 1)
+    console.log('Direct fork verified via legacy link, both drafts combined, no repeat POST')
     assert.deepEqual(sent.sort(), [...ids].sort())
     checkSaved()
     server.closeAllConnections()

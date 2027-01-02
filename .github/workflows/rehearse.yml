@@ -10,10 +10,11 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 env:
-  PACKAGE_RUN: '53287747666'
-  PACKAGE_SHA: 824b43f5f7c20d9968a03ea4b4651cd387712c63
+  PACKAGE_RUN: '53292697738'
+  PACKAGE_SHA: 5e9c66ff791b1267b63d2b5e3f12e045addff290
 
 jobs:
   upgrade:
@@ -60,7 +61,9 @@ jobs:
           ARTIFACT: agentrq-tauri-${{ matrix.platform }}-${{ matrix.arch }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$PACKAGE_SHA"
+          test "$(git rev-parse HEAD^)" = "62413380055e187b4cf44b6b9265cee673242b71"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$PACKAGE_SHA" --jq '.parents[0].sha')" = "824b43f5f7c20d9968a03ea4b4651cd387712c63"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/190" --jq '.head.sha')" = "$PACKAGE_SHA"
           api="repos/$GITHUB_REPOSITORY/actions"
           gh api "$api/runs/$PACKAGE_RUN" > run.json
           gh api "$api/runs/$PACKAGE_RUN/artifacts" > artifacts.json
