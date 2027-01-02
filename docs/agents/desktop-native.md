@@ -156,6 +156,15 @@ and rollback on a copy of each installed platform with the signed updater
 feed before enabling automatic tagging. See
 [upgrade behavior](../../README.md#upgrading-and-going-back).
 
+In Native desktop packages, turn Preview off and upgrade on to exercise
+updates from 1.2.0. After all five builds pass, the three upgrade jobs use
+the same run’s archives and installer. Each signs a byte-identical copy
+with a disposable key. A helper built from the 1.2.0 updater reads the
+local feed and package instead of contacting the release service. It checks
+the URL, signature and version before installing over the published app.
+The jobs check the installed executable and notices and save screenshots
+before and after. The production feed and update prompt are outside this test.
+
 ## Local task titles
 
 The title crate links ONNX Runtime statically. The Intel Mac build uses the
