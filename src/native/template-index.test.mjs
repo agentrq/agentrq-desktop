@@ -45,11 +45,11 @@ test('the compiler finds all reference templates and the expected runtime sites'
     if (attrs.some(attr => attr.startsWith('v-html='))) counts.html++
   }
   // Step 01 offsets are historical. Check how many have shifted.
-  assert.equal(sites.size, 29)
+  assert.equal(sites.size, 31)
   assert.equal(repeated, 1860)
   assert.equal(sources.size, 346)
-  assert.equal(locations.size, 8693)
-  assert.equal(included, 7713)
+  assert.equal(locations.size, 8701)
+  assert.equal(included, 7720)
   assert.deepEqual(counts, { component: 38, slot: 59, Teleport: 12, Transition: 5, TransitionGroup: 1, 'router-view': 5, html: 18 })
 })
 
