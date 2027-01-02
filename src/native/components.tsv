@@ -307,3 +307,6 @@ V036	analytics_view	agentrq/frontend/src/views/AnalyticsView.vue
 C165	linked_tasks	agentrq/frontend/src/components/LinkedTasks.vue
 ORG006	workspace_organization_tab	agentrq-pro/authn/frontend/components/WorkspaceOrganizationTab.vue
 B008	sign_up_note	agentrq-pro/stripe/frontend/components/SignUpNote.vue
+ORG007	move_everything_section	agentrq-pro/authn/frontend/components/MoveEverythingSection.vue
+ORG008	merges_list	agentrq-pro/authn/frontend/components/MergesList.vue
+ORG009	everything_arrived	agentrq-pro/authn/frontend/components/EverythingArrived.vue

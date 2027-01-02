@@ -56,6 +56,8 @@ pub(super) struct Connection {
     resume: Option<(String, String)>,
     /// Profile, destination account and workspace for the next sign-in only.
     pub(super) moved_workspace: Option<(String, String, String)>,
+    moved_account: Option<(String, String, Vec<String>)>,
+    arrived: Option<Vec<String>>,
     pub drafts: crate::drafts::Drafts,
     pub teams: Vec<(String, String)>,
     pub team_sizes: HashMap<String, i64>,
@@ -85,6 +87,13 @@ impl Connection {
 }
 
 impl Desktop {
+    pub(crate) fn moved_account(&mut self, account: String, names: Vec<String>) {
+        self.connection.moved_account = Some((self.profile.clone(), account, names));
+        self.reload_account();
+    }
+    pub(crate) fn take_arrival(&mut self) -> Option<Vec<String>> {
+        self.connection.arrived.take()
+    }
     pub(crate) fn dispatch(&self, cmd: Command) {
         // The worker reads what follows a switch as the next account's.
         if self.connection.leaving && !cmd.names_no_account() {
@@ -461,6 +470,14 @@ impl Desktop {
                     && api.page_account().unwrap_or(&self.connection.user) == account
                 {
                     self.path = format!("/workspaces/{workspace}?moved={workspace}");
+                }
+                self.connection.arrived = None;
+                if let Some((profile, account, names)) = self.connection.moved_account.take()
+                    && profile == id
+                    && api.page_account().unwrap_or(&self.connection.user) == account
+                {
+                    self.path = "/settings?tab=addon-authn-organization&moved=all".into();
+                    self.connection.arrived = Some(names);
                 }
                 cx.set_global(terminal::SessionClient(api));
                 if let Some((profile, path)) = self.connection.resume.take()
@@ -1361,6 +1378,53 @@ fn moved_workspace_opens_only_in_the_destination_account(cx: &mut gpui::TestAppC
                 );
                 assert_eq!(t.path, expected);
                 assert!(t.connection.moved_workspace.is_none());
+            })
+        });
+    }
+}
+
+#[gpui::test]
+fn moved_account_opens_only_in_the_destination_account(cx: &mut gpui::TestAppContext) {
+    let (app, win) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    for (profile, account, expected) in [
+        ("other", "south", "/tasks/active"),
+        ("home", "north", "/tasks/active"),
+        (
+            "home",
+            "south",
+            "/settings?tab=addon-authn-organization&moved=all",
+        ),
+    ] {
+        win.update(|_, cx| {
+            app.update(cx, |t, cx| {
+                t.connection.moved_account =
+                    Some(("home".into(), "south".into(), vec!["Lab".into()]));
+                t.receive(Update::SignedOut(false), cx);
+                let server = "https://test.invalid";
+                t.receive(
+                    Update::Signed(
+                        "user".into(),
+                        "User".into(),
+                        client::api::Api::new(server)
+                            .unwrap()
+                            .for_account(Some(account)),
+                        profile.into(),
+                        Default::default(),
+                        None,
+                        vec![],
+                        None,
+                    ),
+                    cx,
+                );
+                assert_eq!(t.path, expected);
+                assert!(t.connection.moved_account.is_none());
+                assert_eq!(
+                    t.take_arrival(),
+                    expected
+                        .contains("moved=all")
+                        .then(|| vec!["Lab".to_owned()])
+                );
+                assert!(t.take_arrival().is_none());
             })
         });
     }

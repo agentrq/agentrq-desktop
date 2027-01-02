@@ -8,6 +8,7 @@ use gpui::{Context, Div, FontWeight, Role, WeakEntity, Window, div, rgb};
 use ui::theme::{self, Palette};
 
 mod forms;
+pub(super) mod move_all;
 #[cfg(test)]
 mod tests;
 
@@ -323,6 +324,11 @@ impl Render for Page {
                 super::webhooks::dialog(self, cx),
                 super::webhooks::cancel as fn(&mut Page, &mut Context<Page>),
             ))
+        } else if self.mode == "move-all" {
+            Some((
+                move_all::dialog(self, cx),
+                move_all::cancel as fn(&mut Page, &mut Context<Page>),
+            ))
         } else if self.mode == "person-confirm" {
             Some((
                 super::account_organization::question(self, cx),
@@ -337,7 +343,7 @@ impl Render for Page {
             || billing_dialog
             || matches!(
                 self.mode.as_str(),
-                "person-confirm" | "rotate-hook" | "delete-hook"
+                "move-all" | "person-confirm" | "rotate-hook" | "delete-hook"
             );
         let large_team_form = !confirmation
             && matches!(
@@ -369,6 +375,7 @@ impl Render for Page {
                         .iter()
                         .find_map(|k| self.fields.get(*k))
                 });
+                let field = field.or_else(|| self.fields.get("confirm-move"));
                 if let Some(field) = field {
                     use gpui::Focusable;
                     window.focus(&field.focus_handle(cx), cx);

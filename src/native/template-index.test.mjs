@@ -45,11 +45,11 @@ test('the compiler finds all reference templates and the expected runtime sites'
     if (attrs.some(attr => attr.startsWith('v-html='))) counts.html++
   }
   // Step 01 offsets are historical. Check how many have shifted.
-  assert.equal(sites.size, 31)
-  assert.equal(repeated, 1860)
-  assert.equal(sources.size, 347)
-  assert.equal(locations.size, 8706)
-  assert.equal(included, 7721)
+  assert.equal(sites.size, 32)
+  assert.equal(repeated, 1877)
+  assert.equal(sources.size, 350)
+  assert.equal(locations.size, 8771)
+  assert.equal(included, 7786)
   assert.deepEqual(counts, { component: 38, slot: 59, Teleport: 12, Transition: 5, TransitionGroup: 1, 'router-view': 5, html: 18 })
 })
 
@@ -65,8 +65,8 @@ test('the boolean matrix covers each pinned desktop component and excludes web a
     owners.add(variant.owner)
     inputs.add(JSON.stringify([variant.owner, variant.inputs]))
   }
-  assert.equal(owners.size, 308)
-  assert.equal(inputs.size, 881)
+  assert.equal(owners.size, 311)
+  assert.equal(inputs.size, 884)
   assert.equal(variants.length, inputs.size)
   const evidence = readFileSync(new URL('boolean.tsv', import.meta.url), 'utf8')
     .trimEnd().split(/\r?\n/).slice(1).map(line => line.split('\t'))

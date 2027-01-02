@@ -79,6 +79,7 @@ impl Page {
                     | "description"
                     | "confirm"
                     | "confirmation"
+                    | "confirm-move"
                     | "find-issue"
                     | "find-doc"
                     | "mission"
