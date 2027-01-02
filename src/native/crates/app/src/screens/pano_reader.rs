@@ -7,7 +7,7 @@ use super::*;
 
 use std::rc::Rc;
 // Documents cannot submit chat actions. Keep unsupported components as source,
-// including media until the document file resolver can supply them.
+// while resolving media only against the document files.
 fn note_surface(source: &str) -> Option<content::card::Surface> {
     let messages: Vec<serde_json::Value> = serde_json::from_str(source).ok()?;
     if messages.iter().any(|m| m["version"] != "1.0") {
@@ -17,7 +17,18 @@ fn note_surface(source: &str) -> Option<content::card::Surface> {
     for node in &surface.components {
         if !matches!(
             node["component"].as_str()?,
-            "Text" | "Row" | "Column" | "Card" | "Tabs" | "Divider" | "Icon" | "Chart"
+            "Text"
+                | "Row"
+                | "Column"
+                | "Card"
+                | "Tabs"
+                | "Divider"
+                | "Icon"
+                | "Chart"
+                | "Image"
+                | "Video"
+                | "AudioPlayer"
+                | "List"
         ) {
             return None;
         }
@@ -70,7 +81,7 @@ pub(super) fn markdown_files(
     let send: content::SendAction = Rc::new(move |event, w, cx| {
         if let content::Action::AttachmentPreview { language, source } = event {
             let _ = host.update(cx, |t, cx| t.expand_note_diagram(language, source, cx));
-        } else if let content::Action::Link(url) = event {
+        } else if let content::Action::Link(url) | content::Action::Media(url) = event {
             if let Some(name) = url.strip_prefix("attachment:")
                 && let Some(d) = &note
                 && let Some(file) = d
@@ -106,6 +117,7 @@ pub(super) fn markdown_files(
         (document.clone(), v.clone())
     });
     let mut v = v;
+    inline_image::install_card(&mut v, cx, pictures.clone());
     inline_image::install(&mut v, cx, pictures);
     document.view_with_code(&v, |lang, code| {
         if lang != "a2ui" {
@@ -121,7 +133,10 @@ fn pano_cards_are_read_only_and_unsupported_blocks_keep_their_source() {
     let card = note_surface(source).unwrap();
     assert_eq!(card.status, content::card::Status::ReadOnly);
     assert_eq!(card.components[0]["text"], "Ready");
-    for bad in ["Button", "TextField", "Image", "Unknown"] {
+    for good in ["Image", "Video", "AudioPlayer", "List"] {
+        assert!(note_surface(&source.replace("Text", good)).is_some());
+    }
+    for bad in ["Button", "TextField", "Unknown"] {
         assert!(note_surface(&source.replace("Text", bad)).is_none());
     }
     assert!(note_surface(&source.replace("1.0", "0.9")).is_none());

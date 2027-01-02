@@ -74,7 +74,7 @@ pub struct View {
     pub pano: bool,
     pub clock24: bool,
     pub audio: Option<Rc<dyn Fn(&str, Palette) -> Option<AnyElement>>>,
-    pub poster: Option<Rc<dyn Fn(&str) -> Option<AnyElement>>>,
+    pub card_image: Option<Rc<dyn Fn(usize, &str, card::ImageStyle) -> AnyElement>>,
     /// Whether selected text gets a toolbar to copy it, and `quote` to reply
     /// with it.
     pub tools: bool,
@@ -245,7 +245,7 @@ impl View {
             pano: false,
             clock24: true,
             audio: None,
-            poster: None,
+            card_image: None,
             tools: false,
             quote: None,
             copied: None,
