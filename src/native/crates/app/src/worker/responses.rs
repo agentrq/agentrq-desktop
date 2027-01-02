@@ -217,8 +217,8 @@ async fn reply(
     text: String,
     paths: Vec<Upload>,
     client_key: String,
-) -> Result<()> {
-    r::post_workspaces_id_tasks_task_id_respond(
+) -> Result<Option<String>> {
+    let response = r::post_workspaces_id_tasks_task_id_respond(
         &k.space,
         &k.id,
         &r::PostWorkspacesIdTasksTaskIdRespondBody {
@@ -234,7 +234,16 @@ async fn reply(
     )
     .send(api)
     .await?;
-    Ok(())
+    Ok(destination(k, response.task))
+}
+
+pub(crate) fn destination(key: &Key, task: Option<r::Task>) -> Option<String> {
+    let task = task?;
+    if task.id.as_ref().is_some_and(|id| id != &key.id) {
+        return None;
+    }
+    task.workspace_id
+        .filter(|s| !s.is_empty() && s != &key.space)
 }
 #[tokio::test]
 async fn retry_after_the_server_took_the_reply_but_the_connection_broke() {
@@ -286,7 +295,7 @@ async fn retry_after_the_server_took_the_reply_but_the_connection_broke() {
     assert_eq!(received.lock().unwrap().len(), 1);
 }
 
-pub(crate) async fn post(api: &Api, cmd: Command) -> Result<()> {
+pub(crate) async fn post(api: &Api, cmd: Command) -> Result<Option<String>> {
     let behavior = match &cmd {
         Command::Permission(_, _, _, true) => "allow",
         Command::AlwaysAllow(..) => "allow_always",
@@ -350,7 +359,7 @@ pub(crate) async fn post(api: &Api, cmd: Command) -> Result<()> {
             .send(api)
             .await?;
         }
-        Command::Queued(k, text, paths, id) => reply(api, &k, text, paths, id).await?,
+        Command::Queued(k, text, paths, id) => return reply(api, &k, text, paths, id).await,
         Command::Status(k, status) => {
             r::patch_workspaces_id_tasks_task_id_status(
                 &k.space,
@@ -382,15 +391,16 @@ pub(crate) async fn post(api: &Api, cmd: Command) -> Result<()> {
             .await?;
         }
         Command::Card(k, body) => {
-            r::post_workspaces_id_tasks_task_id_a2ui_actions(
+            let response = r::post_workspaces_id_tasks_task_id_a2ui_actions(
                 &k.space,
                 &k.id,
                 &serde_json::from_value(body)?,
             )
             .send(api)
             .await?;
+            return Ok(destination(&k, response.task));
         }
         _ => return Err(Error::Invalid("Expected task response")),
     }
-    Ok(())
+    Ok(None)
 }

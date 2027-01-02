@@ -326,6 +326,8 @@ pub struct Queue {
     /// The feed already contains the in-flight head. Keep its slot until
     /// the POST returns so that its result cannot consume the next reply.
     pub echoed: bool,
+    /// Wait for the destination history before retrying a carried message.
+    pub relocating: bool,
     pub working: bool,
     pub sending: bool,
 }
@@ -397,7 +399,7 @@ impl Queue {
     }
     /// The head's text, files and key, now on its way.
     pub fn next(&mut self) -> Option<(String, Vec<Upload>, String)> {
-        if self.working || self.sending {
+        if self.relocating || self.working || self.sending {
             return None;
         }
         let at = self.items.iter().position(|p| !p.held)?;
@@ -491,6 +493,15 @@ impl Thread {
         let mut marks = messages.filter(|m| m.metadata["type"] == "agent_usage");
         (said, marks.next().and_then(marked_start))
     }
+    pub fn update_working(&mut self, board: &Board, key: &Key) {
+        self.chat.queue.working = board
+            .task(key)
+            .is_some_and(|task| task.status == "ongoing" && !task.human)
+            && board
+                .space(&key.space)
+                .is_some_and(|s| s.supports_stop && self.turn_active(s.connected, s.ends_turns));
+    }
+
     pub fn turn_active(&self, connected: bool, ends_turns: bool) -> bool {
         if !connected
             || self

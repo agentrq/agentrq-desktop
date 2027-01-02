@@ -22,6 +22,7 @@ use std::{collections::HashMap, sync::Arc};
 use crate::shell::workspace_menu::{Reply as WorkspaceReply, Request as WorkspaceRequest};
 
 mod responses;
+pub(crate) use responses::destination;
 pub use responses::preview;
 use responses::terminal_for;
 pub(crate) use responses::{encode_files, launchable, post, start_agent};
@@ -71,6 +72,8 @@ pub enum Command {
     AccountGone,
     Page(String, usize),
     Open(Option<Key>),
+    /// Personal conversations with replies waiting off screen.
+    WatchQueues(std::collections::HashSet<Key>),
     /// With the client key the server takes once.
     Queued(Key, String, Vec<Upload>, String),
     Machines,
@@ -125,6 +128,8 @@ pub enum Update {
     Workspace(u64, Result<WorkspaceReply>),
     #[cfg(feature = "voice")]
     VoiceLanguages(HashMap<String, String>),
+    /// Source address, destination workspace and whether a send confirmed it.
+    TaskMoved(Key, String, bool),
     QueueResult(Key, Option<String>),
     /// The message cannot be delivered as it is, however often it is sent.
     QueueRefused(Key, String),
@@ -154,6 +159,8 @@ pub enum Update {
     /// The server did not end the session, so the person is still signed in.
     StillSigned,
     Clock(String),
+    /// Personal history at the requested address, before releasing the queue.
+    RecoverDrafts(Key),
     TaskRead(Key, Option<client::live::DetailRead>),
     AgentSession(String, bool),
     Disconnected,
@@ -230,11 +237,12 @@ pub fn start(notifications: Option<system::Events>) -> (Sender<Command>, Receive
     });
     (tx, events)
 }
-/// What came of a queued message. The web gives one up for the same answers:
-/// malformed, too large or not valid. A file that cannot be read is no better.
+/// Keep a definite refusal for manual recovery. A transient failure or
+/// missing answer can still be retried under the original message key.
 fn delivery(key: Key, result: Result<()>) -> Update {
     match result {
         Ok(()) => Update::QueueResult(key, None),
+        Err(e) if e.archived_message().is_some() => Update::QueueRefused(key, e.to_string()),
         Err(
             e @ (Error::Http(400 | 413 | 422, _)
             | Error::TooLarge
@@ -259,6 +267,7 @@ fn only_a_final_refusal_gives_a_message_up() {
     }
     for e in [
         Error::Http(403, null()),
+        Error::Http(409, null()),
         Error::Http(429, null()),
         Error::Http(500, null()),
         Error::Timeout,

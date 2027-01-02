@@ -644,7 +644,7 @@ impl Desktop {
     }
     /// Write down what has still to reach the server, so that it outlives the
     /// app. A message counting down is kept behind the queue.
-    pub(crate) fn keep_queue(&self, key: &Key) {
+    pub(crate) fn keep_queue(&mut self, key: &Key) {
         let Some(t) = self.threads.get(key) else {
             return;
         };
@@ -663,6 +663,7 @@ impl Desktop {
         self.connection
             .drafts
             .write_queue(key, queued.chain(delayed).collect());
+        self.watch_queues();
     }
     /// Stop the agent's turn, keeping back what was queued for it.
     pub(crate) fn stop_turn(&mut self, key: &Key) {
@@ -814,6 +815,8 @@ impl Desktop {
             let sending = posted.is_some() || (i == 0 && q.sending);
             let label = if sending {
                 "Sending…"
+            } else if self.board.archived.contains(&key.space) {
+                "Not delivered · Workspace archived"
             } else if item.held {
                 "Not delivered · Send Now sends it"
             } else if q.items[..i].iter().all(|p| p.held) {

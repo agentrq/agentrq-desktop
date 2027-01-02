@@ -1358,7 +1358,7 @@ impl Desktop {
 
 #[cfg(test)]
 #[path = "tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 use ui::overlay::Toast;
 

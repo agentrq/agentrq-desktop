@@ -14,13 +14,14 @@ test('the compiler finds all reference templates and the expected runtime sites'
   const entries = result.trimEnd().split('\n').map(line => JSON.parse(line))
   const sources = new Map()
   const locations = new Set()
+  const shellParts = []
   const counts = { component: 0, slot: 0, Teleport: 0, Transition: 0, TransitionGroup: 0, 'router-view': 0, html: 0 }
   const review = readFileSync(new URL('fixtures.tsv', import.meta.url), 'utf8').split('\n')
   const sites = new Map(review.filter(row => /^(DY|SL|TP|TR|TG|RV|HT)\d/.test(row)).map(row => {
     const [id, , location, part] = row.split('\t')
     return [location, { id, part }]
   }))
-  const types = { component: 'DY', slot: 'SL', Teleport: 'TP', Transition: 'TR', TransitionGroup: 'TG', 'router-view': 'RV' }
+  const types = { component: 'DY', ShellPart: 'DY', slot: 'SL', Teleport: 'TP', Transition: 'TR', TransitionGroup: 'TG', 'router-view': 'RV' }
   let included = 0
   let repeated = 0
   for (const { owner, source, line, column, tag, attrs, conditions } of entries) {
@@ -41,6 +42,7 @@ test('the compiler finds all reference templates and the expected runtime sites'
       if (type === 'DY') assert.ok(attrs.includes(':is="' + site.part + '"'), key)
       sites.delete(key)
     }
+    if (tag === 'ShellPart') shellParts.push(attrs.find(attr => attr.startsWith(':is=')))
     if (Object.hasOwn(counts, tag)) counts[tag]++
     if (attrs.some(attr => attr.startsWith('v-html='))) counts.html++
   }
@@ -50,7 +52,8 @@ test('the compiler finds all reference templates and the expected runtime sites'
   assert.equal(sources.size, 350)
   assert.equal(locations.size, 8771)
   assert.equal(included, 7786)
-  assert.deepEqual(counts, { component: 38, slot: 59, Teleport: 12, Transition: 5, TransitionGroup: 1, 'router-view': 5, html: 18 })
+  assert.deepEqual(shellParts, [':is="part.switcher"', ':is="modeParts.sidebar"', ':is="modeParts.bar"'])
+  assert.deepEqual(counts, { component: 35, slot: 59, Teleport: 12, Transition: 5, TransitionGroup: 1, 'router-view': 5, html: 18 })
 })
 
 test('the boolean matrix covers each pinned desktop component and excludes web admin', () => {

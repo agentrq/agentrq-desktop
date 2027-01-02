@@ -1021,7 +1021,7 @@ impl Harness {
                             .map(|v| v.machines.unwrap_or_default())
                             .map_err(screens::account::explain),
                     ),
-                    Command::Open(None)
+                    Command::WatchQueues(_) | Command::Open(None)
                     | Command::Team(_)
                     | Command::Picture(_)
                     | Command::People(_)
@@ -1038,7 +1038,7 @@ impl Harness {
                         else {Update::HandedOff(key)}
                     }
                     cmd => match worker::post(api, cmd).await {
-                        Ok(()) => Update::Refresh,
+                        Ok(_) => Update::Refresh,
                         Err(e) => Update::Failed(None, screens::account::explain(e)),
                     },
                 }

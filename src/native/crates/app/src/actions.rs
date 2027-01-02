@@ -30,7 +30,13 @@ impl Change {
     pub(crate) fn awaited(&self) -> bool {
         matches!(
             self,
-            Self::Stop | Self::EndTurn | Self::Fork(_) | Self::Rename(_) | Self::MoveToFork(_)
+            Self::Move(_)
+                | Self::Deliver(_)
+                | Self::Stop
+                | Self::EndTurn
+                | Self::Fork(_)
+                | Self::Rename(_)
+                | Self::MoveToFork(_)
         )
     }
 }
@@ -121,9 +127,13 @@ pub(crate) async fn submit(api: &Api, k: &Key, change: Change) -> Result<Option<
                 .await?;
         }
         Change::Deliver(mid) => {
-            r::post_workspaces_id_tasks_task_id_messages_message_id_send(s, id, &mid)
-                .send(api)
-                .await?;
+            let response =
+                r::post_workspaces_id_tasks_task_id_messages_message_id_send(s, id, &mid)
+                    .send(api)
+                    .await?;
+            if let Some(into) = crate::worker::destination(k, response.task) {
+                return Ok(Some(format!("/workspaces/{into}/tasks/{id}")));
+            }
         }
         Change::Elicit(request, action, content) => {
             r::post_workspaces_id_tasks_task_id_elicitation(
@@ -668,6 +678,7 @@ impl Desktop {
                                     } else {
                                         t.dismiss();
                                     }
+                                    t.connection.by_hand.insert(k.clone());
                                     t.dispatch(Command::Change(k.clone(), change.clone()));
                                 }
                             }),

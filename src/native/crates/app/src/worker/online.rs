@@ -31,6 +31,9 @@ pub(super) async fn online(
     let live = Live::paged(api.clone())?;
     let mut events = live.subscribe();
     let mut state = Stream::default();
+    // Keep only the feed cursor for a waiting conversation. It must not
+    // become the selected task, mark it read or replace the window's links.
+    let mut waiting = HashMap::<Key, Stream>::new();
     enum Input {
         Live(Arc<Frame>),
         Request(Command),
@@ -218,7 +221,7 @@ pub(super) async fn online(
                     Err(e) => { let _ = out.send(Update::Notice(e.to_string())).await; }
                     Ok(effects) => {
                         if effects.reload { live.reload(); }
-                        if let Some(k) = effects.refresh && state.current.as_ref() == Some(&k) {
+                        if let Some(k) = effects.refresh && (state.current.as_ref() == Some(&k) || waiting.contains_key(&k)) {
                             live.open_task(&k.space, &k.id);
                         }
                         for update in effects.updates {
@@ -276,6 +279,14 @@ pub(super) async fn online(
                     let _ = out.send(Update::TaskRead(k, Some(DetailRead::Gone))).await;
                     continue;
                 };
+                if let Some(into) = t
+                    .workspace_id
+                    .as_ref()
+                    .filter(|id| !id.is_empty() && *id != &k.space)
+                {
+                    let _ = out.send(Update::TaskMoved(k, into.clone(), false)).await;
+                    continue;
+                }
                 let plan = detail.plan.map(|v| {
                     crate::conversation::plan::Plan::parse(v.content.as_deref().unwrap_or_default())
                 });
@@ -342,9 +353,49 @@ pub(super) async fn online(
                                         | "messages.given"
                                 )
                         }));
+                // Only the destination announces where a task went. Do not
+                // refresh links at the old address in response to that event.
+                let mut moved = false;
+                for event in &frame.events {
+                    if event.kind != "task.created" || event.team.is_some() {
+                        continue;
+                    }
+                    let (Some(id), Some(into)) = (
+                        event.payload["id"].as_str(),
+                        event.payload["workspaceId"].as_str(),
+                    ) else {
+                        continue;
+                    };
+                    let current = state
+                        .current
+                        .as_ref()
+                        .filter(|k| k.id == id && state.team.is_empty());
+                    let from = current
+                        .or_else(|| waiting.keys().find(|k| k.id == id))
+                        .map(|k| k.space.as_str())
+                        .or_else(|| {
+                            latest
+                                .as_ref()?
+                                .state
+                                .tasks
+                                .get(id)?
+                                .task
+                                .workspace_id
+                                .as_deref()
+                        });
+                    if let Some(old) = from.filter(|old| *old != into && !into.is_empty()) {
+                        moved |= current.is_some();
+                        let key = Key {
+                            id: id.into(),
+                            space: old.into(),
+                        };
+                        let _ = out.send(Update::TaskMoved(key, into.into(), false)).await;
+                    }
+                }
                 // Account events contain summaries. Only the detail response
                 // has transitions and both directions of the task's links.
-                if state.team.is_empty()
+                if !moved
+                    && state.team.is_empty()
                     && let Some(k) = &state.current
                     && frame.events.iter().any(|e| {
                         links_changed(e, &k.id, frame.state.tasks.get(&k.id).map(AsRef::as_ref))
@@ -432,13 +483,50 @@ pub(super) async fn online(
                     }
                     let _ = out.send(feed).await;
                 }
-                if state.team.is_empty()
-                    && let Some(key) = &state.current
-                    && let Some(read) = frame.state.detail_reads.get(&key.id)
-                {
-                    let _ = out
-                        .send(Update::TaskRead(key.clone(), Some(read.clone())))
-                        .await;
+                use client::live::DetailRead;
+                for (key, stream) in &mut waiting {
+                    // A list summary must not replace a full team conversation.
+                    let read = frame.state.detail_reads.get(&key.id);
+                    if read == Some(&DetailRead::Gone) {
+                        stream.previous.clear();
+                    }
+                    if stream.previous.is_empty() && read != Some(&DetailRead::Loaded) {
+                        continue;
+                    }
+                    if (stream.previous.is_empty()
+                        || previous
+                            .as_ref()
+                            .is_none_or(|f| feed_changed(f, &frame, key)))
+                        && let Some(feed) = stream.feed(&frame)
+                    {
+                        let _ = out.send(feed).await;
+                    }
+                }
+                let personal = state.current.iter().filter(|_| state.team.is_empty());
+                for key in personal.chain(waiting.keys()) {
+                    if let Some(read) = frame.state.detail_reads.get(&key.id) {
+                        let update = match read {
+                            DetailRead::Moved(into) => {
+                                Update::TaskMoved(key.clone(), into.clone(), false)
+                            }
+                            // A personal lookup cannot revoke a team's access.
+                            DetailRead::Loaded => {
+                                if state.team.is_empty()
+                                    && state.current.as_ref() == Some(key)
+                                    && frame.state.tasks.get(&key.id).is_some_and(|t| {
+                                        t.detail_workspace.as_ref() == Some(&key.space)
+                                            && t.task.workspace_id.as_ref() == Some(&key.space)
+                                    })
+                                {
+                                    let _ = out.send(Update::RecoverDrafts(key.clone())).await;
+                                }
+                                Update::TaskRead(key.clone(), Some(DetailRead::Loaded))
+                            }
+                            _ if waiting.contains_key(key) => continue,
+                            _ => Update::TaskRead(key.clone(), Some(read.clone())),
+                        };
+                        let _ = out.send(update).await;
+                    }
                 }
                 if frame.state.status == Status::Online
                     && let Some(error) = frame.errors.first()
@@ -618,10 +706,41 @@ pub(super) async fn online(
                     }
                     live.reload();
                 }
+                Command::WatchQueues(keys) => {
+                    waiting.retain(|key, _| {
+                        if keys.contains(key) {
+                            return true;
+                        }
+                        live.close_task(&key.id);
+                        false
+                    });
+                    let mut refresh_spaces = false;
+                    for key in keys {
+                        if waiting.contains_key(&key) {
+                            continue;
+                        }
+                        refresh_spaces |= latest
+                            .as_ref()
+                            .is_some_and(|f| !f.state.workspaces.contains_key(&key.space));
+                        live.open_task(&key.space, &key.id);
+                        waiting.insert(
+                            key.clone(),
+                            Stream {
+                                current: Some(key),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    if refresh_spaces {
+                        live.reload();
+                    }
+                }
                 Command::Open(key) => {
                     files.select(key.as_ref());
                     details = tokio::task::JoinSet::new();
-                    if let Some(previous) = state.current.take() {
+                    if let Some(previous) = state.current.take()
+                        && !waiting.keys().any(|key| key.id == previous.id)
+                    {
                         live.close_task(&previous.id);
                     }
                     state.current = key.clone();
@@ -630,6 +749,12 @@ pub(super) async fn online(
                     if let Some(k) = key {
                         let _ = out.send(Update::TaskRead(k.clone(), None)).await;
                         if state.team.is_empty() {
+                            if latest
+                                .as_ref()
+                                .is_some_and(|f| !f.state.workspaces.contains_key(&k.space))
+                            {
+                                live.reload();
+                            }
                             live.open_task(&k.space, &k.id);
                             live.mark_read(&k.id);
                             identities.spawn(suggestions(api.clone(), k, teams));

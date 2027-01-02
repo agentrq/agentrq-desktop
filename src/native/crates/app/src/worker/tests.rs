@@ -173,6 +173,53 @@ async fn a_transfer_does_not_hold_up_the_rest() {
 }
 
 #[tokio::test]
+async fn archived_writes_show_the_reason_and_hold_the_reply() {
+    const WHY: &str = "workspace is archived and read-only";
+    let server = TestServer::start(|r| {
+        if ["/respond", "/status", "/permission"]
+            .iter()
+            .any(|path| r.target.ends_with(path))
+        {
+            reply(
+                "409 Conflict",
+                &[],
+                &serde_json::json!({"error":{"code":409,"message":WHY}}).to_string(),
+            )
+        } else {
+            config()
+        }
+    })
+    .await;
+    let mut reasons = vec![];
+    signed_in(
+        &server,
+        vec![
+            Command::Queued(key(), "Hello".into(), vec![], "k".into()),
+            Command::Status(key(), "completed".into()),
+            Command::Permission(key(), "message".into(), "request".into(), true),
+            Command::Logout,
+        ],
+        |update| {
+            match update {
+                Update::QueueRefused(_, why) => reasons.push(("reply", why)),
+                Update::Failed(None, why) => reasons.push(("task", why)),
+                _ => {}
+            }
+            false
+        },
+    )
+    .await;
+    assert_eq!(
+        reasons,
+        [
+            ("reply", WHY.into()),
+            ("task", WHY.into()),
+            ("task", WHY.into())
+        ]
+    );
+}
+
+#[tokio::test]
 async fn nothing_overtakes_a_message_on_its_way() {
     let server = TestServer::start(slow).await;
     let commands = vec![
@@ -917,4 +964,259 @@ async fn merged_workspace_reopens_the_live_task_on_the_returned_id() {
             .iter()
             .any(|r| r.target == "/api/v1/workspaces/w/tasks/t")
     );
+}
+
+#[tokio::test]
+async fn moved_task_sends_once_and_reads_the_destination_even_without_an_event() {
+    use crate::shell::actions::Change;
+    for command in [
+        Command::Queued(key(), "Again".into(), vec![], "client".into()),
+        Command::Card(key(), serde_json::json!({})),
+        Command::Change(key(), Change::Deliver("held".into())),
+    ] {
+        let server = TestServer::start(|r| match r.target.split('?').next().unwrap() {
+            "/api/v1/workspaces/w/tasks/t/respond" | "/api/v1/workspaces/w/tasks/t/a2ui/actions" | "/api/v1/workspaces/w/tasks/t/messages/held/send" =>
+                reply("200 OK",&[],r#"{"task":{"id":"t","workspaceId":"fork"}}"#),
+            "/api/v1/workspaces/fork/tasks/t" =>
+                reply("200 OK",&[],r#"{"task":{"id":"t","workspaceId":"fork","messages":[{"id":"m","text":"Again"}]}}"#),
+            "/api/v1/tasks" => reply("200 OK",&[],r#"{"tasks":[]}"#),
+            _=>config(),
+        }).await;
+        drive(&server, vec![command], |u, tx| {
+            match u {
+                Update::TaskMoved(mut k, into, true) => {
+                    assert_eq!(k, key());
+                    assert_eq!(into, "fork");
+                    k.space = into;
+                    tx.try_send(Command::Open(Some(k))).unwrap();
+                }
+                Update::Feed(k, _, rows, _) => {
+                    return k.space == "fork" && rows.iter().any(|r| r.text == "Again");
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .filter(|r| r.method == "POST")
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn moved_task_old_links_use_the_account_list_or_the_team_detail_by_id() {
+    for team in [false, true] {
+        let server = TestServer::start(|r| match r.target.split('?').next().unwrap() {
+            "/api/v1/workspaces/w/tasks/t" => reply("404 Not Found", &[], "{}"),
+            "/api/v1/tasks" if r.target.contains("notstarted") && r.target.contains("limit=50") => {
+                reply(
+                    "200 OK",
+                    &[],
+                    r#"{"tasks":[{"id":"t","workspaceId":"fork"}]}"#,
+                )
+            }
+            "/api/v1/tasks" if r.target.contains("limit=50") => reply(
+                "200 OK",
+                &[],
+                &serde_json::json!({"tasks":vec![serde_json::json!({"id":"other"});50]})
+                    .to_string(),
+            ),
+            "/api/v1/tasks" => reply("200 OK", &[], r#"{"tasks":[]}"#),
+            "/api/v1/teams/group/tasks/t" => reply(
+                "200 OK",
+                &[],
+                r#"{"task":{"id":"t","workspaceId":"shared"}}"#,
+            ),
+            _ => config(),
+        })
+        .await;
+        let mut commands = vec![];
+        if team {
+            commands.push(Command::Team("group".into()));
+        }
+        commands.push(Command::Open(Some(key())));
+        signed_in(&server,commands,|u| matches!(u,Update::TaskMoved(k,into,false) if k==key() && into==if team {"shared"} else {"fork"})).await;
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .any(|r| r.target == "/api/v1/workspaces/w/tasks/t"),
+            !team
+        );
+    }
+}
+
+#[tokio::test]
+async fn moved_task_follows_another_sender_in_both_event_orders() {
+    use crate::shell::actions::test_server::send;
+    for (delete_first, background) in [(true, false), (false, false), (true, true), (false, true)] {
+        let subscribe = |key| {
+            if background {
+                Command::WatchQueues([key].into())
+            } else {
+                Command::Open(Some(key))
+            }
+        };
+        let server = TestServer::start(move |request| match request.target.split('?').next().unwrap() {
+            "/api/v1/events/stream" => {
+                let created = r#"data: {"type":"task.created","payload":{"id":"t","workspaceId":"fork"}}"#;
+                let deleted = r#"data: {"type":"task.deleted","payload":{"id":"t","workspaceId":"w"}}"#;
+                let (first, last) = if delete_first {(deleted,created)} else {(created,deleted)};
+                vec![
+                    send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"),
+                    Step::Wait(200),
+                    send(&format!("{first}\r\n\r\n")),
+                    Step::Wait(150),
+                    send(&format!("{last}\r\n\r\n")),
+                    Step::Wait(150),
+                    send(concat!(r#"data: {"type":"reply.received","payload":{"id":"t","workspaceId":"fork","messages":[{"id":"m","text":"Still open"}]}}"#,"\r\n\r\n")),
+                    Step::Wait(500),
+                ]
+            }
+            "/api/v1/workspaces" => reply("200 OK",&[],r#"{"workspaces":[{"id":"w"},{"id":"fork"}]}"#),
+            "/api/v1/tasks"=>reply("200 OK",&[],r#"{"tasks":[]}"#),
+            "/api/v1/workspaces/w/tasks/t"=>reply("200 OK",&[],r#"{"task":{"id":"t","workspaceId":"w"}}"#),
+            "/api/v1/workspaces/fork/tasks/t"=>reply("200 OK",&[],r#"{"task":{"id":"t","workspaceId":"fork"}}"#),
+            _=>config()
+        }).await;
+        let mut moves = 0;
+        let mut loaded = false;
+        drive(&server, vec![subscribe(key())], |u, tx| {
+            match u {
+                Update::TaskMoved(mut from, into, false) => {
+                    assert_eq!(from, key());
+                    assert_eq!(into, "fork");
+                    moves += 1;
+                    from.space = into;
+                    tx.try_send(subscribe(from)).unwrap();
+                }
+                Update::TaskRead(k, Some(client::live::DetailRead::Loaded))
+                    if k.space == "fork" =>
+                {
+                    loaded = true;
+                }
+                Update::Feed(k, _, rows, _) => {
+                    return k.space == "fork" && rows.iter().any(|m| m.text == "Still open");
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+        assert_eq!(moves, 1);
+        assert!(loaded);
+        let requests = server.requests();
+        let opened = requests
+            .iter()
+            .position(|r| r.target == "/api/v1/workspaces/fork/tasks/t")
+            .unwrap();
+        assert!(
+            requests[opened..]
+                .iter()
+                .all(|r| r.target != "/api/v1/workspaces/w/tasks/t")
+        );
+    }
+}
+
+#[tokio::test]
+async fn waiting_personal_lookup_cannot_report_a_team_conversation_gone() {
+    let server = TestServer::start(|request| match request.target.split('?').next().unwrap() {
+        "/api/v1/teams/group/tasks/t" => reply(
+            "200 OK",
+            &[],
+            r#"{"task":{"id":"t","workspaceId":"w","body":"Shared thread"}}"#,
+        ),
+        "/api/v1/workspaces/w/tasks/t" => reply("404 Not Found", &[], "{}"),
+        "/api/v1/tasks" if request.target.contains("limit=50") => {
+            // Let the 404 reach the window in a separate live frame before the move.
+            let mut answer = reply(
+                "200 OK",
+                &[],
+                r#"{"tasks":[{"id":"t","workspaceId":"fork"}]}"#,
+            );
+            answer.insert(0, Step::Wait(200));
+            answer
+        }
+        "/api/v1/tasks" => reply("200 OK", &[], r#"{"tasks":[]}"#),
+        _ => config(),
+    })
+    .await;
+    let mut shared = false;
+    drive(
+        &server,
+        vec![Command::Team("group".into()), Command::Open(Some(key()))],
+        |update, tx| {
+            match update {
+                Update::Feed(_, _, rows, _) => {
+                    assert_eq!(rows[0].text, "Shared thread");
+                    shared = true;
+                }
+                Update::TaskRead(_, Some(client::live::DetailRead::Loaded)) => {
+                    assert!(shared);
+                    tx.try_send(Command::WatchQueues([key()].into())).unwrap();
+                    tx.try_send(Command::Open(None)).unwrap();
+                }
+                Update::TaskRead(_, Some(client::live::DetailRead::Gone)) => {
+                    panic!("lost shared thread")
+                }
+                Update::TaskMoved(k, into, false) => return k == key() && into == "fork",
+                _ => {}
+            }
+            false
+        },
+    )
+    .await;
+    assert!(
+        server
+            .requests()
+            .iter()
+            .any(|r| r.target == "/api/v1/workspaces/w/tasks/t")
+    );
+}
+
+#[tokio::test]
+async fn direct_open_requires_matching_personal_detail_before_recovery() {
+    for (team, space, expected) in [
+        (true, "w", false),
+        (false, "old", false),
+        (false, "w", true),
+    ] {
+        let server =
+            TestServer::start(
+                move |request| match request.target.split('?').next().unwrap() {
+                    "/api/v1/workspaces/w/tasks/t" | "/api/v1/teams/group/tasks/t" => reply(
+                        "200 OK",
+                        &[],
+                        &format!(r#"{{"task":{{"id":"t","workspaceId":"{space}"}}}}"#),
+                    ),
+                    "/api/v1/tasks" => {
+                        reply("200 OK", &[], r#"{"tasks":[{"id":"t","workspaceId":"w"}]}"#)
+                    }
+                    _ => config(),
+                },
+            )
+            .await;
+        let mut commands = vec![];
+        if team {
+            commands.push(Command::Team("group".into()));
+        }
+        commands.push(Command::Open(Some(key())));
+        let mut recovered = false;
+        signed_in(&server, commands, |update| {
+            match update {
+                Update::RecoverDrafts(k) => recovered = k == key(),
+                Update::TaskRead(_, Some(client::live::DetailRead::Loaded)) => return true,
+                _ => {}
+            }
+            false
+        })
+        .await;
+        assert_eq!(recovered, expected);
+    }
 }
