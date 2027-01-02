@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import { cpSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { finishAppImage } from './scripts/appimage.mjs'
 import { collectArtifacts } from './scripts/collect-artifacts.mjs'
 import { cargoVersion } from './scripts/check-versions.mjs'
 import { notices, targetLicenses } from './scripts/licenses.mjs'
@@ -179,10 +180,16 @@ function build() {
     copyFileSync(join(root, 'release', pdb), join(symbols, pdb))
   }
 
+  // Sign Linux only once, after the shared library inventory is final.
+  if (os === 'linux') bundle.createUpdaterArtifacts = false
   run(process.execPath, [cli, 'bundle', '--ci',
     '--no-binary-patching', ...flags, '--bundles', formats, '--config', JSON.stringify({ bundle })],
     { cwd: stage, env: { ...process.env, CARGO_TARGET_DIR: stage } })
   const bundleDir = join(release, 'bundle')
+  if (os === 'linux') {
+    const image = finishAppImage(join(bundleDir, 'appimage'), productName)
+    if (signed) run(process.execPath, [cli, 'signer', 'sign', '--app-version', version, image])
+  }
   const files = collectArtifacts({ bundleDir, outDir: preview ? stage : outDir, platform, arch, signed })
   if (preview) {
     for (const file of files) {
