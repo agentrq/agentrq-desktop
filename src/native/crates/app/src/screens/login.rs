@@ -620,7 +620,7 @@ impl Desktop {
                 let label = format!("Sign up at {url}");
                 notice = notice.child(
                     button("signup-site", label.clone(), p, cx, move |_, _, cx| {
-                        cx.open_url(&url)
+                        system::open::url(cx, &url)
                     })
                     .child(text(label, 14., 20., p.ink).underline()),
                 );
@@ -772,7 +772,7 @@ impl Desktop {
             {
                 let mut links = row().justify_center().flex_wrap().child(
                     button("agree-terms", "Terms of Service", p, cx, move |_, _, cx| {
-                        cx.open_url(&terms)
+                        system::open::url(cx, &terms)
                     })
                     .underline()
                     .child("Terms of Service"),
@@ -784,7 +784,7 @@ impl Desktop {
                 {
                     links = links.child(" and the ").child(
                         button("agree-privacy", "Privacy Policy", p, cx, move |_, _, cx| {
-                            cx.open_url(&privacy)
+                            system::open::url(cx, &privacy)
                         })
                         .underline()
                         .child("Privacy Policy"),
@@ -877,7 +877,7 @@ impl Desktop {
                 let label = format!("Sign up at {url}");
                 notice = notice.child(
                     button("signup-site", label.clone(), p, cx, move |_, _, cx| {
-                        cx.open_url(&url)
+                        system::open::url(cx, &url)
                     })
                     .child(text(label, 14., 20., p.ink).underline().text_center()),
                 );
@@ -938,7 +938,10 @@ impl Desktop {
         for (label, url) in legal_links(config.terms_url.clone(), config.privacy_url.clone()) {
             if let Some(url) = url.filter(|s| s.starts_with("https://")) {
                 links = links.child(
-                    button(label, label, p, cx, move |_, _, cx| cx.open_url(&url)).child(label),
+                    button(label, label, p, cx, move |_, _, cx| {
+                        system::open::url(cx, &url)
+                    })
+                    .child(label),
                 );
             }
         }

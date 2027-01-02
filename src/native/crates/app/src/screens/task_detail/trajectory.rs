@@ -981,7 +981,7 @@ fn detail(
                 let url = url.to_owned();
                 controls = controls.child(
                     button("trace-url", "Open link", p, cx, move |_, _, cx| {
-                        cx.open_url(&url)
+                        system::open::url(cx, &url)
                     })
                     .child(text("Open link", 10., 15., p.ink)),
                 )

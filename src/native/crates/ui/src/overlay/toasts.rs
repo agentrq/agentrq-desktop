@@ -9,6 +9,7 @@ use super::*;
 pub struct Toast {
     pub title: String,
     pub message: String,
+    pub copy_label: Option<&'static str>,
     pub workspace: String,
     pub path: Option<String>,
     pub kind: &'static str,
@@ -238,6 +239,17 @@ impl Toast {
                 .when(!solo, |d| d.mt(px(2.)))
                 .tooltip(crate::tooltip::title(self.message.clone())),
             )
+            .when_some(self.copy_label, |d, label| {
+                d.child(
+                    crate::copy::button(("toast-copy", id), label, self.message.clone(), p)
+                        .caption(label)
+                        .text_color(rgb(ink))
+                        .mt(px(6.))
+                        .h(px(26.))
+                        .px(px(6.))
+                        .self_start(),
+                )
+            })
             .when(linked, |d| {
                 d.child(
                     crate::rows::tracked("VIEW TASK →", 10., 1.2, green, FontWeight::BOLD)

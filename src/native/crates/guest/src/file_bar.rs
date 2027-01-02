@@ -152,7 +152,7 @@ impl FileBar<'_> {
                 d.when(policy::web(url), |d| {
                     d.child(
                         action("open-attachment", "Open in browser", OPEN, false)
-                            .on_click(move |_, _, cx| cx.open_url(&open)),
+                            .on_click(move |_, _, cx| system::open::url(cx, &open)),
                     )
                 })
                 .child(if labels {

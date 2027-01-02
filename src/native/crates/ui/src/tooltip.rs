@@ -93,7 +93,7 @@ fn show(
     side: Option<Side>,
     target: Bounds<Pixels>,
     cx: &mut App,
-) -> AnyView {
+) -> gpui::Entity<Tooltip> {
     let dismissed = cx.has_active_drag();
     cx.new(|cx: &mut Context<Tooltip>| {
         // Observe before editors or shortcuts consume the key. The subscription
@@ -116,7 +116,6 @@ fn show(
             _keyboard: Some(keyboard),
         }
     })
-    .into()
 }
 
 /// Native title, with the platform toolkit's normal hover delay.
@@ -132,6 +131,7 @@ pub fn title(
             Bounds::new(w.mouse_position(), Size::default()),
             cx,
         )
+        .into()
     }
 }
 
@@ -158,7 +158,71 @@ impl Hint for Stateful<Div> {
                 bounds.get(),
                 cx,
             )
+            .into()
         })
+    }
+}
+
+/// GPUI keeps the view created on pointer entry. Refresh it while the same
+/// control remains under the pointer, without restarting a dismissed hint.
+#[derive(IntoElement)]
+pub struct LiveHint {
+    pub id: gpui::ElementId,
+    pub control: Stateful<Div>,
+    pub label: SharedString,
+    pub side: Side,
+    pub palette: Palette,
+}
+
+#[derive(Default)]
+struct HintState {
+    bounds: Cell<Bounds<Pixels>>,
+    visible: std::cell::RefCell<Option<gpui::WeakEntity<Tooltip>>>,
+}
+
+impl RenderOnce for LiveHint {
+    fn render(self, w: &mut Window, _: &mut App) -> impl IntoElement {
+        let state = w.with_global_id(self.id, |id, w| {
+            w.with_element_state(id, |old: Option<Rc<HintState>>, _| {
+                let state = old.unwrap_or_default();
+                (state.clone(), state)
+            })
+        });
+        let capture = state.clone();
+        let label = self.label.clone();
+        let dark = self.palette.stage == DARK.stage;
+        self.control
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        capture.bounds.set(bounds);
+                        if let Some(view) =
+                            capture.visible.borrow().as_ref().and_then(|v| v.upgrade())
+                        {
+                            view.update(cx, |tip, _| {
+                                tip.label = label;
+                                tip.target = bounds;
+                                tip.dark = dark;
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .tooltip_show_delay(Duration::ZERO)
+            .tooltip(move |_, cx| {
+                let view = show(
+                    self.label.clone(),
+                    dark,
+                    Some(self.side),
+                    state.bounds.get(),
+                    cx,
+                );
+                state.visible.replace(Some(view.downgrade()));
+                view.into()
+            })
     }
 }
 

@@ -609,7 +609,7 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
                 false,
                 p,
                 cx,
-                move |_, _, cx| cx.open_url(&url),
+                move |_, _, cx| system::open::url(cx, &url),
             ))
         }
         if let Some(err) = data["lastError"].as_str().filter(|s| !s.is_empty()) {

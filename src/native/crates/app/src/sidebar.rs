@@ -1172,7 +1172,7 @@ impl Desktop {
             )
             .child(
                 button("guide", "Guidelines", p, cx, |_, _, cx| {
-                    cx.open_url("https://agentrq.com/guidelines/")
+                    system::open::url(cx, "https://agentrq.com/guidelines/")
                 })
                 .h(px(28.))
                 .px(px(8.))
@@ -1326,7 +1326,7 @@ impl Desktop {
         .child(text(note,12.,20.,if self.dark{0xd4d4d8}else{0x4a5565}).whitespace_normal().px(px(8.)).pt(px(6.)).pb(px(8.)))
         .child(button("pro-mail","Ask about AgentRQ Pro",p,cx,move|t,_,cx|{
             t.popup=None;
-            cx.open_url(&format!("mailto:license@agentrq.com?subject=AgentRQ%20Pro%3A%20{topic}&body=Hi%20AgentRQ%20team%2C%0A%0AWe%20would%20like%20to%20use%20{topic}%20on%20our%20server.%20Please%20tell%20us%20about%20AgentRQ%20Pro.%0A%0AThanks!"))
+            system::open::url(cx, &format!("mailto:license@agentrq.com?subject=AgentRQ%20Pro%3A%20{topic}&body=Hi%20AgentRQ%20team%2C%0A%0AWe%20would%20like%20to%20use%20{topic}%20on%20our%20server.%20Please%20tell%20us%20about%20AgentRQ%20Pro.%0A%0AThanks!"))
         }).px(px(8.)).py(px(6.)).gap(px(8.)).font_weight(FontWeight::MEDIUM).text_color(rgb(p.ink)).child(icon(r#"<path stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>"#,14.,p.ink)).child("Ask about AgentRQ Pro"))
     )
     }

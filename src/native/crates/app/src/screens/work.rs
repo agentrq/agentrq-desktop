@@ -1118,7 +1118,7 @@ fn document(body: &str, raw: bool, p: Palette, cx: &mut Cx) -> Div {
                         cx.notify()
                     });
                 } else if path.starts_with("https://") || path.starts_with("http://") {
-                    cx.open_url(&path)
+                    system::open::url(cx, &path)
                 }
             }
         }),

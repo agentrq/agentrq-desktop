@@ -350,7 +350,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         .focusable()
                         .tab_stop(true)
                         .cursor_pointer()
-                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                        .on_click(cx.listener(move |_, _, _, cx| system::open::url(cx, &url)))
                 };
                 let mut links = row()
                     .justify_center()
