@@ -52,7 +52,9 @@ function structure(source) {
       else if (tag === 'ul' || tag === 'ol') {
         let index = n.start || 1
         for (const item of n.children) {
-          const prefix = tag === 'ol' ? (index++) + '. ' : '- '
+          // Use Pano's checkbox-only marker for native unordered tasks.
+          const task = item.matches(':has(> input[type="checkbox"], > p:first-child > input[type="checkbox"])')
+          const prefix = tag === 'ol' ? (index++) + '. ' : task ? '' : '- '
           const paragraphs = item.querySelectorAll(':scope > p')
           if (!paragraphs.length) block(' p', spans(item, prefix))
           for (const [i, p] of paragraphs.entries()) block(' p', spans(p, i ? '' : prefix))
