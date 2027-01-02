@@ -8,6 +8,42 @@ use super::*;
 use ui::confirmation::{Confirmation, Variant};
 use ui::forms::{Action, Choice, Picked, Select, SelectKind};
 
+// Styled runs are byte ranges, including when the organization name is Unicode.
+pub(super) fn rich(p: &Page, parts: &[(&str, bool)]) -> View {
+    let mut text = String::new();
+    let mut strong = Vec::new();
+    for &(part, bold) in parts {
+        let start = text.len();
+        text.push_str(part);
+        if bold && !part.is_empty() {
+            strong.push((
+                start..text.len(),
+                gpui::HighlightStyle {
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    color: Some(rgb(if p.dark { 0xffffff } else { 0 }).into()),
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+    div()
+        .min_w_0()
+        .whitespace_normal()
+        .child(gpui::StyledText::new(text).with_highlights(strong))
+}
+
+fn sentence(reason: &str) -> String {
+    let mut chars = reason.trim().chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut message = format!("{}{}", first.to_uppercase(), chars.as_str());
+    if !message.ends_with(['.', '!', '?']) {
+        message.push('.')
+    }
+    message
+}
+
 pub(in crate::screens) fn arrival(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
     if p.query("moved") != "all" {
         return None;
@@ -17,20 +53,73 @@ pub(in crate::screens) fn arrival(p: &mut Page, cx: &mut Ctx<Page>) -> Option<Vi
         p.data["arrived"] = json!(names);
     }
     let names = p.data["arrived"].as_array()?;
+    let lead = "Everything you had is in this organization now. Your agents are stopped: start them again from ";
+    let link = lead.len()..lead.len() + "Machines".len();
+    let message = gpui::StyledText::new(format!("{lead}Machines or from a workspace."))
+        .with_highlights([(
+            link.clone(),
+            gpui::HighlightStyle {
+                font_weight: Some(FontWeight::BOLD),
+                color: Some(rgb(p.p.ink).into()),
+                underline: Some(gpui::UnderlineStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )]);
+    let owner = cx.weak_entity();
+    let machines = div()
+        .id("move-machines")
+        .role(Role::Link)
+        .aria_label("Machines")
+        .focusable()
+        .tab_stop(true)
+        .on_key_down(cx.listener(|p, e: &gpui::KeyDownEvent, _, cx| {
+            if e.keystroke.key == "enter" {
+                p.go("/machines", cx);
+                cx.stop_propagation()
+            }
+        }))
+        .child(
+            gpui::InteractiveText::new("move-machines-link", message).on_click(
+                vec![link],
+                move |_, _, cx| {
+                    let _ = owner.update(cx, |p, cx| p.go("/machines", cx));
+                },
+            ),
+        );
     Some(
         col()
             .gap(px(8.))
-            .child(p.heading("Everything has moved to this organization."))
-            .child(
-                p.help("Your agents are stopped. Start them again from Machines or a workspace."),
-            )
+            .p(px(16.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(p.p.line))
+            .bg(rgb(if p.dark { 0x18181b } else { 0xf9fafb }))
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(rgb(p.p.button))
+            .child(machines)
             .when(!names.is_empty(), |d| {
-                d.child(p.help(format!(
-                    "Merged workspaces: {}",
-                    names.iter().map(s).collect::<Vec<_>>().join(", ")
-                )))
-            })
-            .child(p.link("Machines", "/machines", cx)),
+                let names = names.iter().map(s).collect::<Vec<_>>().join(", ");
+                d.child(
+                    rich(
+                        p,
+                        &[
+                            (
+                                "Merged with the one of the same name that was here: ",
+                                false,
+                            ),
+                            (&names, true),
+                            (".", false),
+                        ],
+                    )
+                    .id("move-arrived")
+                    .max_h(px(160.))
+                    .overflow_y_scroll(),
+                )
+            }),
     )
 }
 
@@ -58,7 +147,13 @@ pub(in crate::screens) fn section(p: &mut Page, cx: &mut Ctx<Page>) -> Option<Vi
         .border_t_1()
         .border_color(gpui::rgb(p.p.line))
         .gap(px(12.))
-        .child(p.heading("Move everything to another organization"));
+        .child(
+            ui::rows::letterspaced("MOVE EVERYTHING TO ANOTHER ORGANIZATION", 1.)
+                .text_size(px(10.))
+                .line_height(px(15.))
+                .text_color(rgb(p.p.muted))
+                .font_weight(FontWeight::BOLD),
+        );
     if p.data.get("moveStatus").is_none() && !p.busy && !p.demo && p.error.is_empty() {
         status(p, cx);
     }
@@ -68,17 +163,34 @@ pub(in crate::screens) fn section(p: &mut Page, cx: &mut Ctx<Page>) -> Option<Vi
             .find(|a| p.data["moveStatus"]["accountId"] == a.id)
             .map(|a| a.name.as_str())
             .unwrap_or("the other organization");
-        let progress = format!(
-            "Your agents are stopping. Everything will move to {name}. You can close this page while the move continues."
+        let progress = rich(
+            p,
+            &[
+                (
+                    "Your agents are being stopped, and everything then moves to ",
+                    false,
+                ),
+                (name, true),
+                (". You can close this page: it goes on by itself.", false),
+            ],
         );
-        return Some(card.child(p.help(progress).id("move-status").role(gpui::Role::Status)));
+        return Some(
+            card.child(
+                progress
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(rgb(p.p.button))
+                    .id("move-status")
+                    .role(Role::Status),
+            ),
+        );
     }
     let selected = s(&p.data["destination"]).to_owned();
     if !p.selects.contains_key("destination") {
         let select = cx.new(|cx| {
             Select::new(
                 SelectKind::Select,
-                "Destination organization",
+                "Organization to move everything to",
                 choices,
                 &selected,
                 p.p,
@@ -98,29 +210,52 @@ pub(in crate::screens) fn section(p: &mut Page, cx: &mut Ctx<Page>) -> Option<Vi
         .detach();
         p.selects.insert("destination".into(), select);
     }
-    let help = "Your workspaces, supervisor and machines move. You remain a member here with an empty account.";
-    card = card.child(p.help(help)).child(
-        gpui::div()
-            .flex()
-            .gap(px(8.))
-            .when(p.tight, |d| d.flex_col())
-            .child(
-                gpui::div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(p.selects["destination"].clone()),
-            )
-            .child(p.action(
-                Action::Secondary,
-                selected.is_empty(),
-                "Continue",
-                cx,
-                |p, _, cx| ask(p, None, cx),
-            )),
-    );
+    let declined = p.data["moveError"].is_string();
+    p.selects["destination"].update(cx, |select, cx| select.set_invalid(declined, cx));
+    let help = "All your workspaces, your supervisor and your machines go to another organization you are in. You stay a member here, with an empty account.";
+    card = card
+        .child(line(help, 11., 16.5, p.p.quiet).font_weight(FontWeight::MEDIUM))
+        .child(
+            gpui::div()
+                .flex()
+                .gap(px(8.))
+                .when(p.tight, |d| d.flex_col())
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(p.selects["destination"].clone()),
+                )
+                .child(
+                    Action::Secondary
+                        .render(
+                            "preview-move",
+                            if p.busy { "One moment…" } else { "Continue" },
+                            p.p,
+                            selected.is_empty() || p.busy,
+                            cx.listener(|p, _, _, cx| {
+                                if !p.busy {
+                                    ask(p, None, cx);
+                                    cx.notify()
+                                }
+                            }),
+                        )
+                        .h(px(42.)),
+                ),
+        );
     if let Some(why) = p.data["moveError"].as_str() {
         card = card.child(
-            line(why.to_owned(), 12., 16., 0xef4444)
+            col()
+                .gap(px(4.))
+                .children(why.lines().map(|reason| {
+                    line(
+                        sentence(reason),
+                        11.,
+                        16.5,
+                        if p.dark { 0xff6467 } else { 0xe7000b },
+                    )
+                    .font_weight(FontWeight::BOLD)
+                }))
                 .id("move-error")
                 .role(gpui::Role::Alert),
         );
@@ -182,84 +317,197 @@ fn ask(p: &mut Page, failure: Option<String>, cx: &mut Ctx<Page>) {
     )
 }
 
-fn warnings(plan: &Value) -> Vec<String> {
-    let mut messages = vec![];
-    if let Some(why) = plan["changed"].as_str() {
-        messages.push(format!(
-            "Nothing moved. {why} Review the new plan before confirming."
-        ));
+const IRREVERSIBLE: &str = "This can’t be undone.";
+const PERMISSIONS: &str = "Its agent runs commands without asking that the one there asks for. From then on it does so for the tasks of both.";
+const STOP: &str = "All your agents stop.";
+const RESTART: &str = " After the move you have to start them again yourself.";
+
+fn amount(n: u64, noun: &str) -> String {
+    let mut digits = n.to_string();
+    for index in (1..digits.len()).rev().skip(2).step_by(3) {
+        digits.insert(index, ',');
     }
-    let workspaces = match plan["count"].as_u64() {
-        Some(1) => "1 workspace".to_string(),
-        Some(n) => format!("{n} workspaces"),
-        None => "All workspaces".into(),
-    };
-    messages.push(format!(
-        "Moving to {} with your supervisor and machines: {workspaces}, including archives and forks. Your supervisor replaces the one there.",
-        s(&plan["name"])
+    format!("{digits} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
+fn bullet(body: View) -> View {
+    div()
+        .flex()
+        .flex_none()
+        .items_start()
+        .child(div().w(px(20.)).flex_none().text_center().child("•"))
+        .child(body.min_w_0().flex_1())
+}
+
+fn group(label: &'static str, max: f32, list: View) -> impl IntoElement {
+    list.mt(px(4.))
+        .max_h(px(max))
+        .id(label)
+        .aria_label(label)
+        .focusable()
+        .tab_stop(true)
+        .overflow_y_scroll()
+}
+
+fn merge(p: &Page, entry: &Value, fork: bool) -> View {
+    let mut body = col().child(rich(
+        p,
+        &[
+            (if fork { "Fork " } else { "" }, false),
+            (s(&entry["name"]), true),
+        ],
+    ));
+    if entry["allowsAll"] == true {
+        body = body.child(div().child(PERMISSIONS))
+    }
+    for note in list(&entry["says"]) {
+        body = body.child(div().child(s(note).to_owned()))
+    }
+    body
+}
+
+fn review(p: &Page, plan: &Value) -> View {
+    let mut body = col().gap(px(16.));
+    if let Some(why) = plan["changed"].as_str() {
+        let message = format!(
+            "Nothing was moved. {} This is what would be merged now.",
+            sentence(why)
+        );
+        body = body.child(
+            rich(p, &[(&message, true)])
+                .id("plan-changed")
+                .role(Role::Alert),
+        );
+    }
+    let count = plan["count"].as_u64();
+    let workspaces = count
+        .map(|n| amount(n, "workspace"))
+        .unwrap_or_else(|| "All your workspaces".into());
+    let lead = format!(
+        "{workspaces}, archived ones and forks too, and all else that is yours here move to "
+    );
+    body = body.child(rich(
+        p,
+        &[
+            (&lead, false),
+            (s(&plan["name"]), true),
+            (". Your supervisor becomes the one there.", false),
+        ],
     ));
     let merges = list(&plan["merges"]);
     if !merges.is_empty() {
-        messages.push("Workspaces with matching names merge permanently. Your settings apply to both sets of tasks, memories and skills. Duplicate Slack and Git Sync connections at the destination end.".into());
-        for m in merges {
-            let mut text = s(&m["name"]).to_string();
-            if let Some(parent) = m["forkOfId"].as_str() {
-                let name = merges
-                    .iter()
-                    .find(|v| v["workspaceId"] == parent)
-                    .map(|v| s(&v["name"]))
-                    .unwrap_or("another workspace");
-                text.push_str(&format!(" (fork of {name})"));
+        let mut entries = col().gap(px(4.));
+        let mut total = 0;
+        for item in merges.iter().filter(|m| s(&m["forkOfId"]).is_empty()) {
+            total += 1;
+            let mut entry = merge(p, item, false);
+            for fork in merges
+                .iter()
+                .filter(|m| m["forkOfId"].is_string() && m["forkOfId"] == item["workspaceId"])
+            {
+                entry = entry.child(bullet(merge(p, fork, true)));
             }
-            if m["allowsAll"] == true {
-                text.push_str(" — Its agent will run commands without asking for permission on both sets of tasks.")
-            }
-            for note in list(&m["says"]) {
-                text.push(' ');
-                text.push_str(s(note))
-            }
-            messages.push(text);
+            entries = entries.child(bullet(entry));
         }
-    }
-    for separate in list(&plan["apart"]) {
-        let mut text = format!(
-            "{} stays separate. {}",
-            s(&separate["name"]),
-            s(&separate["why"])
+        let summary = format!(
+            "{} {} merged",
+            amount(total, "workspace"),
+            if total == 1 { "is" } else { "are" }
         );
-        if let Some(name) = separate["otherName"].as_str() {
-            text.push_str(&format!(" The other becomes a workspace named {name}."))
-        }
-        messages.push(text);
+        let details = concat!(
+            " with the one of the same name there. What both have, such as tasks, memories and ",
+            "skills, is then in one workspace, with the settings of yours from here. ",
+            "If both have a Slack channel or Git Sync, that of the one there ends. "
+        );
+        let explanation = rich(
+            p,
+            &[(&summary, true), (details, false), (IRREVERSIBLE, true)],
+        );
+        body = body.child(col().child(explanation).child(group(
+            "Workspaces that are merged",
+            192.,
+            entries,
+        )));
     }
-    messages.push("All agents stop. Restart them after the move. Agents and apps connected manually need new tokens.".into());
-    for m in list(&plan["machines"]) {
-        let name = m["name"]
-            .as_str()
-            .filter(|v| !v.is_empty())
-            .unwrap_or(s(&m["hostname"]));
-        let state = if m["online"] == true {
-            format!("Active agents: {}", m["sessions"].as_u64().unwrap_or(0))
-        } else {
-            "offline".into()
-        };
-        messages.push(format!("{name} — {state}"));
+    let apart = list(&plan["apart"]);
+    if !apart.is_empty() {
+        let entries = col().children(apart.iter().map(|k| {
+            let mut parts = vec![(s(&k["name"]), true), (": ", false), (s(&k["why"]), false)];
+            if let Some(name) = k["otherName"].as_str() {
+                parts.extend([
+                    (
+                        " The one there becomes an ordinary workspace called ",
+                        false,
+                    ),
+                    (name, true),
+                    (".", false),
+                ]);
+            }
+            bullet(rich(p, &parts))
+        }));
+        body = body.child(
+            col()
+                .child("Not merged, so you have both there:")
+                .child(group("Workspaces that are not merged", 160., entries)),
+        );
     }
+    let machines = list(&plan["machines"]);
+    let trailer = if count.is_none() {
+        " Your machines come along."
+    } else if !machines.is_empty() {
+        " Your machines come along:"
+    } else {
+        ""
+    };
+    let mut agents = col().child(rich(p, &[(STOP, true), (RESTART, false), (trailer, false)]));
+    if !machines.is_empty() {
+        let entries = col().children(machines.iter().map(|m| {
+            let name = m["name"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .unwrap_or(s(&m["hostname"]));
+            let state = if m["online"] == true {
+                amount(m["sessions"].as_u64().unwrap_or(0), "agent")
+            } else {
+                "offline".into()
+            };
+            bullet(div().child(format!("{name}, {state}")))
+        }));
+        agents = agents.child(group("Your machines", 128., entries));
+    }
+    let token = "An agent or app you connected by hand, with a token, stops too. It needs a new token afterwards.";
+    body = body.child(agents).child(div().child(token));
     if plan["losesGitLab"] == true {
-        messages.push("Your GitLab connection here will be removed. Git Sync will use the destination connection, which needs access to the same projects.".into());
+        body = body.child(div().child(concat!(
+            "Your GitLab connection here is removed, as you have one there already. ",
+            "Git Sync uses that one from then on, so it has to reach the same projects."
+        )));
     }
-    for group in list(&plan["staying"]) {
-        messages.push(format!(
-            "{} staying here: {}",
-            s(&group["title"]),
-            list(&group["names"])
+    let stays = list(&plan["staying"]);
+    if !stays.is_empty() {
+        let entries = col().gap(px(4.)).children(stays.iter().map(|g| {
+            let names = list(&g["names"])
                 .iter()
                 .map(s)
                 .collect::<Vec<_>>()
-                .join(", ")
-        ));
+                .join(", ");
+            rich(
+                p,
+                &[
+                    (&format!("{}:", s(&g["title"])), true),
+                    (" ", false),
+                    (&names, false),
+                ],
+            )
+            .flex_none()
+        }));
+        body = body.child(
+            col()
+                .child("What belongs to others too stays in this organization:")
+                .child(group("What stays", 160., entries)),
+        );
     }
-    messages
+    body
 }
 
 pub(super) fn cancel(p: &mut Page, _: &mut Ctx<Page>) {
@@ -271,34 +519,51 @@ pub(super) fn cancel(p: &mut Page, _: &mut Ctx<Page>) {
 pub(super) fn dialog(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let plan = &p.data["plan"];
     let name = s(&plan["name"]).to_string();
-    let mut body = col().gap(px(8.)).children(
-        warnings(plan)
-            .into_iter()
-            .map(|msg| line(msg, 13., 19., p.p.button)),
-    );
-    body = body.child(p.submit_field(
+    let body = review(p, plan);
+    let field = p.submit_field(
         "confirm-move",
         &format!("Type {name} to confirm"),
         "",
         cx,
         start,
-    ));
+    );
+    let body = body.child(field.debug_selector(|| "confirm-move-field".into()));
     let disabled = p.value("confirm-move", cx) != name || name.is_empty();
-    let dialog = Confirmation::new(Variant::Warning, "Move everything?", p.p, p.tight);
-    let footer = dialog
-        .footer()
-        .child(
-            p.action(Action::Secondary, false, "Cancel", cx, |p, _, cx| {
-                cancel(p, cx)
+    let arrow = ui::icons::icon(
+        r#"<path stroke-width="2" d="M17 8l4 4m0 0l-4 4m4-4H3"/>"#,
+        20.,
+        if p.dark { 0xff6467 } else { 0xe7000b },
+    );
+    let dialog = Confirmation::new(Variant::Danger, "Move everything?", p.p, p.tight).icon(arrow);
+    let dismiss = Action::Cancel.render(
+        "cancel-move",
+        "Cancel",
+        p.p,
+        p.busy,
+        cx.listener(|p, _, _, cx| {
+            cancel(p, cx);
+            cx.notify();
+        }),
+    );
+    let submit = Action::Danger
+        .render(
+            "start-move",
+            "Move everything",
+            p.p,
+            disabled || p.busy,
+            cx.listener(|p, _, _, cx| {
+                cx.stop_propagation();
+                start(p, cx);
+                cx.notify();
             }),
         )
-        .child(p.action(
-            Action::Danger,
-            disabled,
-            "Move everything",
-            cx,
-            |p, _, cx| start(p, cx),
-        ));
+        .debug_selector(|| "confirm-move-button".into())
+        .when(disabled || p.busy, |d| {
+            // Fading both primitives would fade the white label into its own fill.
+            d.opacity(1.)
+                .bg(rgb(ui::motion::tint(p.p.stage, 0xe7000b, 0.3)))
+        });
+    let footer = dialog.footer().child(dismiss).child(submit);
     dialog.render(
         body,
         footer,
@@ -456,21 +721,20 @@ mod tests {
             "apart":[{"name":"Desk","why":"Different parents","otherName":"Desk 2"}],
             "losesGitLab":true,"machines":[{"hostname":"tower","online":false}],
             "staying":[{"title":"Teams","names":["Design"]}]});
-        let text = warnings(&plan).join("\n");
-        for word in [
-            "South",
-            "fork of Lab",
-            "without asking",
-            "One channel ends.",
-            "Desk 2",
-            "Different parents",
-            "GitLab",
-            "tower",
-            "offline",
-            "Design",
-            "tokens",
-        ] {
-            assert!(text.contains(word), "{word}");
+        assert_eq!(amount(1, "agent"), "1 agent");
+        assert_eq!(amount(12345, "workspace"), "12,345 workspaces");
+        assert_eq!(sentence("cannot move"), "Cannot move.");
+        assert_eq!(sentence("Already moved!"), "Already moved!");
+        let web =
+            include_str!("../../../../../../agentrq-pro/authn/frontend/components/MergesList.vue");
+        let section = include_str!(
+            "../../../../../../agentrq-pro/authn/frontend/components/MoveEverythingSection.vue"
+        );
+        for warning in [PERMISSIONS, IRREVERSIBLE] {
+            assert!(web.contains(warning));
+        }
+        for warning in [STOP, RESTART] {
+            assert!(section.contains(warning));
         }
         for typed in ["", "south", "North"] {
             assert!(confirmed(&plan, typed).is_none());
@@ -487,12 +751,15 @@ mod tests {
     #[gpui::test]
     fn move_dialog_requires_the_destination_again_after_cancel(cx: &mut gpui::TestAppContext) {
         let (page,cx)=cx.add_window_view(|_,_|{
-            let mut p=Page::new(gpui::WeakEntity::new_invalid(),super::super::super::account_settings::render,
-                "/settings?tab=addon-authn-organization","p",true,false);
-            p.data=json!({"user":{"id":"me","accountId":"north","addons":["authn"]},
+            let mut p = Page::new(
+                    gpui::WeakEntity::new_invalid(),
+                    super::super::super::account_settings::render,
+                "/settings?tab=addon-authn-organization", "p", true, false,
+                );
+            p.data = json!({"user":{"id":"me","accountId":"north","addons":["authn"]},
                 "accounts":{"accounts":[{"accountId":"north","name":"North"},{"accountId":"south","name":"South"}]},
                 "plan":{"accountId":"south","name":"South","merges":[]}});
-            p.mode="move-all".into();
+            p.mode = "move-all".into();
             p
         });
         cx.simulate_resize(gpui::size(px(920.), px(680.)));
@@ -571,5 +838,77 @@ mod tests {
             serde_json::from_slice::<Value>(&server.requests()[4].body).unwrap(),
             json!({"accountId":"south","name":"South","merges":plan["merges"]})
         );
+    }
+
+    #[gpui::test]
+    fn long_plan_opens_at_the_warnings_and_scrolls_to_typed_consent(cx: &mut gpui::TestAppContext) {
+        use gpui::Focusable;
+        for (width, height) in [(840., 760.), (420., 540.)] {
+            let (page, win) = cx.add_window_view(|_, _| {
+                let mut p = Page::new(
+                    gpui::WeakEntity::new_invalid(),
+                    super::super::super::account_settings::render,
+                    "/settings?tab=addon-authn-organization", "p", true, false,
+                );
+                p.tight = width < 640.;
+                let mut merges = vec![];
+                for i in 0..20 {
+                    merges.push(json!({"name":format!("Research {i}"),"workspaceId":format!("w{i}"),"allowsAll":true}));
+                    merges.push(json!({"name":format!("Notes {i}"),"forkOfId":format!("w{i}"),"workspaceId":format!("f{i}")}));
+                }
+                p.data = json!({"user":{"id":"me","accountId":"north","addons":["authn"]},
+                    "accounts":{"accounts":[{"accountId":"north","name":"North"},{"accountId":"south","name":"South"}]},
+                    "plan":{"name":"South","accountId":"south","count":45,"merges":merges,
+                        "machines":vec![json!({"name":"Station","online":true,"sessions":2});6],
+                        "apart":vec![json!({"name":"Notes","why":"Different parents."});5],
+                        "staying":[{"title":"Teams","names":["Design","Support"]}],"losesGitLab":true}});
+                p.mode = "move-all".into();
+                p
+            });
+            win.simulate_resize(gpui::size(px(width), px(height)));
+            for _ in 0..2 {
+                win.update(|w, cx| {
+                    w.draw(cx).clear(cx);
+                    w.draw(cx).clear(cx);
+                    let p = page.read(cx);
+                    assert!(p.fields["confirm-move"].focus_handle(cx).is_focused(w));
+                    assert_eq!(p.move_scroll.offset().y, px(0.));
+                    assert!(p.move_scroll.max_offset().y > px(100.));
+                });
+                win.simulate_event(gpui::ScrollEvent {
+                    position: gpui::point(px(width / 2. - 180.), px(100.)),
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-5000.))),
+                    ..Default::default()
+                });
+                win.update(|w, cx| {
+                    w.draw(cx).clear(cx);
+                });
+                win.simulate_input("South");
+                for part in ["confirm-move-field", "confirm-move-button"] {
+                    let bounds = win.debug_bounds(part).unwrap();
+                    assert!(
+                        bounds.top() >= px(0.) && bounds.bottom() <= px(height),
+                        "{part}: {bounds:?}"
+                    );
+                }
+                win.update(|w, cx| {
+                    w.draw(cx).clear(cx);
+                    let p = page.read(cx);
+                    assert_eq!(p.fields["confirm-move"].read(cx).value(), "South");
+                    assert!(
+                        (p.move_scroll.offset().y + p.move_scroll.max_offset().y).abs() < px(2.)
+                    );
+                });
+                win.simulate_keystrokes("escape");
+                win.update(|w, cx| {
+                    w.draw(cx).clear(cx);
+                    page.update(cx, |p, cx| {
+                        assert!(p.mode.is_empty());
+                        p.mode = "move-all".into();
+                        cx.notify();
+                    });
+                });
+            }
+        }
     }
 }

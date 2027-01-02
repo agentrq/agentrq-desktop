@@ -125,7 +125,20 @@ impl Page {
         col()
             .min_w_0()
             .gap(px(8.))
-            .child(if matches!(key, "confirm" | "confirmation") {
+            .child(if key == "confirm-move" {
+                move_all::rich(
+                    self,
+                    &[
+                        ("Type ", false),
+                        (s(&self.data["plan"]["name"]), true),
+                        (" to confirm.", false),
+                    ],
+                )
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(rgb(self.p.quiet))
+                .font_weight(FontWeight::MEDIUM)
+            } else if matches!(key, "confirm" | "confirmation") {
                 line(label.to_owned(), 12., 16., self.p.quiet).font_weight(FontWeight::MEDIUM)
             } else {
                 ui::typography::Style::Label.text(label.to_owned(), self.p)

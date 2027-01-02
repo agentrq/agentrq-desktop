@@ -42,6 +42,7 @@ pub(crate) struct Page {
     pub(super) property_fields:
         std::collections::HashMap<&'static str, super::team_project::PropertyField>,
     scroll: gpui::ScrollHandle,
+    move_scroll: gpui::ScrollHandle,
     pub sections: ui::virtual_list::Sections,
     pub(super) team_changed: bool,
     pub(super) watching_team: bool,
@@ -178,6 +179,7 @@ impl Page {
             writes: 0,
             sections: Default::default(),
             scroll: Default::default(),
+            move_scroll: Default::default(),
             team_changed: false,
             watching_team: false,
             subscribed: false,
@@ -360,6 +362,9 @@ impl Render for Page {
         let animate = !(billing_dialog && self.demo && self.query("demo") == "quote");
         let overlay = modal.map(|(content, close)| {
             let opening = self.dialog_focus.is_none();
+            if opening && self.mode == "move-all" {
+                self.move_scroll.set_offset(Default::default());
+            }
             let (focus, _) = self
                 .dialog_focus
                 .get_or_insert_with(|| (cx.focus_handle(), window.focused(cx)));
@@ -405,6 +410,10 @@ impl Render for Page {
                 .child({
                     let card = col()
                         .id("account-confirm")
+                        .when(self.mode == "move-all", |d| {
+                            d.track_scroll(&self.move_scroll)
+                                .aria_label("Move everything?")
+                        })
                         .role(Role::Dialog)
                         .when_some(team_title, |d, title| d.aria_label(title))
                         .track_focus(focus)
