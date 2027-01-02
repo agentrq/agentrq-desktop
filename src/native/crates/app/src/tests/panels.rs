@@ -563,6 +563,36 @@ fn sidebar_arrow_is_level_with_page_titles(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn event_and_workflow_tabs_follow_the_window_breakpoint(cx: &mut TestAppContext) {
+    for path in ["/events/e0", "/workflows/wf1"] {
+        for collapsed in [true, false] {
+            let (_, win) = cx.add_window_view(|_, _| {
+                let mut d = Desktop::new(path.into(), true, false);
+                d.sidebar_initialized = true;
+                d.collapsed = collapsed;
+                d
+            });
+            for width in [1023., 1024.] {
+                win.simulate_resize(size(px(width), px(720.)));
+                win.update(|w, cx| {
+                    cx.set_reduce_motion(true);
+                    w.draw(cx).clear(cx);
+                    w.draw(cx).clear(cx);
+                });
+                let title = win.debug_bounds("page-heading").unwrap();
+                let tabs = win.debug_bounds("ops-tabs").unwrap();
+                assert_eq!(
+                    tabs.top() >= title.bottom(),
+                    width < 1024.,
+                    "{path} {width} {collapsed}"
+                );
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
 fn issue_header_leaves_room_for_the_identifier_and_title(cx: &mut TestAppContext) {
     let (_, win) = cx.add_window_view(|_, _| {
         let mut d = Desktop::new("/teams/sky/issues/i0".into(), true, false);

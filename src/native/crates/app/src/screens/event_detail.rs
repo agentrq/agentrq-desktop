@@ -1049,7 +1049,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let header = line()
         .gap(px(2.))
         .child(o.detail_heading("Events", "/events", name(&event), "", cx))
-        .when(!o.narrow, |d| d.child(tabs().h(px(32.)).mr(px(14.))))
+        .when(!o.stacked_graph, |d| d.child(tabs().h(px(32.)).mr(px(14.))))
         .child(
             o.action("edit", "", cx, |o, _| {
                 o.tab = "Configure".into();
@@ -1065,7 +1065,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         col()
             .gap(px(12.))
             .child(header)
-            .when(o.narrow, |d| d.child(tabs())),
+            .when(o.stacked_graph, |d| d.child(tabs())),
     );
     if matches!(o.panel.as_str(), "Delete" | "Delete trigger") {
         // Losing access to a trigger's destination must never turn its delete into an event delete.
