@@ -327,13 +327,16 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             let mut buttons = col().gap(px(8.)).child(p.heading("Join by signing in"));
             for name in names {
                 let t = token.clone();
-                buttons = buttons.child(p.action(
-                    Action::Secondary,
-                    false,
-                    &format!("Continue with {name}"),
-                    cx,
-                    move |p, _, cx| p.invitation_login(&t, cx),
-                ))
+                buttons = buttons.child(
+                    p.action(
+                        Action::Secondary,
+                        false,
+                        &format!("Continue with {name}"),
+                        cx,
+                        move |p, _, cx| p.invitation_login(&t, cx),
+                    )
+                    .flex_col(),
+                )
             }
             if let Some(terms) = cfg["termsUrl"]
                 .as_str()
@@ -349,25 +352,38 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         .cursor_pointer()
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                 };
-                let mut note = row()
+                let mut links = row()
                     .justify_center()
-                    .gap(px(3.))
-                    .child(line(
-                        "By continuing, you agree to the",
-                        11.,
-                        16.5,
-                        p.p.quiet,
-                    ))
+                    .gap_x(px(3.))
+                    .gap_y(px(0.))
                     .child(link("Terms of Service", terms));
                 if let Some(privacy) = cfg["privacyUrl"]
                     .as_str()
                     .filter(|t| t.starts_with("https://"))
                 {
-                    note = note
+                    links = links
                         .child(line("and the", 11., 16.5, p.p.quiet))
                         .child(link("Privacy Policy", privacy))
                 }
-                buttons = buttons.child(note)
+                buttons = buttons.child(
+                    row()
+                        .justify_center()
+                        .gap_x(px(3.))
+                        .gap_y(px(0.))
+                        .child(line(
+                            "By continuing, you agree to the",
+                            11.,
+                            16.5,
+                            p.p.quiet,
+                        ))
+                        .child(links.child(line(".", 11., 16.5, p.p.quiet).ml(px(-3.)))),
+                )
+            }
+            if let Some(server) = p.invitation_server(cx).filter(|s| !s.is_empty()) {
+                buttons = buttons.child(super::signup_note::SignUpNote {
+                    server,
+                    dark: p.dark,
+                });
             }
             body = body.child(buttons)
         }

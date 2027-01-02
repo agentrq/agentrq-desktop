@@ -623,6 +623,10 @@ impl Data {
                 json!({"version":2})
             }
             "teams/sample/invitations" => json!({"invitations":[]}),
+            "public/addons/stripe/emails" => json!({"offered": state == Choices}),
+            "auth/invitation" => {
+                json!({"invitation":{"id":"sample","organizationName":"Design","email":"kai@example.org","role":"member"}})
+            }
             "auth/config" => {
                 json!({"rootLoginEnabled":true,"oauth2Providers":[{"id":"test","name":"Test"}]})
             }
@@ -1847,6 +1851,47 @@ fn button_sweep(cx: &mut TestAppContext) {
         "{} button paths {reached:?}, unreached candidates {missed:?}",
         reached.len()
     );
+}
+
+#[gpui::test]
+fn team_email_notice_on_provider_forms(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    for path in ["/login", "/signup", "/organization-invitation#sample"] {
+        for offered in [true, false] {
+            // Start before any provider form has been mounted.
+            h.mode(Normal);
+            let (app, win, rx) = h.open(cx, "/connection", Board::default());
+            h.mode(if offered { Choices } else { Normal });
+            let start = h.count();
+            win.update(|_, cx| {
+                cx.remove_global::<terminal::SessionClient>();
+                app.update(cx, |d, cx| {
+                    d.path = path.into();
+                    d.connection.signup = path == "/signup";
+                    if router::resolve(path).main == "V016" {
+                        d.probe_server(cx);
+                    }
+                    cx.notify();
+                });
+            });
+            let tree = h.settle(&app, win, &rx);
+            let notice = "We may email you about AgentRQ: news, tips and questions. You can unsubscribe at any time.";
+            assert_eq!(
+                nodes(&tree).any(|n| n["label"] == notice),
+                offered,
+                "{path}"
+            );
+            assert_eq!(
+                h.server.requests()[start..]
+                    .iter()
+                    .filter(|r| r.target == "/api/v1/public/addons/stripe/emails")
+                    .count(),
+                1,
+                "{path}"
+            );
+            win.update(|w, _| w.remove_window());
+        }
+    }
 }
 
 #[gpui::test]

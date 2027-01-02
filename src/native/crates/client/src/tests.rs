@@ -452,3 +452,29 @@ async fn database_outages_are_distinct_from_maintenance() {
         );
     }
 }
+
+#[tokio::test]
+async fn public_team_email_policy_requires_an_explicit_boolean_without_refresh() {
+    for (status, body, expected) in [
+        ("200 OK", r#"{"offered":true}"#, Some(true)),
+        ("200 OK", r#"{"offered":false}"#, Some(false)),
+        ("200 OK", "{}", None),
+        ("200 OK", r#"{"offered":"true"}"#, None),
+        ("200 OK", "unreadable", None),
+        ("404 Not Found", "{}", None),
+        ("401 Unauthorized", r#"{"offered":true}"#, None),
+    ] {
+        let server = TestServer::start(move |_| reply(status, &[], body)).await;
+        let api = Api::new(&format!("{}/base", server.url)).unwrap();
+        let result = get_public_addons_stripe_emails().send(&api).await;
+        assert_eq!(result.ok().and_then(|v| v.offered), expected);
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].target,
+            "/base/api/v1/public/addons/stripe/emails"
+        );
+        assert!(requests[0].header("cookie").is_none());
+    }
+}
