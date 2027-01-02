@@ -30,13 +30,18 @@ const libraries = {
   'LGPL-2.1+ or MPL-1.1 or GPL-2+': ['libgraphite2-3'],
   'LGPL-2.1+ or MPL-1.1+ or GPL-2+': ['libhyphen0'],
   'LGPL-2.1+ or MPL-2.0': ['libglycin-2-0'],
+  'LGPL-3+': ['libcloudproviders0'],
   'LGPL-3+ or GPL-2+': ['libdw1t64', 'libelf1t64', 'libhogweed6t64', 'libidn2-0', 'libnettle8t64', 'libunistring5'],
   'BSD and LGPL (see WebKit copyright)': ['libjavascriptcoregtk-4.1-0', 'libwebkit2gtk-4.1-0'],
   'GPL-3+ with GCC Runtime Library Exception 3.1': ['libatomic1'],
   'AFL-2.1 or GPL-2+, Expat and Tcl-BSD': ['libdbus-1-3'],
-  'Apache-2.0': ['libhwy1t64', 'liblerc4', 'libssl3t64'],
+  'Apache-2.0': ['libabsl20240722', 'libgav1-1', 'libhwy1t64', 'liblerc4', 'libssl3t64'],
   'Apache-2.0 with CUPS exceptions': ['libcups2t64'],
   'BSD or GPL-2': ['libcap2', 'libzstd1'],
+  'BSD-2-Clause': ['libaom3', 'libavif16', 'libdav1d7', 'librav1e0.7'],
+  'BSD-3-Clause': ['libyuv0'],
+  'BSD-3-Clause-Clear': ['libsvtav1enc2'],
+  'BSD-3-Clause or GPL-3.0 or HIDAPI': ['libhidapi-hidraw0'],
   'BSD and related notices': [
     'libbsd0', 'libbz2-1.0', 'libjpeg-turbo8', 'libjpeg62-turbo', 'libjxl0.11', 'liblz4-1',
     'libmd0', 'liborc-0.4-0t64', 'libp11-kit0', 'libpcre2-8-0', 'libsasl2-2', 'libsharpyuv0',
@@ -45,6 +50,7 @@ const libraries = {
   'MIT/X11 and related notices': [
     'libbrotli1', 'libdeflate0', 'libduktape207', 'libepoxy0', 'libevdev2', 'libffi8',
     'libharfbuzz-icu0', 'libicu74', 'libicu76', 'libicu78', 'liblcms2-2', 'libnghttp2-14',
+    'libnghttp3-9', 'libngtcp2-16', 'libngtcp2-crypto-gnutls8',
     'libpixman-1-0', 'libpsl5t64', 'libunwind8', 'libwayland-cursor0', 'libwayland-egl1',
     'libwayland-server0', 'libxau6', 'libxcb-render0', 'libxcb-shm0', 'libxcb-xkb1',
     'libxcomposite1', 'libxcursor1', 'libxdamage1', 'libxdmcp6', 'libxext6', 'libxfixes3',
@@ -55,7 +61,7 @@ const libraries = {
   'OpenLDAP-2.8': ['libldap2'],
   'curl': ['libcurl3t64-gnutls'],
   'libpng': ['libpng16-16t64'],
-  'Public domain': ['liblzma5', 'libselinux1', 'libsqlite3-0'],
+  'Public domain': ['libselinux1', 'libsqlite3-0'],
 }
 
 function query(...args) {
@@ -95,7 +101,10 @@ export function inventory(files, packages, distro) {
   const groups = new Map()
   for (const file of files) {
     const entry = packages.get(basename(file))
-    const license = Object.keys(libraries).find(label => libraries[label].includes(entry?.pkg))
+    // Ubuntu 24.04 ships the public domain liblzma. Debian 13 ships the 0BSD version.
+    const license = entry?.pkg === 'liblzma5'
+      ? (/^5\.[0-4]\./.test(entry.version) ? 'Public domain' : '0BSD')
+      : Object.keys(libraries).find(label => libraries[label].includes(entry?.pkg))
     if (!license) throw Error('Unreviewed AppImage library ' + file + ' (' + (entry?.pkg || 'unknown owner') + ')')
     const { pkg, version, source, revision } = entry
     const url = distro === 'ubuntu' ? 'https://launchpad.net/ubuntu/+source/' : 'https://snapshot.debian.org/package/'
@@ -155,7 +164,7 @@ export function finishAppImage(dir, product) {
     throw Error('Missing AppImage SquashFS header')
   }
   const archive = join(dir, 'filesystem.squashfs')
-  execFileSync('mksquashfs', [appDir, archive, '-noappend', '-all-root', '-no-progress'], { stdio: 'inherit' })
+  execFileSync('mksquashfs', [appDir, archive, '-comp', 'zstd', '-noappend', '-all-root', '-no-progress', '-quiet'], { stdio: 'inherit' })
   writeFileSync(image, original.subarray(0, offset))
   appendFileSync(image, readFileSync(archive))
   return image

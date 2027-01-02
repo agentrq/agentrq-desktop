@@ -77,6 +77,8 @@ export function packagePlan(os, cpu, manifest, signed = false, certificate = fal
   // Both Preview and release ship the same notice file.
   const bundle = { resources: [notices], createUpdaterArtifacts: signed }
   if (os === 'linux') {
+    // Sign only the final filesystem, after adding the shared library inventory.
+    bundle.createUpdaterArtifacts = false
     // The bundler adds GTK and WebKitGTK. GPUI also needs a Vulkan driver.
     bundle.linux = { deb: { depends: ['xwayland', 'libvulkan1', 'libxkbcommon-x11-0', 'libx11-xcb1', 'cups-client', 'libasound2t64 | libasound2'] } }
   } else if (os === 'darwin') {
@@ -180,8 +182,6 @@ function build() {
     copyFileSync(join(root, 'release', pdb), join(symbols, pdb))
   }
 
-  // Sign Linux only once, after the shared library inventory is final.
-  if (os === 'linux') bundle.createUpdaterArtifacts = false
   run(process.execPath, [cli, 'bundle', '--ci',
     '--no-binary-patching', ...flags, '--bundles', formats, '--config', JSON.stringify({ bundle })],
     { cwd: stage, env: { ...process.env, CARGO_TARGET_DIR: stage } })

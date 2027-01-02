@@ -19,6 +19,12 @@ test('AppImage inventory uses source versions and rejects missing and unreviewed
   const text = inventory(files, owners, 'ubuntu').get(gtk.pkg).join('\n')
   assert.match(text, /libgtk-3-0t64 3.24-1\+b1 — LGPL/)
   assert.ok(text.includes('https://launchpad.net/ubuntu/+source/gtk+3.0/3.24-1\n'))
+  assert.throws(() => inventory(files, owners, 'unknown'), /Unknown package source/)
+  for (const [version, label] of [['5.4.5', 'Public domain'], ['5.8.1', '0BSD']]) {
+    const lib = 'liblzma.so.5'
+    const packages = new Map([[lib, { ...gtk, pkg: 'liblzma5', version }]])
+    assert.ok(inventory([lib], packages, 'debian').get('liblzma5')[0].includes(label))
+  }
   assert.throws(() => inventory(['unknown.so'], owners, 'debian'), /unknown owner/)
   owners.set('libjbig.so.0', { pkg: 'libjbig0' })
   assert.throws(() => inventory(['libjbig.so.0'], owners, 'ubuntu'), /Unreviewed.*libjbig0/)
