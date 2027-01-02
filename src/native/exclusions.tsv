@@ -27,6 +27,8 @@ web-admin	agentrq-pro/limits/frontend/components/PlanCells.vue
 web-admin	agentrq-pro/limits/frontend/views/LimitsAdminView.vue
 web-admin	agentrq-pro/stripe/frontend/components/CanceledList.vue
 web-admin	agentrq-pro/stripe/frontend/components/FreeEnding.vue
+web-admin	agentrq-pro/stripe/frontend/components/LeadList.vue
+web-admin	agentrq-pro/stripe/frontend/components/LetterDialog.vue
 web-admin	agentrq-pro/stripe/frontend/components/PlanForm.vue
 web-admin	agentrq-pro/stripe/frontend/components/PlanLimitField.vue
 web-admin	agentrq-pro/stripe/frontend/components/PlanLowerDialog.vue
